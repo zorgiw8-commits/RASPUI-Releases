@@ -1,0 +1,29 @@
+name: Publicar RASPUI alpha8.11
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.11/**'
+      - '.github/workflows/publish-alpha811.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Wintersaber; do
+            cat packages/alpha8.11/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo '14c6017693434c94d94307ccc7ddbfbb04ca1568df08db2b06d1e25627aff263  dist/RASPUI.zip' | sha256sum -c
+          echo 'cc13f3c6931ffea3383d92c50f2384cbff464a1b511d0653059c8604de226ea0  dist/RASPUI_Wintersaber.zip' | sha256sum -c
+      - name: Publicar Wintersaber y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.11 dist/RASPUI.zip dist/RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.11 — Wintersaber Trainers" --notes-file packages/alpha8.11/NOTAS.md
