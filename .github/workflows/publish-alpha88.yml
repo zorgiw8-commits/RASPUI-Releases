@@ -1,0 +1,30 @@
+name: Publicar RASPUI alpha8.8
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.8/**'
+      - '.github/workflows/publish-alpha88.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Repair RASPUI_Trinkets; do
+            cat packages/alpha8.8/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo '11fe6826664c94487851a78b1ed6906e638e3da69116c07ab1e52f4d646fd601  dist/RASPUI.zip' | sha256sum -c
+          echo '465f30198181abc166549d24b35f60466870c8fed345cdabf5ec47b129868996  dist/RASPUI_Repair.zip' | sha256sum -c
+          echo 'fc9c44f8b450eac6a4f851271fafe759e0168fa6753b1a0f290391b1820cfd9f  dist/RASPUI_Trinkets.zip' | sha256sum -c
+      - name: Publicar Reparación, Abalorios y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.8 dist/RASPUI.zip dist/RASPUI_Repair.zip dist/RASPUI_Trinkets.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.8 — Reparación y Abalorios" --notes-file packages/alpha8.8/NOTAS.md
