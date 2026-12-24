@@ -1,0 +1,61 @@
+name: Publicar Updater 1.4.11
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.11/**'
+      - '.github/workflows/publish-updater-1411.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  smoke:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar ventana y filtros en Windows PowerShell
+        shell: powershell
+        run: |
+          $parts=Get-ChildItem packages/updater-1.4.11/part-* | Sort-Object Name
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'setup.exe'),[Convert]::FromBase64String((($parts | ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join '')))
+          if((Get-FileHash setup.exe).Hash -ne '60df589e78b874cf78778d2455b7af64fd82abc98307689ea8cc055b65ce8013'){throw 'Hash'}
+          7z x -y -otestApp setup.exe | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path testApp/RASPUI-Updater.ps1).Path,[ref]$null,[ref]$null)
+          foreach($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Element','Add-Control','Add-Btn','Find-Node')},$true)){Invoke-Expression $fn.Extent.Text}
+          $base=$env:RUNNER_TEMP
+          $f=[Windows.Forms.Form]::new()
+          $accent=[Drawing.Color]::Cyan
+          $muted=[Drawing.Color]::Gray
+          . ./testApp/Loot.ps1
+          $script:lootRows=@(Import-Csv loot/history.csv -Encoding UTF8)
+          Show-Loot
+          if($lootList.Items.Count -ne $lootRows.Count){throw 'History'}
+          $script:lootSummary=$true
+          Update-LootView
+          if($lootList.Items.Count -ne @($lootRows|Group-Object player).Count){throw 'Summary'}
+          $lootQuery.Text='__empty_test__'
+          if($lootList.Items.Count){throw 'Search'}
+          $lootWindow.Dispose()
+          $f.Dispose()
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          cat packages/updater-1.4.11/part-* | base64 -d > dist/RASPUI_Updater_Setup_v1.4.11.exe
+          echo '60df589e78b874cf78778d2455b7af64fd82abc98307689ea8cc055b65ce8013  dist/RASPUI_Updater_Setup_v1.4.11.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.11.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.11 dist/RASPUI_Updater_Setup_v1.4.11.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.11" --notes-file packages/updater-1.4.11/NOTAS.md

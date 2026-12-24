@@ -1,0 +1,3 @@
+Loot Council en el Updater. Historial compartido, búsqueda y resumen por jugador con copia local para consultas sin conexión. Lectura automática cada tres minutos con Node.js 22 o superior.
+
+Solo para publicar, abre Loot Council → Acceso de oficial. Selecciona RCLootCouncil.lua de SavedVariables, el responsable y el reino. Usa un token personal de GitHub limitado a RASPUI-Releases con Contents en lectura y escritura. Al activar, se publican los repartos coincidentes anteriores y nuevos cuando WoW los guarda. El archivo completo y las notas se quedan en el PC. Puedes desactivar el acceso desde la misma ventana.
