@@ -1,0 +1,26 @@
+name: Publicar Updater 1.4.9
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.9/**'
+      - '.github/workflows/publish-updater-149.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          cat packages/updater-1.4.9/part-* | base64 -d > dist/RASPUI_Updater_Setup_v1.4.9.exe
+          echo '8576187708434fe91095b01eeabd7b8f3b4e4a4b45699b44cf602d762d02d193  dist/RASPUI_Updater_Setup_v1.4.9.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.9.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.9 dist/RASPUI_Updater_Setup_v1.4.9.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.9" --notes-file packages/updater-1.4.9/NOTAS.md

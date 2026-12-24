@@ -1,0 +1,30 @@
+name: Publicar RASPUI alpha8.10
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.10/**'
+      - '.github/workflows/publish-alpha810.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Pockets RASPUI_Journal; do
+            cat packages/alpha8.10/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo 'afb4eafc022dce2d9f8e9384331631726c9fd07ba36c097d7f644a688f75e42b  dist/RASPUI.zip' | sha256sum -c
+          echo 'b839d0c6713378d275a419dee9611d052d28466028370b1f73bd44028fa39e4f  dist/RASPUI_Pockets.zip' | sha256sum -c
+          echo 'b622fcf4626f783ded666f8fb2d7fdb94d3b93336eb23715e9a26fb53700c157  dist/RASPUI_Journal.zip' | sha256sum -c
+      - name: Publicar Robar, Diario y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.10 dist/RASPUI.zip dist/RASPUI_Pockets.zip dist/RASPUI_Journal.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.10 — Robar y Diario de aventuras" --notes-file packages/alpha8.10/NOTAS.md
