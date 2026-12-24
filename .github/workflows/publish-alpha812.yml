@@ -1,0 +1,29 @@
+name: Publicar RASPUI alpha8.12
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.12/**'
+      - '.github/workflows/publish-alpha812.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Wintersaber; do
+            cat packages/alpha8.12/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo '5006e537674b1bb62ea9bd4a17b0551e6cfa9940db012f439ded03d3614f0464  dist/RASPUI.zip' | sha256sum -c
+          echo '3a2f7520ba9977d3fdf0dab01ad5e53dd08988ae43133fc2ff61d1b8a608299c  dist/RASPUI_Wintersaber.zip' | sha256sum -c
+      - name: Publicar núcleo y paquete compatible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.12 dist/RASPUI.zip dist/RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.12 — Ventanas sin botón Mover" --notes-file packages/alpha8.12/NOTAS.md
