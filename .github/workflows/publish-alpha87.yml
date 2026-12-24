@@ -1,0 +1,31 @@
+name: Publicar RASPUI alpha8.7
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.7/**'
+      - '.github/workflows/publish-alpha87.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_BiS RASPUI_Mail RASPUI_Farm; do
+            cat packages/alpha8.7/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo 'ed8043b47a167912c4fcf192d5167c92914823ce0a9529e1ebf9165864985df0  dist/RASPUI.zip' | sha256sum -c
+          echo 'fb7c4200e1b02db41729554b241d7b3663a9b7fe243d657f6978f652aad5289d  dist/RASPUI_BiS.zip' | sha256sum -c
+          echo '99468cfeb6ba336fbcd8012f9effa5d57621a128a5ef61304daf8758f054b186  dist/RASPUI_Farm.zip' | sha256sum -c
+          echo '3a7e71228c528b9469b054a864f58324581a1ce95ae75a75cc874af5206c4a46  dist/RASPUI_Mail.zip' | sha256sum -c
+      - name: Publicar módulos y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.7 dist/RASPUI.zip dist/RASPUI_BiS.zip dist/RASPUI_Mail.zip dist/RASPUI_Farm.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.7 — BiS, Correo y Farmeo" --notes-file packages/alpha8.7/NOTAS.md
