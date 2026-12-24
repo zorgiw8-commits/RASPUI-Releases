@@ -1,0 +1,58 @@
+name: Mantener enlace fijo del Updater
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-*/**'
+      - '.github/workflows/updater-latest.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: updater-latest
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sincronizar la descarga fija con la última versión estable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$(find packages -mindepth 1 -maxdepth 1 -type d -name 'updater-*' -printf '%f\n' | grep -E '^updater-[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^updater-/updater-v/' | sort -V | tail -1)
+          if [[ -n "$expected" ]]; then
+            # The versioned publication may be running in parallel after the same push.
+            for attempt in $(seq 1 36); do
+              if gh release view "$expected" --json isDraft,isPrerelease,assets 2>/dev/null | jq -e --arg n "RASPUI_Updater_Setup_v${expected#updater-v}.exe" '(.isDraft|not) and (.isPrerelease|not) and any(.assets[]; .name==$n)' >/dev/null; then
+                break
+              fi
+              if [[ "$attempt" == 36 ]]; then echo "No se publicó $expected"; exit 1; fi
+              sleep 5
+            done
+          fi
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > releases.json
+          jq -e '[.[][] | select((.draft|not) and (.prerelease|not) and (.tag_name|test("^updater-v[0-9]+\\.[0-9]+\\.[0-9]+$"))) | . as $r | .assets[] | select(.name == ("RASPUI_Updater_Setup_v"+($r.tag_name|sub("^updater-v";""))+".exe")) | {tag:$r.tag_name, name, digest}] | sort_by(.tag|sub("^updater-v";"")|split(".")|map(tonumber)) | last' releases.json > selected.json
+          tag=$(jq -er '.tag' selected.json)
+          asset=$(jq -er '.name' selected.json)
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' selected.json)
+          mkdir -p dist
+          gh release download "$tag" --pattern "$asset" --dir dist
+          printf '%s  %s\n' "${digest#sha256:}" "dist/$asset" | sha256sum -c
+          mv "dist/$asset" dist/RASPUI_Updater_Setup.exe
+          test "$(head -c 2 dist/RASPUI_Updater_Setup.exe)" = MZ
+          alias_tag=updater-latest
+          notes="Enlace fijo con la última versión estable del gestor: $tag. El archivo se actualiza automáticamente. Las versiones numeradas conservan sus propios instaladores."
+          if gh release view "$alias_tag" >/dev/null 2>&1; then
+            current=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$alias_tag" --jq '.assets[] | select(.name=="RASPUI_Updater_Setup.exe") | .digest')
+            if [[ "$current" != "$digest" ]]; then
+              gh release upload "$alias_tag" dist/RASPUI_Updater_Setup.exe --clobber
+            fi
+            gh release edit "$alias_tag" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$alias_tag" dist/RASPUI_Updater_Setup.exe --target "$GITHUB_SHA" --title "RASPUI Updater - descarga permanente" --notes "$notes" --prerelease --latest=false
+          fi
