@@ -1,0 +1,1 @@
+Loot Council muestra el contenido HTML del objeto y su icono de Wowhead Forever dentro del Updater. Pasa el ratón por un objeto del historial o del resumen. Se consulta por ID y se conserva la ficha durante la sesión. Si falla la consulta se indica en pantalla. El historial y los filtros se conservan.

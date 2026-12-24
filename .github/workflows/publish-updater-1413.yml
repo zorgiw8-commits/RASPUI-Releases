@@ -1,0 +1,94 @@
+name: Publicar Updater 1.4.13
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.13/**'
+      - '.github/workflows/publish-updater-1413.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  smoke:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar ventana y filtros en Windows PowerShell
+        shell: powershell
+        run: |
+          $parts=Get-ChildItem packages/updater-1.4.13/part-* | Sort-Object Name
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'setup.exe'),[Convert]::FromBase64String((($parts | ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join '')))
+          if((Get-FileHash setup.exe).Hash -ne '83e5374ea2b097f85e9e4a45a4f0b34ba5394301e29421490b5243c5740f9343'){throw 'Hash'}
+          7z x -y -otestApp setup.exe | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path testApp/RASPUI-Updater.ps1).Path,[ref]$null,[ref]$null)
+          foreach($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Element','Add-Control','Add-Btn','Find-Node')},$true)){Invoke-Expression $fn.Extent.Text}
+          $base=$env:RUNNER_TEMP
+          $f=[Windows.Forms.Form]::new()
+          $accent=[Drawing.Color]::Cyan
+          $muted=[Drawing.Color]::Gray
+          . ./testApp/Loot.ps1
+          $script:lootRows=@(
+            [pscustomobject]@{item='A';itemId='11';quality='4';response='Banking';player='Test';class='MAGE';date='2026-01-01';id='1';instance='Raid';boss='A'}
+            [pscustomobject]@{item='B';itemId='12';quality='3';response='Disenchant';player='Test';class='MAGE';date='2026-01-01';id='2';instance='Raid';boss='B'}
+          )
+          Show-Loot
+          if($lootList.Items.Count -ne $lootRows.Count){throw 'History'}
+          $script:lcHover=$lootList.Items[0].SubItems[2]
+          if(!$lcHover.Tag.itemId){throw 'Item tag'}
+          Start-WhLookup '279028'
+          if(!$whProcess.WaitForExit(22000)){throw 'Timeout'}
+          $result=$whOutput.Result|ConvertFrom-Json
+          $why=$whError.Result
+          $whProcess.Dispose();$script:whProcess=$null
+          if(!$result.html -or !$result.image){throw ("Wowhead Forever 279028 "+$why)}
+          if($result.html -notmatch 'Corrupted Pauldrons' -or $result.html.Length -lt 150){throw 'Unexpected item'}
+          Show-WhPopup ([Drawing.Point]::new(30,40)) 80
+          Show-WhResult $result ([Drawing.Point]::new(30,40))
+          for($i=0;$i -lt 100 -and !$whBrowser.Visible;$i++){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}
+          if(!$whBrowser.Visible -or !$whIcon.Image -or $whBrowser.Document.Body.InnerText -notmatch 'Corrupted Pauldrons' -or $whPopup.Height -lt 100){throw 'Render'}
+          Write-Host "Verified Forever 279028 via $($result.source), icon and HTML"
+          Stop-WhHover
+          $lcQuality.SelectedItem=$qNames['4']
+          $lcReason.SelectedItem='Banco'
+          if($lootList.Items.Count -ne 1){throw 'Bank'}
+          $lcReason.SelectedItem='Desencantado'
+          if($lootList.Items.Count){throw 'Intersection'}
+          $lcQuality.SelectedItem=$qNames['3']
+          if($lootList.Items.Count -ne 1){throw 'Rare'}
+          $script:lootRows+=[pscustomobject]@{item='C';itemId='13';quality='3';response='Disenchant';player='Test';class='MAGE';date='2026-01-02';id='3';instance='Raid';boss='C'}
+          Set-LootFilters
+          Update-LootView
+          if($lootList.Items.Count -ne 2){throw 'Refresh'}
+          $script:lootSummary=$true
+          Update-LootView
+          if($lootList.Items.Count -ne @($lootRows|Group-Object player).Count){throw 'Summary'}
+          if($lootRows.Count -and !$lootList.Items[0].SubItems[7].Tag.itemId){throw 'Tooltip resumen'}
+          if($lootList.Items[0].SubItems[1].Text -ne '2'){throw 'Filtered total'}
+          $lootQuery.Text='__empty_test__'
+          if($lootList.Items.Count){throw 'Search'}
+          $lootWindow.Dispose()
+          $f.Dispose()
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          cat packages/updater-1.4.13/part-* | base64 -d > dist/RASPUI_Updater_Setup_v1.4.13.exe
+          echo '83e5374ea2b097f85e9e4a45a4f0b34ba5394301e29421490b5243c5740f9343  dist/RASPUI_Updater_Setup_v1.4.13.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.13.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.13 dist/RASPUI_Updater_Setup_v1.4.13.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.13" --notes-file packages/updater-1.4.13/NOTAS.md
