@@ -1,0 +1,31 @@
+name: Publicar RASPUI alpha8.9
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.9/**'
+      - '.github/workflows/publish-alpha89.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Logs RASPUI_Stats RASPUI_Pull; do
+            cat packages/alpha8.9/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo 'd255284c6199f20b8d51d3db072158f17e3e84b9f7f3149f40993b69346e9c77  dist/RASPUI.zip' | sha256sum -c
+          echo '9a912a3693fbbda12adeb180a343947db15c0ce646c8f9125389f04ad8a09dda  dist/RASPUI_Logs.zip' | sha256sum -c
+          echo '760a8eb7670e76243d449f6e164b8c20ee9092ba9c03d37b8ac35f91649e8349  dist/RASPUI_Pull.zip' | sha256sum -c
+          echo 'bf238125bbf6a0e525c2e881294f4059cf163e7173e138caa3ac0988e8c4a5ba  dist/RASPUI_Stats.zip' | sha256sum -c
+      - name: Publicar Registro, Estadísticas, Cuenta atrás y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.9 dist/RASPUI.zip dist/RASPUI_Logs.zip dist/RASPUI_Stats.zip dist/RASPUI_Pull.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.9 — Registro, Estadísticas y Cuenta atrás" --notes-file packages/alpha8.9/NOTAS.md
