@@ -1,0 +1,29 @@
+name: Publicar RASPUI alpha8.13
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.13/**'
+      - '.github/workflows/publish-alpha813.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          for n in RASPUI RASPUI_Wintersaber; do
+            cat packages/alpha8.13/$n-* | base64 -d > dist/$n.zip
+            unzip -tq dist/$n.zip
+          done
+          echo '47644a90ef390f7f15d817504ab598873d21c33e83acd0668794c5cb38407d82  dist/RASPUI.zip' | sha256sum -c
+          echo '17b3810e9cf9f80e2a6304c1c8b875ebeab540cb21099caab55efa217a9fbc44  dist/RASPUI_Wintersaber.zip' | sha256sum -c
+      - name: Publicar núcleo y paquete compatible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.13 dist/RASPUI.zip dist/RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.13 — Inicio bloqueado" --notes-file packages/alpha8.13/NOTAS.md
