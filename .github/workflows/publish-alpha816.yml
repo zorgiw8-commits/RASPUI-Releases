@@ -1,0 +1,32 @@
+name: Publicar RASPUI alpha8.16
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.16/**'
+      - '.github/workflows/publish-alpha816.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          cat packages/alpha8.13/RASPUI-* | base64 -d > core.zip
+          echo '47644a90ef390f7f15d817504ab598873d21c33e83acd0668794c5cb38407d82  core.zip' | sha256sum -c
+          python3 packages/alpha8.16/core.py
+          cat packages/alpha8.16/RASPUI_Mail-* | base64 -d > dist/RASPUI_Mail.zip
+          echo '6af2c90e0c55899250b89d79b80a90886b42a655d982727b5cb6c319cd49d1a9  dist/RASPUI_Mail.zip' | sha256sum -c
+          for n in RASPUI RASPUI_Mail; do
+            unzip -tq dist/$n.zip
+            unzip -p dist/$n.zip "$n/$n.toc" | grep -F '## Version: 2.0.0-alpha8.16'
+          done
+      - name: Publicar núcleo y paquete compatible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.16 dist/RASPUI.zip dist/RASPUI_Mail.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0 Alpha 8.16 — Correo" --notes-file packages/alpha8.16/NOTAS.md

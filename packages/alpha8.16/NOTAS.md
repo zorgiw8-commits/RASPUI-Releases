@@ -1,0 +1,1 @@
+Correo · Pestañas superiores, Abrir todo, último destinatario por personaje, mensaje automático con el primer adjunto o importe y sincronización de la pestaña de envío con WoW. Abrir todo omite contra reembolso y correo de GM. El núcleo solo cambia de versión para mantener la compatibilidad con el Updater. Pendiente de validación dentro del juego.
