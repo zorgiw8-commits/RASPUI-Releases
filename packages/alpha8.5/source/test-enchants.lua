@@ -1,0 +1,30 @@
+RASPUIShared={enabled=function()return true end,tools={call=function(f,...) if f then return f(...) end end},widgets={},bisIDs={}}
+function GetItemInfoInstant(id) return 0,nil,nil,id==200 and "INVTYPE_HOLDABLE" or id==300 and "INVTYPE_SHIELD" or id==400 and "INVTYPE_2HWEAPON" or "INVTYPE_HEAD" end
+function GetInventoryItemLink(unit,slot) if slot==1 then return "item:100:2543:0:0:0:0" end end
+dofile("bis85/RASPUI_BiS/BiS/Enchants.lua")
+dofile("bis85/RASPUI_BiS/BiS/Export.lua")
+local S=RASPUIShared
+local row=S.bisEnchantLookup("Arcanum of Focus",1,{id=100})
+assert(row and row[1]==2544)
+assert(S.bisEnchantLookup("Lesser Arcanum of Constitution",1,{id=100})[1]==1503)
+assert(S.bisEnchantLookup("Lesser Arcanum of Voracity - Agility",9,{id=100})[1]==1508)
+assert(not S.bisEnchantLookup("Lesser Arcanum of Voracity",1,{id=100}))
+assert(not S.bisEnchantLookup("Arcanum of Focus",6,{id=100}))
+assert(S.bisEnchantLookup("Enchant Off-Hand - Wisdom",16,{id=200})[1]==7661)
+assert(not S.bisEnchantLookup("Enchant Off-Hand - Wisdom",16,{id=300}))
+assert(S.bisEnchantLookup("Enchant 2H Weapon - Agility",15,{id=400})[1]==2646)
+assert(not S.bisEnchantLookup("Enchant 2H Weapon - Agility",15,{id=100}))
+assert(S.bisEnchantSelection("0",1,{id=100})==0)
+local spec={slug="test",items={{1,"Helm",nil,nil,"Arcanum of Focus",nil,100}}}
+local gear,missing,ench=S.bisExportItems({},spec,false)
+assert(gear[1].enchant==2544 and #missing==0 and #ench==0)
+local gear2=S.bisExportItems({plans={test={[1]={id=100,link="item:100:2543:1:0:0:0",enchantID=2544}}}},spec,false)
+assert(gear2[1].enchant==2544)
+local gear3=S.bisExportItems({plans={test={[1]={id=100,link="item:100:2543:1:0:0:0",enchantID=0}}}},spec,false)
+assert(gear3[1].enchant==0 and not S.bisGearJSON(gear3):find('"enchant"'))
+local gear4=S.bisExportItems({inspectName="Other",plans={test={[1]={id=100,link="item:100:2543:1:0:0:0",inspected=true}}}},spec,false)
+assert(gear4[1].enchant==2543 and not S.bisGearJSON(gear4):find('"gems"'))
+local _,_,unresolved=S.bisExportItems({plans={test={[1]={id=100,enchant="Lesser Arcanum of Voracity"}}}},spec,false)
+assert(#unresolved==1)
+print("PASS: verified recommended IDs, actual links, manual selection, clear, compatibility, unresolved warning, Forever JSON")
+print(S.bisGearJSON(gear))

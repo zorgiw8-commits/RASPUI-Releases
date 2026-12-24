@@ -1,0 +1,29 @@
+name: Publicar BiS alpha8.5
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.5/**'
+      - '.github/workflows/publish-bis-alpha85.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar paquetes
+        run: |
+          mkdir -p dist
+          cat packages/alpha8.5/core-* | base64 -d > dist/RASPUI.zip
+          cat packages/alpha8.5/bis-* | base64 -d > dist/RASPUI_BiS.zip
+          echo '6e4b2c538ad2389d0a6ccd16501aa56982dd9bf9e0a8f505c500f01c33116eaa  dist/RASPUI.zip' | sha256sum -c
+          echo '27c2505c61034757dc876e47afd7ae9c84d9c081f41eeca8a3a4e237666e8eeb  dist/RASPUI_BiS.zip' | sha256sum -c
+          unzip -tq dist/RASPUI.zip
+          unzip -tq dist/RASPUI_BiS.zip
+      - name: Publicar exclusivamente BiS y núcleo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.5 dist/RASPUI.zip dist/RASPUI_BiS.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI BiS 2.0 Alpha 8.5" --notes-file packages/alpha8.5/NOTAS.md
