@@ -1,0 +1,86 @@
+name: Publicar Updater 1.4.12
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.12/**'
+      - '.github/workflows/publish-updater-1412.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  smoke:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comprobar ventana y filtros en Windows PowerShell
+        shell: powershell
+        run: |
+          python packages/updater-1.4.12/build.py
+          if($LASTEXITCODE){throw 'Build'}
+          node packages/updater-1.4.12/test.cjs
+          if($LASTEXITCODE){throw 'Quality'}
+          Move-Item RASPUI_Updater_Setup_v1.4.12.exe setup.exe
+          7z x -y -otestApp setup.exe | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path testApp/RASPUI-Updater.ps1).Path,[ref]$null,[ref]$null)
+          foreach($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Element','Add-Control','Add-Btn','Find-Node')},$true)){Invoke-Expression $fn.Extent.Text}
+          $base=$env:RUNNER_TEMP
+          $f=[Windows.Forms.Form]::new()
+          $accent=[Drawing.Color]::Cyan
+          $muted=[Drawing.Color]::Gray
+          . ./testApp/Loot.ps1
+          $script:lootRows=@(
+            [pscustomobject]@{item='A';itemId='11';quality='4';response='Banking';player='Test';class='MAGE';date='2026-01-01';id='1';instance='Raid';boss='A'}
+            [pscustomobject]@{item='B';itemId='12';quality='3';response='Disenchant';player='Test';class='MAGE';date='2026-01-01';id='2';instance='Raid';boss='B'}
+          )
+          Show-Loot
+          if($lootList.Items.Count -ne $lootRows.Count){throw 'History'}
+          if($lootRows.Count){
+            $record=$lootList.Items[0].SubItems[2].Tag
+            if(!$record.itemId -or !(Get-LootCard $record).Contains([string]$record.itemId)){throw 'Tooltip'}
+          }
+          $lcQuality.SelectedItem=$qNames['4']
+          $lcReason.SelectedItem='Banco'
+          if($lootList.Items.Count -ne 1){throw 'Bank'}
+          $lcReason.SelectedItem='Desencantado'
+          if($lootList.Items.Count){throw 'Intersection'}
+          $lcQuality.SelectedItem=$qNames['3']
+          if($lootList.Items.Count -ne 1){throw 'Rare'}
+          $script:lootRows+=[pscustomobject]@{item='C';itemId='13';quality='3';response='Disenchant';player='Test';class='MAGE';date='2026-01-02';id='3';instance='Raid';boss='C'}
+          Set-LootFilters
+          Update-LootView
+          if($lootList.Items.Count -ne 2){throw 'Refresh'}
+          $script:lootSummary=$true
+          Update-LootView
+          if($lootList.Items.Count -ne @($lootRows|Group-Object player).Count){throw 'Summary'}
+          if($lootRows.Count -and !$lootList.Items[0].SubItems[7].Tag.itemId){throw 'Tooltip resumen'}
+          if($lootList.Items[0].SubItems[1].Text -ne '2'){throw 'Filtered total'}
+          $lootQuery.Text='__empty_test__'
+          if($lootList.Items.Count){throw 'Search'}
+          $lootWindow.Dispose()
+          $f.Dispose()
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          python3 packages/updater-1.4.12/build.py
+          mv RASPUI_Updater_Setup_v1.4.12.exe dist/
+          echo '8d5438be5912546d73492fb9c57f82cb05b46801ddc5dbb9a7ccad096d7c2587  dist/RASPUI_Updater_Setup_v1.4.12.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.12.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.12 dist/RASPUI_Updater_Setup_v1.4.12.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.12" --notes-file packages/updater-1.4.12/NOTAS.md
