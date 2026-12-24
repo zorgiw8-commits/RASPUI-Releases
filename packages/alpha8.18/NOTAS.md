@@ -1,0 +1,1 @@
+Correo · Abrir todo y Solo oro revisan la bandeja entre recogidas y reintentan ante demoras. Textos centrados en la barra inferior. El núcleo solo actualiza su versión por compatibilidad con el Updater. Pruebas simuladas superadas. Pendiente de validación en el juego.
