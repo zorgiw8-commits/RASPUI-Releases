@@ -1,0 +1,26 @@
+name: Publicar Updater 1.4.7
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.7/**'
+      - '.github/workflows/publish-updater-147.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          cat packages/updater-1.4.7/part-* | base64 -d > dist/RASPUI_Updater_Setup_v1.4.7.exe
+          echo '253f915c9b6c37f56536fee21b96ffd3b07359267a59554960486d1a7b27ed7b  dist/RASPUI_Updater_Setup_v1.4.7.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.7.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.7 dist/RASPUI_Updater_Setup_v1.4.7.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.7" --notes-file packages/updater-1.4.7/NOTAS.md
