@@ -1,0 +1,31 @@
+name: Publicar BiS alpha8.3
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/alpha8.3/**'
+      - '.github/workflows/publish-bis-alpha83.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Preparar y verificar los dos paquetes
+        run: |
+          mkdir -p dist
+          cat packages/alpha8.3/core-part-* | base64 --decode > dist/RASPUI.zip
+          cp packages/alpha8.3/RASPUI_BiS.zip dist/RASPUI_BiS.zip
+          echo 'c065ea44cb81960312d2b1cc02be47e61a8d1c1c302c7ec36e9b356ea7314dec  dist/RASPUI.zip' | sha256sum --check
+          echo '0f861f1f5e06ba5a41294b0c0260a1d5bf2768c29fcbab7c6eb66fa8f049895b  dist/RASPUI_BiS.zip' | sha256sum --check
+          unzip -tq dist/RASPUI.zip
+          unzip -tq dist/RASPUI_BiS.zip
+      - name: Publicar versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-alpha8.3 dist/RASPUI.zip dist/RASPUI_BiS.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI BiS 2.0 Alpha 8.3" --notes-file packages/alpha8.3/NOTAS.md
