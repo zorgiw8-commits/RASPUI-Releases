@@ -39,6 +39,8 @@ jobs:
           )
           Show-Loot
           if($lootList.Items.Count -ne $lootRows.Count){throw 'History'}
+          [Windows.Forms.Cursor]::Position=[Drawing.Point]::new(1,1)
+          [Windows.Forms.Application]::DoEvents()
           $script:lcHover=$lootList.Items[0].SubItems[2]
           if(!$lcHover.Tag.itemId){throw 'Item tag'}
           Start-WhLookup '279028'
@@ -51,6 +53,7 @@ jobs:
           Show-WhPopup ([Drawing.Point]::new(30,40)) 80
           Show-WhResult $result ([Drawing.Point]::new(30,40))
           for($i=0;$i -lt 100 -and !$whBrowser.Visible;$i++){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}
+          Write-Host "DOM visible=$($whBrowser.Visible) icon=$($null -ne $whIcon.Image) height=$($whPopup.Height) hover=$($null -ne $lcHover) shown=$($whPopup.Visible) state=$($whBrowser.ReadyState) length=$($whBrowser.Document.Body.InnerText.Length) tip=$($whBrowser.Document.GetElementById('tip').OffsetRectangle.Height)"
           if(!$whBrowser.Visible -or !$whIcon.Image -or $whBrowser.Document.Body.InnerText -notmatch 'Corrupted Pauldrons' -or $whPopup.Height -lt 100){throw 'Render'}
           Write-Host "Verified Forever 279028 via $($result.source), icon and HTML"
           Stop-WhHover
