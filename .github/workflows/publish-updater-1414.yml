@@ -1,0 +1,65 @@
+name: Publicar Updater 1.4.14
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.14/**'
+      - '.github/workflows/publish-updater-1414.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  smoke:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probar actualización de módulos y opción de Windows
+        shell: powershell
+        run: |
+          $parts=Get-ChildItem packages/updater-1.4.14/part-* | Sort-Object Name
+          [IO.File]::WriteAllBytes((Join-Path $PWD 'setup.exe'),[Convert]::FromBase64String((($parts | ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join '')))
+          if((Get-FileHash setup.exe).Hash -ne 'd518c863d554ce23eab303039c3fe5a6b89a91a88ec3f4f4d0f20ac75aa2d632'){throw 'Hash'}
+          7z x -y -otestApp setup.exe | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          node packages/updater-1.4.14/test.cjs testApp
+          if($LASTEXITCODE){throw 'Modules'}
+          $file=(Resolve-Path testApp/RASPUI-Updater.ps1).Path
+          $errors=$null
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile($file,[ref]$null,[ref]$errors)
+          if($errors.Count){throw 'Syntax'}
+          foreach($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('SwitchBox','Add-Control','Add-Btn','Add-Label')},$true)){Invoke-Expression $fn.Extent.Text}
+          $f=[Windows.Forms.Form]::new()
+          $accent=[Drawing.Color]::Cyan
+          $muted=[Drawing.Color]::Gray
+          $c=@{check=$true;autoModules=$false}
+          $lines=Get-Content $file -Encoding UTF8
+          Invoke-Expression ($lines[606..610] -join [Environment]::NewLine)
+          if(!$autoCheck.Checked -or $autoModules.Checked){throw 'Defaults'}
+          if($autoCheck.Bounds.IntersectsWith($autoModules.Bounds)){throw 'Overlap'}
+          $autoModules.Checked=$true
+          if(!$autoModules.Checked){throw 'Toggle'}
+          if(($lines -match 'nextCheck=.*AddMinutes\(30\)').Count -lt 3){throw 'Interval'}
+          $f.Dispose()
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruir y verificar instalador
+        run: |
+          mkdir -p dist
+          cat packages/updater-1.4.14/part-* | base64 -d > dist/RASPUI_Updater_Setup_v1.4.14.exe
+          echo 'd518c863d554ce23eab303039c3fe5a6b89a91a88ec3f4f4d0f20ac75aa2d632  dist/RASPUI_Updater_Setup_v1.4.14.exe' | sha256sum -c
+          test "$(head -c 2 dist/RASPUI_Updater_Setup_v1.4.14.exe)" = MZ
+      - name: Publicar gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create updater-v1.4.14 dist/RASPUI_Updater_Setup_v1.4.14.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.14" --notes-file packages/updater-1.4.14/NOTAS.md
