@@ -1,0 +1,6 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Winterfall Echo
+## Version: 1.0.0
+## Notes: Winterfall E'ko (12431). /raspuecho para probar el aviso.
+## OptionalDeps: RASPUI
+Echo.lua
