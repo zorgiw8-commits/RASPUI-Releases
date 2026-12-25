@@ -1,0 +1,34 @@
+name: RASPUI Beta 1.1 - Ready
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.1/**','.github/workflows/publish-beta11.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar avisos y paquetes
+        working-directory: packages/beta1.1
+        run: |
+          echo 'a759d4aad07bc2866bd0298ed3ee540f0c837255208a76b791dee76068f991a3  RASPUI.zip' | sha256sum -c
+          echo 'cf43a10a7547c83006a5a40ba666e589d93e0daf3cd68b93dc114d7714cdb241  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          cmp Ready.lua RASPUI_Wintersaber/Ready.lua
+          unzip -tq RASPUI.zip
+          if ! command -v lua >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.1; fi
+          lua test.lua
+      - name: Publicar y verificar
+        working-directory: packages/beta1.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-beta1.1 RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.1 · Winterspring TIGER GANG" --notes "Ready azul en Oswald durante dos segundos y aviso sonoro al completar Winterfall Intrusion. Se mantiene el mensaje de grupo."
+          gh release download addon-v2.0.0-beta1.1 -D verified
+          cmp RASPUI.zip verified/RASPUI.zip
+          cmp RASPUI_Wintersaber.zip verified/RASPUI_Wintersaber.zip
