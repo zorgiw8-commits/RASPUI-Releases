@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $src=Get-Content verify/RASPUI-Updater.ps1 -Raw -Encoding UTF8
 $src=$src.Substring(0,$src.IndexOf('$tray=New-Object Windows.Forms.NotifyIcon'))
 $src=$src.Replace('[Windows.Forms.Application]::EnableVisualStyles()', '[Windows.Forms.Application]::SetUnhandledExceptionMode([Windows.Forms.UnhandledExceptionMode]::ThrowException);[Windows.Forms.Application]::EnableVisualStyles()')
