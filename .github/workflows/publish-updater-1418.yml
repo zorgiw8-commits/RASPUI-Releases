@@ -20,7 +20,7 @@ jobs:
         shell: powershell
         run: |
           $file='packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe'
-          if((Get-FileHash $file).Hash -ne 'c58f724cb0709401986326693d69a2bdc6f2c9fd0097c3f80c8a852c9e380373'){throw 'Hash'}
+          if((Get-FileHash $file).Hash -ne 'cc135a4c32f7921a0889860727949ce0a73ad26ac4b26e475cab1659c99f03f3'){throw 'Hash'}
           7z x -y -overify $file | Out-Null
           if($LASTEXITCODE){throw 'Extraction'}
           foreach($scriptFile in Get-ChildItem verify/*.ps1){
@@ -63,7 +63,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo 'c58f724cb0709401986326693d69a2bdc6f2c9fd0097c3f80c8a852c9e380373  packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe' | sha256sum -c
+          echo 'cc135a4c32f7921a0889860727949ce0a73ad26ac4b26e475cab1659c99f03f3  packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe' | sha256sum -c
           if ! gh release view updater-v1.4.18 >/dev/null 2>&1; then
             gh release create updater-v1.4.18 packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.18" --notes-file packages/updater-1.4.18/NOTAS.md
           fi
