@@ -1,0 +1,50 @@
+name: Publicar Updater 1.4.21
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-updater-1421.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17842904219/zip" > build.zip
+          echo 'e979d3188e3c32196bc96f2b699dc89f4420f8077c08727cd1271120c9a30baf  build.zip' | sha256sum -c
+          unzip -jo build.zip RASPUI_Updater_Setup_v1.4.21.exe
+          echo '1f323057aebcc95a7da586af90da8b2c603302066ae3d65b17bf352f2253b6a6  RASPUI_Updater_Setup_v1.4.21.exe' | sha256sum -c
+          gh release download updater-v1.4.20 --pattern RASPUI_Updater_Setup_v1.4.20.exe
+          echo 'b88da91afc6941aca32e0f71a5f233c17341189c30e84b903310b84c5a8598c9  RASPUI_Updater_Setup_v1.4.20.exe' | sha256sum -c
+          7z x -y -oold RASPUI_Updater_Setup_v1.4.20.exe 'Engine/*' >/dev/null
+          test -f old/Engine/releases.cjs
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view updater-v1.4.21 >/dev/null 2>&1; then
+            gh release create updater-v1.4.21 RASPUI_Updater_Setup_v1.4.21.exe --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.21" --notes "Nuevos iconos integrados para los 13 módulos de RASPUI. Botón Actualizar por módulo y ventana ampliada para mostrar los controles."
+          fi
+      - name: Comprobar la descarga pública desde 1.4.20
+        run: |
+          cat > check.cjs <<'EOF'
+          const rel=require('./old/Engine/releases.cjs'),fs=require('fs'),assert=require('assert/strict');
+          (async()=>{
+            const m=(await rel.check()).manager;
+            assert.equal(m?.version,'1.4.21');
+            const dir=fs.mkdtempSync('check-');
+            await rel.manager({version:m.version,digest:m.file.digest},dir,()=>{});
+            assert(fs.readFileSync(dir+'/Setup.exe').equals(fs.readFileSync('RASPUI_Updater_Setup_v1.4.21.exe')));
+            console.log('PASS 1.4.20 -> 1.4.21')
+          })()
+          EOF
+          for i in {1..8}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
