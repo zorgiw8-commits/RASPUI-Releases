@@ -1,0 +1,1 @@
+Nombre corregido en el selector, el panel y la lista de accesorios de WoW. Winterspring TIGER GANG conserva los ajustes y los avisos de Ready y Echo.

@@ -1,0 +1,76 @@
+name: Publicar Updater 1.4.17
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/updater-1.4.17/**'
+      - '.github/workflows/publish-updater-1417.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar instalador y motor de módulos
+        shell: powershell
+        run: |
+          $file='packages/updater-1.4.17/RASPUI_Updater_Setup_v1.4.17.exe'
+          if((Get-FileHash $file).Hash -ne 'abb1232ab24b0c447f9d3e5e99ef82d9bc36651a433923568b1deb847bc1336d'){throw 'Hash'}
+          7z x -y -overify $file | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.17/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          node packages/updater-1.4.17/bundled.cjs
+          if($LASTEXITCODE){throw 'Wintersaber'}
+          & ./packages/updater-1.4.17/smoke.ps1
+          7z x -y -oold packages/updater-1.4.16/RASPUI_Updater_Setup_v1.4.16.exe | Out-Null
+          if($LASTEXITCODE){throw 'Previous version'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-Windows
+          path: '*.png'
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: previous-engine
+          path: old/Engine
+          retention-days: 1
+  publish:
+    needs: smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: previous-engine
+          path: old/Engine
+      - name: Publicar en GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo 'abb1232ab24b0c447f9d3e5e99ef82d9bc36651a433923568b1deb847bc1336d  packages/updater-1.4.17/RASPUI_Updater_Setup_v1.4.17.exe' | sha256sum -c
+          if ! gh release view updater-v1.4.17 >/dev/null 2>&1; then
+            gh release create updater-v1.4.17 packages/updater-1.4.17/RASPUI_Updater_Setup_v1.4.17.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.17" --notes-file packages/updater-1.4.17/NOTAS.md
+          fi
+      - name: Verificar detección y descarga desde 1.4.16
+        run: |
+          for i in {1..10}; do
+            node packages/updater-1.4.17/detect.cjs && exit 0
+            sleep 7
+          done
+          exit 1
