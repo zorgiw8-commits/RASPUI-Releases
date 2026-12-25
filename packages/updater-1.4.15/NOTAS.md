@@ -1,0 +1,1 @@
+Interfaz con Oswald, pestañas de Módulos y Ajustes, y acceso a Loot Data. Wintersaber incluye los avisos de Winterfall E'ko y el mensaje Ready al completar Winterfall Intrusion. Se mantiene la comprobación opcional cada 30 minutos.
