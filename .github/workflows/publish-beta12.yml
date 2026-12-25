@@ -1,0 +1,36 @@
+name: RASPUI Beta 1.2 - Echo
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.2/**','.github/workflows/publish-beta12.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar avisos y paquetes
+        working-directory: packages/beta1.2
+        run: |
+          echo 'cd006c8bcf3c3a766d68de67b1ffbad94e99f0c86724770e8858898a48991fac  RASPUI.zip' | sha256sum -c
+          echo '3530e62f5caebe77eb0be2d93381e9f5ebde56e8d912fa5c5c21a61ca3b57c5e  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          cmp Ready.lua RASPUI_Wintersaber/Ready.lua
+          unzip -tq RASPUI.zip
+          if ! command -v lua >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.1; fi
+          lua test.lua
+          lua square.lua
+          cmp Echo.lua RASPUI_Wintersaber/Echo.lua
+      - name: Publicar y verificar
+        working-directory: packages/beta1.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-beta1.2 RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.2 · Winterspring TIGER GANG" --notes "Icono cuadrado de Winterfall E’ko con esquinas rectas y zoom del 19 %. Prueba con /raspuecho."
+          gh release download addon-v2.0.0-beta1.2 -D verified
+          cmp RASPUI.zip verified/RASPUI.zip
+          cmp RASPUI_Wintersaber.zip verified/RASPUI_Wintersaber.zip
