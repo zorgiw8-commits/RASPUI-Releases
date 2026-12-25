@@ -1,0 +1,47 @@
+name: RASPUI Beta 1.14 - Debuffs
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.14/**','.github/workflows/publish-beta114.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/beta1.14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar la rejilla, las coordenadas y la escala
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd ../..
+          echo '10e478f51a935ecce5143b9bd34818437479fdfa1ddcad0cbc2bb8f38b44340c  packages/beta1.7/RASPUI.zip' | sha256sum -c
+          echo '421b372f5a73d8f68e437857cdd51356b0fe1fdcd65f88f0ba552c3331507318  packages/beta1.12/RASPUI_Debuffs.zip' | sha256sum -c
+          python3 packages/beta1.13/build.py
+          cd packages/beta1.14
+          mkdir stage
+          cd stage
+          unzip -q ../../../RASPUI.zip
+          unzip -q ../../beta1.12/RASPUI_Debuffs.zip
+          python3 ../patch.py
+          sha256sum -c ../checksums.txt
+          lua5.1 ../grid.lua
+          zip -qr ../RASPUI.zip RASPUI
+          zip -qr ../RASPUI_Debuffs.zip RASPUI_Debuffs
+      - name: Publicar y comparar los dos paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.14
+          gh release create "$tag" RASPUI.zip RASPUI_Debuffs.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.14 · Debuffs" --notes "Debuffs · Mover abre la rejilla de RASPUI para objetivo, personal y marcas. Ajusta con flechas de 1 en 1 px, Mayús de 10 en 10 o escribe X e Y. Probar queda separado. Actualiza RASPUI y Debuffs."
+          gh release download "$tag" -D verified
+          cmp RASPUI_Debuffs.zip verified/RASPUI_Debuffs.zip
+          cmp RASPUI.zip verified/RASPUI.zip
+
+
