@@ -1,1 +1,1 @@
-Interfaz de RASPUI con Oswald cargada directamente, interruptores turquesa y detalles dorados. Selector de módulos en dos columnas con buscador. Se conservan las preferencias y Wintersaber integrado.
+Interfaz de RASPUI con Oswald cargada directamente, interruptores turquesa y detalles dorados. Selector de módulos en dos columnas con buscador. Se conservan las preferencias y Wintersaber integrado. Wintersaber Trainers ahora se llama Winterspring Tiger Gang. Mantiene los ajustes, Ready y Echo.
