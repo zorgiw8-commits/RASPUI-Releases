@@ -1,0 +1,1 @@
+Ventana principal del tamaño del buzón compacto de RASPUI Mail. Letras centradas y contraste claro en los botones activos y desactivados de Módulos, Ajustes, Loot Data y diálogos.
