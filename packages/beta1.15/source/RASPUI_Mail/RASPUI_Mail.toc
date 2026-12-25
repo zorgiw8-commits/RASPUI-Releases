@@ -1,0 +1,22 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Mail
+## Title-esES: RASPUI - Correo
+## Title-esMX: RASPUI - Correo
+## Title-frFR: RASPUI - Courrier
+## Title-deDE: RASPUI - Post
+## Title-itIT: RASPUI - Posta
+## Title-ptBR: RASPUI - Correio
+## Title-ruRU: RASPUI - Почта
+## Title-koKR: RASPUI - 우편
+## Title-zhCN: RASPUI - 邮件
+## Title-zhTW: RASPUI - 郵件
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Mail/Core.lua
+Mail/Compose.lua
+Mail/Message.lua
+Mail/Panel.lua
+Mail/Native.lua
+Mail/Compact.lua
+
+Mail/BulkAttach.lua

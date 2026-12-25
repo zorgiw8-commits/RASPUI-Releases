@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Repair
+## Title-esES: RASPUI - Reparación
+## Title-esMX: RASPUI - Reparación
+## Title-frFR: RASPUI - Réparation
+## Title-deDE: RASPUI - Reparatur
+## Title-itIT: RASPUI - Riparazione
+## Title-ptBR: RASPUI - Reparo
+## Title-ruRU: RASPUI - Ремонт
+## Title-koKR: RASPUI - 수리
+## Title-zhCN: RASPUI - 修理
+## Title-zhTW: RASPUI - 修理
+## Dependencies: RASPUI
+## Version: 2.0.0-beta1.15
+Main.lua

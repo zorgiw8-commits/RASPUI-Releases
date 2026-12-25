@@ -1,0 +1,27 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Adventure Guide
+## Title-esES: RASPUI - Diario de aventuras
+## Title-esMX: RASPUI - Diario de aventuras
+## Title-frFR: RASPUI - Guide de l’aventurier
+## Title-deDE: RASPUI - Abenteuerführer
+## Title-itIT: RASPUI - Diario delle avventure
+## Title-ptBR: RASPUI - Guia de Aventuras
+## Title-ruRU: RASPUI - Путеводитель
+## Title-koKR: RASPUI - 모험 안내서
+## Title-zhCN: RASPUI - 冒险指南
+## Title-zhTW: RASPUI - 冒險指南
+## Notes: Integration with Exehn’s official guide.
+## Notes-esES: Integración independiente con el Diario de Aventuras oficial de Exehn.
+## Notes-esMX: Integración independiente con el Diario de Aventuras oficial de Exehn.
+## Notes-frFR: Intégration au guide officiel d’Exehn.
+## Notes-deDE: Integration in Exehns offiziellen Guide.
+## Notes-itIT: Integrazione con la guida ufficiale di Exehn.
+## Notes-ptBR: Integração com o guia oficial de Exehn.
+## Notes-ruRU: Интеграция с путеводителем Exehn.
+## Notes-koKR: Exehn 공식 도감 연동
+## Notes-zhCN: 集成 Exehn 官方指南
+## Notes-zhTW: 整合 Exehn 官方指南
+## Dependencies: RASPUI
+## OptionalDeps: ForeverDungeonJournal, DungeonJournal
+## Version: 2.0.0-beta1.15
+Main.lua

@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Pick Pocket
+## Title-esES: RASPUI - Robar
+## Title-esMX: RASPUI - Robar
+## Title-frFR: RASPUI - Vol à la tire
+## Title-deDE: RASPUI - Taschendiebstahl
+## Title-itIT: RASPUI - Borseggio
+## Title-ptBR: RASPUI - Bater Carteira
+## Title-ruRU: RASPUI - Обшаривание карманов
+## Title-koKR: RASPUI - 훔치기
+## Title-zhCN: RASPUI - 搜索
+## Title-zhTW: RASPUI - 偷竊
+## Dependencies: RASPUI
+## Version: 2.0.0-beta1.15
+Main.lua

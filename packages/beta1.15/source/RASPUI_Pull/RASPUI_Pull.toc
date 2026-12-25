@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Countdown
+## Title-esES: RASPUI - Cuenta atrás
+## Title-esMX: RASPUI - Cuenta atrás
+## Title-frFR: RASPUI - Compte à rebours
+## Title-deDE: RASPUI - Countdown
+## Title-itIT: RASPUI - Conto alla rovescia
+## Title-ptBR: RASPUI - Contagem regressiva
+## Title-ruRU: RASPUI - Обратный отсчёт
+## Title-koKR: RASPUI - 초읽기
+## Title-zhCN: RASPUI - 倒计时
+## Title-zhTW: RASPUI - 倒數計時
+## Dependencies: RASPUI
+## Version: 2.0.0-beta1.15
+Main.lua

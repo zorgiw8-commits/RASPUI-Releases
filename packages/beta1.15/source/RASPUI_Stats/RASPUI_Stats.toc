@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Statistics
+## Title-esES: RASPUI - Estadísticas
+## Title-esMX: RASPUI - Estadísticas
+## Title-frFR: RASPUI - Statistiques
+## Title-deDE: RASPUI - Statistiken
+## Title-itIT: RASPUI - Statistiche
+## Title-ptBR: RASPUI - Estatísticas
+## Title-ruRU: RASPUI - Статистика
+## Title-koKR: RASPUI - 통계
+## Title-zhCN: RASPUI - 统计
+## Title-zhTW: RASPUI - 統計
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Stats/RaspuStats.lua

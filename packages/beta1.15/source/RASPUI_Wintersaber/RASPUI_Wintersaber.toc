@@ -1,0 +1,24 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Winterspring TIGER GANG
+## Notes: Rivern, Ready, EKO, loot and High Chief Winterfall timer.
+## Notes-esES: Rivern, Ready, E'ko, botín y temporizador de High Chief Winterfall.
+## Notes-esMX: Rivern, Ready, E'ko, botín y temporizador de High Chief Winterfall.
+## Notes-frFR: Rivern, Ready, EKO, butin et minuterie du grand chef.
+## Notes-deDE: Rivern, Ready, EKO, Beute und High-Chief-Timer.
+## Notes-itIT: Rivern, Ready, EKO, bottino e timer del Gran Capo.
+## Notes-ptBR: Rivern, Ready, EKO, saque e cronômetro do chefe.
+## Notes-ruRU: Риверн, Ready, EKO, добыча и таймер вождя.
+## Notes-koKR: 리베른, Ready, EKO, 전리품 및 대족장 타이머
+## Notes-zhCN: Rivern、Ready、EKO、拾取与大酋长计时器
+## Notes-zhTW: Rivern、Ready、EKO、拾取與大酋長計時器
+## SavedVariablesPerCharacter: RASPUITigerChiefEnd, RASPUITigerChiefOptions
+## Dependencies: RASPUI
+## OptionalDeps: RaspuWintersaber, RASPUI_Echo
+## Version: 2.0.0-beta1.15
+Config.lua
+Main.lua
+Group.lua
+Ready.lua
+Echo.lua
+Options.lua
+Chief.lua

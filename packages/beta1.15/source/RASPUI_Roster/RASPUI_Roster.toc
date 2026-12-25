@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Raid roster
+## Title-esES: RASPUI - Raid Roster
+## Title-esMX: RASPUI - Raid Roster
+## Title-frFR: RASPUI - Effectif du raid
+## Title-deDE: RASPUI - Schlachtzug
+## Title-itIT: RASPUI - Gruppo d'incursione
+## Title-ptBR: RASPUI - Equipe de raide
+## Title-ruRU: RASPUI - Состав рейда
+## Title-koKR: RASPUI - 공격대 명단
+## Title-zhCN: RASPUI - 团队名单
+## Title-zhTW: RASPUI - 團隊名單
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Roster/Roster.lua

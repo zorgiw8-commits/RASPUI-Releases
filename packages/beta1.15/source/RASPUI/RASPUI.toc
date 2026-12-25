@@ -1,0 +1,33 @@
+## Interface: 16001, 16002
+## Title: RASP|cff57dbcbUI|r
+## Version: 2.0.0-beta1.15
+## Author: Javi
+## Notes: Main panel and optional modules.
+## Notes-esES: Panel principal y módulos opcionales de RASPUI.
+## Notes-esMX: Panel principal y módulos opcionales de RASPUI.
+## Notes-frFR: Panneau principal et modules optionnels.
+## Notes-deDE: Hauptfenster und optionale Module.
+## Notes-itIT: Pannello principale e moduli opzionali.
+## Notes-ptBR: Painel principal e módulos opcionais.
+## Notes-ruRU: Главная панель и дополнительные модули.
+## Notes-koKR: 메인 패널 및 선택 모듈
+## Notes-zhCN: 主面板和可选模块
+## Notes-zhTW: 主面板與選用模組
+## IconTexture: Interface\AddOns\RASPUI\Icon
+## OptionalDeps: Auctionator, LibSharedMedia-3.0, SharedMedia, RaspuRaidDebuffs, RaspuRaidLog, RaspuFarm, RaspuMail, RaspuStats, RASPU_RaidRoster
+## SavedVariables: RASPUIDB, RASPUIDebuffsDB, RASPUILogsDB, RASPUIMailDB, RASPUIRosterDB
+## SavedVariablesPerCharacter: RASPUIFarmDB, RASPUISetupDB
+Init.lua
+Locale.lua
+Languages/enUS.lua
+Languages/frFR.lua
+Languages/deDE.lua
+Languages/itIT.lua
+Languages/ptBR.lua
+Languages/ruRU.lua
+Languages/koKR.lua
+Languages/zhCN.lua
+Languages/zhTW.lua
+Hub.lua
+Edit.lua
+Data.lua

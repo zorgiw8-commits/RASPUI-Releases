@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - BiS
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+## OptionalDeps: WowSimsExporter
+BiS/Data.lua
+BiS/IDs.lua
+BiS/Archive.lua
+BiS/Update.lua
+BiS/Phases.lua
+BiS/Enchants.lua
+BiS/Planner.lua
+BiS/Inspect.lua
+BiS/Export.lua
+BiS/Panel.lua

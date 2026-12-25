@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Farming
+## Title-esES: RASPUI - Farmeo
+## Title-esMX: RASPUI - Farmeo
+## Title-frFR: RASPUI - Récolte
+## Title-deDE: RASPUI - Farmen
+## Title-itIT: RASPUI - Raccolta
+## Title-ptBR: RASPUI - Coleta
+## Title-ruRU: RASPUI - Фарм
+## Title-koKR: RASPUI - 파밍
+## Title-zhCN: RASPUI - 刷材料
+## Title-zhTW: RASPUI - 農材料
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Farm/RaspuFarm.lua

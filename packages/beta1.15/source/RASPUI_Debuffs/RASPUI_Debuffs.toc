@@ -1,0 +1,23 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Debuffs and markers
+## Title-esES: RASPUI - Debuffs y marcas
+## Title-esMX: RASPUI - Debuffs y marcas
+## Title-frFR: RASPUI - Affaiblissements et marqueurs
+## Title-deDE: RASPUI - Schwächungen und Markierungen
+## Title-itIT: RASPUI - Penalità e indicatori
+## Title-ptBR: RASPUI - Penalidades e marcadores
+## Title-ruRU: RASPUI - Эффекты и метки
+## Title-koKR: RASPUI - 약화 효과 및 징표
+## Title-zhCN: RASPUI - 减益效果和标记
+## Title-zhTW: RASPUI - 減益效果與標記
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Debuffs/Catalog.lua
+Debuffs/PersonalCatalog.lua
+Debuffs/Typography.lua
+Debuffs/Core.lua
+Debuffs/Native.lua
+Debuffs/Personal.lua
+Debuffs/Options.lua
+Debuffs/Markers.lua
+Order.lua

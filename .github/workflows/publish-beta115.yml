@@ -1,0 +1,39 @@
+name: RASPUI Beta 1.15 - Idiomas
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.15/**','.github/workflows/publish-beta115.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: packages/beta1.15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar idiomas, navegación, WoWSims y versiones
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          python3 stage.py
+          python3 auditkeys.py
+          (cd dist && sha256sum -c ../checksums.txt && find . -name '*.lua' -exec luac5.1 -p {} + && lua5.1 ../check.lua)
+          python3 ziptest.py
+          python3 compare.py built
+      - name: Publicar los 14 paquetes y verificar la descarga
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=addon-v2.0.0-beta1.15
+          gh release create "$tag" built/*.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.15 · Idiomas / Languages" --notes "RASPUI y los 13 módulos detectan el idioma de WoW. Español, inglés, francés, alemán, italiano, portugués, ruso, coreano y chino simplificado y tradicional. Actualiza con RASPUI Updater y recarga la interfaz. Algunos nombres de catálogos externos se mantienen en el idioma de origen.
+
+          RASPUI and all 13 modules follow your WoW client language. Update via RASPUI Updater and reload your UI. Some third-party database names remain in their original language."
+          gh release download "$tag" -D verified
+          python3 compare.py verified

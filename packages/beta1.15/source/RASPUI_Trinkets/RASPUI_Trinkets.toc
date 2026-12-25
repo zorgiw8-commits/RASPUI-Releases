@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Trinkets
+## Title-esES: RASPUI - Abalorios
+## Title-esMX: RASPUI - Abalorios
+## Title-frFR: RASPUI - Bijoux
+## Title-deDE: RASPUI - Schmuckstücke
+## Title-itIT: RASPUI - Monili
+## Title-ptBR: RASPUI - Berloques
+## Title-ruRU: RASPUI - Аксессуары
+## Title-koKR: RASPUI - 장신구
+## Title-zhCN: RASPUI - 饰品
+## Title-zhTW: RASPUI - 飾品
+## Dependencies: RASPUI
+## Version: 2.0.0-beta1.15
+Main.lua

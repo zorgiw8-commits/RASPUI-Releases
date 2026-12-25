@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Combat log
+## Title-esES: RASPUI - Registro de combate
+## Title-esMX: RASPUI - Registro de combate
+## Title-frFR: RASPUI - Journal de combat
+## Title-deDE: RASPUI - Kampflog
+## Title-itIT: RASPUI - Registro di combattimento
+## Title-ptBR: RASPUI - Registro de combate
+## Title-ruRU: RASPUI - Журнал боя
+## Title-koKR: RASPUI - 전투 기록
+## Title-zhCN: RASPUI - 战斗日志
+## Title-zhTW: RASPUI - 戰鬥記錄
+## Version: 2.0.0-beta1.15
+## Dependencies: RASPUI
+Logs/Main.lua
