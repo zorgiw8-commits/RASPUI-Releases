@@ -1,0 +1,36 @@
+name: RASPUI Beta 1.4 - TIGER GANG
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.4/**','.github/workflows/publish-beta14.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar ajustes, avisos y botín
+        working-directory: packages/beta1.4
+        run: |
+          echo '94c9eb04f5962f6709953a1a419096645d32a2e044ec17c528fe1d08a9d3aa25  RASPUI.zip' | sha256sum -c
+          echo '6e5a9ee2dc1903dd24bb4b29d589942cb1305bbee37088a101e79958f3eb99b9  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          unzip -tq RASPUI.zip
+          if ! command -v lua >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.1; fi
+          for f in RASPUI_Wintersaber/*.lua; do luac -p "$f"; cmp "source/$(basename "$f")" "$f"; done
+          lua test_group.lua
+          lua test_notices.lua
+          lua test_options.lua
+      - name: Publicar y verificar
+        working-directory: packages/beta1.4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-beta1.4 RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.4 · Winterspring TIGER GANG" --notes "Panel de configuración propio, Free for All automático para el líder de grupo en Winterspring, ajustes persistentes de avisos Ready y EKO y pruebas desde la interfaz."
+          gh release download addon-v2.0.0-beta1.4 -D verified
+          cmp RASPUI.zip verified/RASPUI.zip
+          cmp RASPUI_Wintersaber.zip verified/RASPUI_Wintersaber.zip
