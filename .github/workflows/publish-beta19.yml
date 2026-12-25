@@ -1,0 +1,39 @@
+name: RASPUI Beta 1.9 - Mail
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.9/**','.github/workflows/publish-beta19.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/beta1.9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar la recogida y el borrado
+        run: |
+          echo 'aa389f822d93e38154ebb3925d1c7e144d97473dd743bcc069ffccb1d01f5dcc  RASPUI_Mail.zip' | sha256sum -c
+          unzip -q RASPUI_Mail.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          lua5.1 test.lua RASPUI_Mail/Mail/*.lua
+          cd ../..
+          echo '10e478f51a935ecce5143b9bd34818437479fdfa1ddcad0cbc2bb8f38b44340c  packages/beta1.7/RASPUI.zip' | sha256sum -c
+          python3 packages/beta1.9/build.py
+          mv RASPUI.zip packages/beta1.9/
+      - name: Publicar y comparar los dos paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.9
+          gh release create "$tag" RASPUI.zip RASPUI_Mail.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.9 · Mail" --notes "Abrir todo recoge varios adjuntos por carta cuando el cliente lo permite y continúa sin pausa fija al recibir confirmación. Se borran los mensajes recién vaciados cuando WoW permite eliminarlos. Se conservan las cartas que solo contenían texto. El envío no cambia."
+          gh release download "$tag" -D verified
+          cmp RASPUI_Mail.zip verified/RASPUI_Mail.zip
+          cmp RASPUI.zip verified/RASPUI.zip
+
