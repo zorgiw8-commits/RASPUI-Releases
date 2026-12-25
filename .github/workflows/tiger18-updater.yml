@@ -1,0 +1,47 @@
+name: Compatibilidad de Tiger Gang Beta 1.8 con Updater 1.4.19
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.8/fix/**','.github/workflows/tiger18-updater.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Probar actualización automática antes de publicar
+        shell: bash
+        run: |
+          echo '10e478f51a935ecce5143b9bd34818437479fdfa1ddcad0cbc2bb8f38b44340c  packages/beta1.7/RASPUI.zip' | sha256sum -c
+          file=packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe
+          echo "4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb  $file" | sha256sum -c
+          7z x -y "$file" 'Engine/*' > extraction.log
+          cp packages/beta1.8/RASPUI_Wintersaber.zip .
+          echo '0760775f7cb2990f3e850f183dfcf37b8a672483fc45f270f8a70775d4d1143c  RASPUI_Wintersaber.zip' | sha256sum -c
+          python packages/beta1.8/fix/build.py
+          node packages/beta1.8/fix/test.cjs
+      - name: Añadir el paquete base sin sobrescribir archivos
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.8
+          gh release download "$tag" -D verify
+          cmp RASPUI_Wintersaber.zip verify/RASPUI_Wintersaber.zip
+          if [ ! -f verify/RASPUI.zip ]; then
+            gh release upload "$tag" RASPUI.zip
+            gh release download "$tag" -D verify -p RASPUI.zip
+          fi
+          cmp RASPUI.zip verify/RASPUI.zip
+      - name: Probar detección y descarga desde GitHub
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            if node packages/beta1.8/fix/test.cjs --live; then exit 0; fi
+            sleep 15
+          done
+          exit 1
