@@ -1,0 +1,14 @@
+RASPUI Hub.lua - World of Warcraft / Blizzard Entertainment
+BiS - INV_Chest_Chain_03 - https://wow.zamimg.com/images/wow/icons/large/inv_chest_chain_03.jpg
+Roster - INV_BannerPVP_02 - https://wow.zamimg.com/images/wow/icons/large/inv_bannerpvp_02.jpg
+Debuffs - Spell_Shadow_CurseOfSargeras - https://wow.zamimg.com/images/wow/icons/large/spell_shadow_curseofsargeras.jpg
+Logs - INV_Misc_Book_09 - https://wow.zamimg.com/images/wow/icons/large/inv_misc_book_09.jpg
+Farm - INV_Misc_Bag_10 - https://thewowdb.com/assets/icons-png/56/inv_misc_bag_10.png
+Mail - INV_Letter_15 - https://wow.zamimg.com/images/wow/icons/large/inv_letter_15.jpg
+Stats - INV_Misc_Spyglass_03 - https://wow.zamimg.com/images/wow/icons/large/inv_misc_spyglass_03.jpg
+Pull - Ability_Warrior_RallyingCry - https://wow.zamimg.com/images/wow/icons/large/ability_warrior_rallyingcry.jpg
+Trinkets - INV_Jewelry_TrinketPVP_01 - https://wow.zamimg.com/images/wow/icons/large/inv_jewelry_trinketpvp_01.jpg
+Repair - Trade_BlackSmithing - https://wow.zamimg.com/images/wow/icons/large/trade_blacksmithing.jpg
+Pockets - INV_Misc_Key_03 - https://wow.zamimg.com/images/wow/icons/large/inv_misc_key_03.jpg
+Journal - INV_Misc_Book_11 - https://wow.zamimg.com/images/wow/icons/large/inv_misc_book_11.jpg
+Wintersaber - Ability_Mount_WhiteTiger - https://render.worldofwarcraft.com/us/icons/56/ability_mount_whitetiger.jpg
