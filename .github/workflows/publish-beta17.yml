@@ -1,0 +1,39 @@
+name: RASPUI Beta 1.7 - Acceso desde el panel
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.7/**','.github/workflows/publish-beta17.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/beta1.7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar paquetes y accesos sin comandos
+        run: |
+          sha256sum -c SHA256SUMS
+          for z in RASPUI*.zip; do
+            unzip -q "$z"
+            d=${z%.zip}
+            grep -Fx '## Version: 2.0.0-beta1.7' "$d/$d.toc"
+          done
+          if grep -rE 'SlashCmdList|SLASH_|RegisterChatCommand|/raspui|/rr\b|/rroster|/raspuroster|/rui\b' --include='*.lua' --include='*.toc' RASPUI*/; then exit 1; fi
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          find RASPUI*/ -name '*.lua' -print0 | xargs -0 -n1 luac5.1 -p
+          lua5.1 test_hub.lua
+      - name: Publicar y comparar los cinco paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.7
+          gh release create "$tag" RASPUI*.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.7 · Acceso sin comandos" --notes "Abre RASPUI con clic izquierdo en el minimapa y usa el derecho para editar posiciones. Raid Roster, BiS, Registro de combate y Estadísticas se abren desde el panel. Se eliminan los comandos propios de RASPUI. Se conservan las preferencias del usuario."
+          gh release download "$tag" -D verified
+          for z in RASPUI*.zip; do cmp "$z" "verified/$z"; done
