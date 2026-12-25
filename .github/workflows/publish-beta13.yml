@@ -1,0 +1,36 @@
+name: RASPUI Beta 1.3 - EKO
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.3/**','.github/workflows/publish-beta13.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar avisos y paquetes
+        working-directory: packages/beta1.3
+        run: |
+          echo 'ff5f940b8967af5e4fe9e9758b1bc9188cfa23d7f29f697ee2c6c4929cfc70e4  RASPUI.zip' | sha256sum -c
+          echo 'e0c4cd7720cd7763bea31ea07f6a2c006843b289a5212b881f63113f9d5b3f89  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          cmp Ready.lua RASPUI_Wintersaber/Ready.lua
+          unzip -tq RASPUI.zip
+          if ! command -v lua >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.1; fi
+          lua test.lua
+          lua square.lua
+          cmp Echo.lua RASPUI_Wintersaber/Echo.lua
+      - name: Publicar y verificar
+        working-directory: packages/beta1.3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-beta1.3 RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.3 · Winterspring TIGER GANG" --notes "Aviso central y mensaje de grupo EKO. Se mantienen el icono cuadrado y los avisos Ready."
+          gh release download addon-v2.0.0-beta1.3 -D verified
+          cmp RASPUI.zip verified/RASPUI.zip
+          cmp RASPUI_Wintersaber.zip verified/RASPUI_Wintersaber.zip
