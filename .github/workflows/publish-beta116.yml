@@ -1,0 +1,42 @@
+name: RASPUI Beta 1.16 - Correo
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.16/**','.github/workflows/publish-beta116.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar adjuntos con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          find RASPUI RASPUI_Mail -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 ../../beta1.16/regression.lua
+          lua5.1 ../check.lua
+          zip -qr RASPUI.zip RASPUI
+          zip -qr RASPUI_Mail.zip RASPUI_Mail
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.16
+          gh release create "$tag" RASPUI.zip RASPUI_Mail.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.16 · Correo" --notes "Corrige el error de BulkAttach al abrir el correo con el medidor de daño activo. Actualiza RASPUI y Correo y recarga la interfaz. / Fixes a mail attachment error when scanning damage meter frames."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Mail.zip verify/RASPUI_Mail.zip
