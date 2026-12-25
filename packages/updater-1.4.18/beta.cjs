@@ -7,9 +7,9 @@ async function build(){
  assert(rel.key(target)>rel.key('2.0.0-alpha8.22'))
  fs.mkdirSync('dist',{recursive:true})
  for(const name of names){
-  const piece=addon.pieces[name]
+  const piece=addon.pieces[name] || (['RASPUI_Debuffs','RASPUI_Roster'].includes(name)?{local:true,version:'2.0.0-alpha8.2'}:null)
   assert(piece && rel.key(piece.version)<=rel.key(target),name)
-  const src=piece.bundled?fs.readFileSync(root+'/'+name+'.zip'):await upd.download(piece)
+  const src=piece.local?fs.readFileSync(path.join(__dirname,name+'.zip')):piece.bundled?fs.readFileSync(root+'/'+name+'.zip'):await upd.download(piece)
   const a=await upd.readArchive(src)
   assert(a.modules.size===1&&a.modules.has(name))
   const z=await ZIP.loadAsync(src,{checkCRC32:true})
