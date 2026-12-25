@@ -1,0 +1,40 @@
+name: RASPUI Beta 1.10 - Wintersaber
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.10/**','.github/workflows/publish-beta110.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/beta1.10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar avisos y sincronización
+        run: |
+          echo '6bf0fb7ad593338b0469c34803d588977e1ac73654721936f906a22a0c187d29  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          (cd RASPUI_Wintersaber && lua5.1 ../test.lua)
+          cd ../..
+          echo '10e478f51a935ecce5143b9bd34818437479fdfa1ddcad0cbc2bb8f38b44340c  packages/beta1.7/RASPUI.zip' | sha256sum -c
+          python3 packages/beta1.10/build.py
+          mv RASPUI.zip packages/beta1.10/
+      - name: Publicar y comparar los dos paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.10
+          gh release create "$tag" RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.10 · Wintersaber" --notes "Winterspring TIGER GANG · Aviso de High Chief Winterfall con posición arrastrable, texto, tamaño, sonido, antelación y prueba. Sincronización opcional de muertes detectadas en grupo o banda. Actívala en ambos clientes. Reaparición estimada. Pendiente de validación dentro del juego."
+          gh release download "$tag" -D verified
+          cmp RASPUI_Wintersaber.zip verified/RASPUI_Wintersaber.zip
+          cmp RASPUI.zip verified/RASPUI.zip
+
+
