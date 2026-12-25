@@ -1,0 +1,49 @@
+name: Publicar Updater 1.4.20
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-updater-1420.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17839478919/zip" > build.zip
+          echo '4e06d8e3996c297f128e9334581095d027bcb8f2296f5c9e9e238c3376e4f4fb  build.zip' | sha256sum -c
+          unzip -jo build.zip RASPUI_Updater_Setup_v1.4.20.exe
+          echo 'b88da91afc6941aca32e0f71a5f233c17341189c30e84b903310b84c5a8598c9  RASPUI_Updater_Setup_v1.4.20.exe' | sha256sum -c
+          echo '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb  packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe' | sha256sum -c
+          7z x -y -oold packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe 'Engine/*' >/dev/null
+          test -f old/Engine/releases.cjs
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view updater-v1.4.20 >/dev/null 2>&1; then
+            gh release create updater-v1.4.20 RASPUI_Updater_Setup_v1.4.20.exe --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.20" --notes "Los 13 módulos se gestionan desde la ventana principal con interruptores, versiones instaladas y disponibles y actualización individual. Ajustes y Loot Data en la cabecera. Aviso independiente del programa junto a su versión."
+          fi
+      - name: Comprobar la descarga pública desde 1.4.19
+        run: |
+          cat > check.cjs <<'EOF'
+          const rel=require('./old/Engine/releases.cjs'),fs=require('fs'),assert=require('assert/strict');
+          (async()=>{
+            const m=(await rel.check()).manager;
+            assert.equal(m?.version,'1.4.20');
+            const dir=fs.mkdtempSync('check-');
+            await rel.manager({version:m.version,digest:m.file.digest},dir,()=>{});
+            assert(fs.readFileSync(dir+'/Setup.exe').equals(fs.readFileSync('RASPUI_Updater_Setup_v1.4.20.exe')));
+            console.log('PASS 1.4.19 -> 1.4.20')
+          })()
+          EOF
+          for i in {1..8}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
