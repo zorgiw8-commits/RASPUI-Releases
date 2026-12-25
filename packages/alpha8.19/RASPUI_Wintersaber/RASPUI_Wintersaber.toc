@@ -1,0 +1,8 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Wintersaber Trainers
+## Notes: Acepta y entrega las misiones repetibles de Rivern Frostwind. Mayúsculas para omitir.
+## Dependencies: RASPUI
+## OptionalDeps: RaspuWintersaber
+## Version: 2.0.0-alpha8.19
+Main.lua
+Ready.lua
