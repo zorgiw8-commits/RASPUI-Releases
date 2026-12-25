@@ -1,0 +1,1 @@
+Botones compactos al estilo del buzón de RASPUI Mail, con Oswald centrada. Buscar ahora permanece visible en la cabecera de Módulos y Ajustes.
