@@ -1,0 +1,36 @@
+name: RASPUI Beta 1.6 - Debuffs y marcas
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.6/**','.github/workflows/publish-beta16.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar paquetes y orden de auras
+        working-directory: packages/beta1.6
+        run: |
+          echo 'a02c689564980e7d32caf42e1548e3be0f0e5add96f584508d5c08fc968846d7  RASPUI.zip' | sha256sum -c
+          echo 'd6935eb8023e47ff85695f4600f036d822af726d5e85e33ce2ff0de147aadd03  RASPUI_Debuffs.zip' | sha256sum -c
+          unzip -q RASPUI_Debuffs.zip
+          unzip -q RASPUI.zip
+          if ! command -v lua >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y lua5.1; fi
+          for f in RASPUI_Debuffs/*.lua RASPUI_Debuffs/Debuffs/*.lua; do luac -p "$f"; done
+          lua test_order.lua
+          lua test_ui.lua
+          if grep -RE '(/rrd|/rorden|^[[:space:]]*SLASH_)' RASPUI_Debuffs; then exit 1; fi
+      - name: Publicar y verificar
+        working-directory: packages/beta1.6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create addon-v2.0.0-beta1.6 RASPUI.zip RASPUI_Debuffs.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.6 · Debuffs y marcas" --notes "Debuffs y marcas se abre desde el panel de RASPUI sin registrar comandos propios. Configuración en cuatro pestañas al estilo de Correo. Reordena debuffs, auras personales y marcas arrastrando. Incluye interruptores compactos y restauración del orden."
+          gh release download addon-v2.0.0-beta1.6 -D verified
+          cmp RASPUI.zip verified/RASPUI.zip
+          cmp RASPUI_Debuffs.zip verified/RASPUI_Debuffs.zip
