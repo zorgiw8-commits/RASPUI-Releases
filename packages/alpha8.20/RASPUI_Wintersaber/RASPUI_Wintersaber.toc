@@ -1,0 +1,9 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Wintersaber Trainers
+## Notes: Misiones de Rivern, Ready al completar Winterfall Intrusion y avisos de Winterfall E'ko.
+## Dependencies: RASPUI
+## OptionalDeps: RaspuWintersaber, RASPUI_Echo
+## Version: 2.0.0-alpha8.20
+Main.lua
+Ready.lua
+Echo.lua
