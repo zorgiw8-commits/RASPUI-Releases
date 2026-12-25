@@ -1,0 +1,42 @@
+name: RASPUI Beta 1.12 - Debuffs
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.12/**','.github/workflows/publish-beta112.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/beta1.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar posiciones y escala de Debuffs
+        run: |
+          echo '421b372f5a73d8f68e437857cdd51356b0fe1fdcd65f88f0ba552c3331507318  RASPUI_Debuffs.zip' | sha256sum -c
+          unzip -q RASPUI_Debuffs.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd ../..
+          echo '10e478f51a935ecce5143b9bd34818437479fdfa1ddcad0cbc2bb8f38b44340c  packages/beta1.7/RASPUI.zip' | sha256sum -c
+          python3 packages/beta1.12/build.py
+          mv RASPUI.zip packages/beta1.12/
+          cd packages/beta1.12
+          unzip -q RASPUI.zip RASPUI/Edit.lua
+          (cd RASPUI_Debuffs && lua5.1 ../test.lua)
+      - name: Publicar y comparar los dos paquetes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-v2.0.0-beta1.12
+          gh release create "$tag" RASPUI.zip RASPUI_Debuffs.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.12 · Debuffs" --notes "Debuffs · La rejilla y Probar y mover comparten la posición por personaje de las barras de objetivo, personales y marcas. Conserva la escala al recargar la interfaz."
+          gh release download "$tag" -D verified
+          cmp RASPUI_Debuffs.zip verified/RASPUI_Debuffs.zip
+          cmp RASPUI.zip verified/RASPUI.zip
+
+
