@@ -1,1 +1,1 @@
-Botones compactos al estilo del buzón de RASPUI Mail, con Oswald centrada. Buscar ahora permanece visible en la cabecera de Módulos y Ajustes.
+Botones compactos al estilo del buzón de RASPUI Mail, con Oswald centrada. Buscar ahora permanece visible en la cabecera de Módulos y Ajustes. Logo vectorial transparente y RASPUI 2.0.0 Beta 1 con sus 13 módulos.

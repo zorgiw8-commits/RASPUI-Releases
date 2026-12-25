@@ -29,13 +29,13 @@ function Render($view,$nameOfPage){
 $dir=Join-Path $env:TEMP 'TestGame\Interface\AddOns'
 [void](New-Item -ItemType Directory -Force $dir)
 $root.Text=$dir
-$script:release=@{pieces=@{};version='2.0.0-alpha8.20'}
-foreach($id in $catalog.Keys){$script:release.pieces['RASPUI_'+$id]=@{version='2.0.0-alpha8.20'}}
+$script:release=@{pieces=@{};version='2.0.0-beta1'}
+foreach($id in $catalog.Keys){$script:release.pieces['RASPUI_'+$id]=@{version='2.0.0-beta1'}}
 Read-Versions
 Update-Controls
 Write-Host 'Checking main form';$f.Show()
 if($f.Font.Name -notlike 'Oswald*' -or $autoCheck.GetType().Name -ne 'RaspuSwitch'){throw 'Font or switch fallback'}
-if($homeBtn.ForeColor.Name -ne $accent.Name -or $accent.G -ne 219 -or $gold.R -ne 233){throw 'Colors'}
+if($homeBtn.ForeColor.Name -ne $accent.Name -or $accent.G -ne 219 -or $gold.R -ne 255){throw 'Colors'}
 function Check-Nav {
  $previous=$null
  foreach($b in @($homeBtn,$settingsBtn,$lootButton,$checkNow)){

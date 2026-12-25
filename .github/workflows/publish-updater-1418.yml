@@ -20,7 +20,7 @@ jobs:
         shell: powershell
         run: |
           $file='packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe'
-          if((Get-FileHash $file).Hash -ne 'cc135a4c32f7921a0889860727949ce0a73ad26ac4b26e475cab1659c99f03f3'){throw 'Hash'}
+          if((Get-FileHash $file).Hash -ne '0d7d6bf153c8cc55705b97719762cde4ea250446a3c03164b1d23f4876e6eb2e'){throw 'Hash'}
           7z x -y -overify $file | Out-Null
           if($LASTEXITCODE){throw 'Extraction'}
           foreach($scriptFile in Get-ChildItem verify/*.ps1){
@@ -32,9 +32,17 @@ jobs:
           if($LASTEXITCODE){throw 'Modules'}
           node packages/updater-1.4.18/bundled.cjs
           if($LASTEXITCODE){throw 'Wintersaber'}
+          node packages/updater-1.4.18/beta.cjs
+          if($LASTEXITCODE){throw 'Beta'}
           & ./packages/updater-1.4.18/smoke.ps1
           7z x -y -oold packages/updater-1.4.17/RASPUI_Updater_Setup_v1.4.17.exe | Out-Null
           if($LASTEXITCODE){throw 'Previous version'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta1
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: RASPUI-Windows
@@ -59,11 +67,21 @@ jobs:
         with:
           name: previous-engine
           path: old/Engine
+      - uses: actions/download-artifact@v4
+        with:
+          name: beta1
+          path: dist
       - name: Publicar en GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo 'cc135a4c32f7921a0889860727949ce0a73ad26ac4b26e475cab1659c99f03f3  packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe' | sha256sum -c
+          echo '0d7d6bf153c8cc55705b97719762cde4ea250446a3c03164b1d23f4876e6eb2e  packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe' | sha256sum -c
+          test "$(ls dist/*.zip | wc -l)" = 14
+          if ! gh release view addon-v2.0.0-beta1 >/dev/null 2>&1; then
+            gh release create addon-v2.0.0-beta1 dist/*.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1" --notes "RASPUI y los 13 módulos pasan a Beta 1. Winterspring TIGER GANG incluye Ready y Echo."
+          fi
+          gh release view addon-v2.0.0-beta1 --json assets --jq '.assets[].name' | sort > published.txt
+          ls dist | sort | diff - published.txt
           if ! gh release view updater-v1.4.18 >/dev/null 2>&1; then
             gh release create updater-v1.4.18 packages/updater-1.4.18/RASPUI_Updater_Setup_v1.4.18.exe --target "$GITHUB_SHA" --title "RASPUI Updater 1.4.18" --notes-file packages/updater-1.4.18/NOTAS.md
           fi
