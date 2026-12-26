@@ -1,0 +1,43 @@
+name: RASPUI Beta 1.22 - Alterac Valley
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.22/**','.github/workflows/publish-beta122.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar Alterac Valley con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.22/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          cp ../../beta1.22/Alterac.lua RASPUI/
+          python3 ../../beta1.22/build.py
+          find RASPUI -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 ../../beta1.22/test.lua
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.22
+          gh release create "$tag" RASPUI.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.22 · Alterac Valley" --notes "Alterac Valley integrado en el núcleo. Panel automático con reputación, honor estimado, resultados y récords por personaje. Actualiza RASPUI y recarga la interfaz."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+
