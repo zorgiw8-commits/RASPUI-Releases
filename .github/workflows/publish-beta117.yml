@@ -1,0 +1,43 @@
+name: RASPUI Beta 1.17 - Winterspring
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.17/**','.github/workflows/publish-beta117.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar reputación con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.17/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          cp ../../beta1.17/RASPUI_Wintersaber/* RASPUI_Wintersaber/
+          find RASPUI RASPUI_Wintersaber -name '*.lua' -exec luac5.1 -p {} +
+          (cd RASPUI_Wintersaber && lua5.1 ../../../beta1.17/test.lua)
+          zip -qr RASPUI.zip RASPUI
+          zip -qr RASPUI_Wintersaber.zip RASPUI_Wintersaber
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.17
+          gh release create "$tag" RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.17 · Winterspring" --notes "Winterspring TIGER GANG · Barra de reputación centrada arriba, movible con Mayús y arrastre. Cronómetros por misión y estimaciones de entregas y tiempo."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Wintersaber.zip verify/RASPUI_Wintersaber.zip
