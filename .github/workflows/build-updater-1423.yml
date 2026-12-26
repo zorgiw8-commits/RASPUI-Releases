@@ -1,0 +1,95 @@
+name: RASPUI Updater 1.4.23
+on:
+  push:
+    branches: [main]
+    paths: ['packages/updater-1.4.23/**','.github/workflows/build-updater-1423.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+          Copy-Item "$p/setup1423.nsi" .
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.23'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1423.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.23.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          & ./packages/updater-1.4.23/smoke.ps1
+          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Alterac;if(!a)throw Error('Missing Alterac in catalog');console.log(a.version)})"
+          if($LASTEXITCODE){throw 'Alterac catalog'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.23
+          path: |
+            RASPUI_Updater_Setup_v1.4.23.exe
+            *.png
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RASPUI-1.4.23
+      - name: Validar el instalador anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s RASPUI_Updater_Setup_v1.4.23.exe
+          gh release download updater-v1.4.22 --pattern RASPUI_Updater_Setup_v1.4.22.exe
+          7z x -y -oold RASPUI_Updater_Setup_v1.4.22.exe 'Engine/*' >/dev/null
+          test -f old/Engine/releases.cjs
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create updater-v1.4.23 RASPUI_Updater_Setup_v1.4.23.exe --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.23" --notes "Alterac Valley como módulo opcional. Lista de módulos con desplazamiento por rueda y barra integrada. Marca Alterac Valley y aplica los cambios para instalarlo."
+      - name: Comprobar la descarga pública desde 1.4.22
+        run: |
+          cat > check.cjs <<'EOF'
+          const rel=require('./old/Engine/releases.cjs'),fs=require('fs'),assert=require('assert/strict');
+          (async()=>{
+            const m=(await rel.check()).manager;
+            assert.equal(m?.version,'1.4.23');
+            const dir=fs.mkdtempSync('check-');
+            await rel.manager({version:m.version,digest:m.file.digest},dir,()=>{});
+            assert(fs.readFileSync(dir+'/Setup.exe').equals(fs.readFileSync('RASPUI_Updater_Setup_v1.4.23.exe')));
+            console.log('PASS 1.4.22 -> 1.4.23')
+          })()
+          EOF
+          for i in {1..8}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
