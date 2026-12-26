@@ -1,0 +1,45 @@
+name: RASPUI Beta 1.20 - Robar BRD
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.20/**','.github/workflows/publish-beta120.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar Robar BRD con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.20/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          cp ../../beta1.20/RASPUI_Pockets.zip .
+          echo '6760789af1e7793e60aea08bb1f527e6f1200bb9fbb680711fb1e52e04efc179  RASPUI_Pockets.zip' | sha256sum -c
+          mv RASPUI_Pockets previous-pockets
+          unzip -q RASPUI_Pockets.zip
+          find RASPUI RASPUI_Pockets -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 ../../beta1.20/test.lua
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.20
+          gh release create "$tag" RASPUI.zip RASPUI_Pockets.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.20 · Robar BRD" --notes "Robar · BRD. Dos columnas para robos y cajas frente a bosses, con tiempo, monedas y rendimiento por minuto. Alterna entre vendedor y Auctionator. Actualiza el núcleo y Robar y recarga la interfaz."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Pockets.zip verify/RASPUI_Pockets.zip
