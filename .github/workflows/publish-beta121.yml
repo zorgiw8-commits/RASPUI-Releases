@@ -1,0 +1,45 @@
+name: RASPUI Beta 1.21 - Correo
+on:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.21/**','.github/workflows/publish-beta121.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar Correo con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.21/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          cp ../../beta1.21/RASPUI_Mail.zip .
+          echo 'ed16aefdc39229467c686cabbbc80605694aa3bba484b4698989813c57baabdd  RASPUI_Mail.zip' | sha256sum -c
+          mv RASPUI_Mail previous-mail
+          unzip -q RASPUI_Mail.zip
+          find RASPUI RASPUI_Mail -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 ../../beta1.21/test.lua
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.21
+          gh release create "$tag" RASPUI.zip RASPUI_Mail.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.21 · Correo" --notes "Correo · BulkAttach ya no recorre toda la interfaz. Limita la búsqueda a botones de bolsas mientras se muestra Enviar correo. Actualiza el núcleo y Correo y recarga la interfaz."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Mail.zip verify/RASPUI_Mail.zip
