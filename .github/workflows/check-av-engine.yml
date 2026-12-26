@@ -1,0 +1,17 @@
+name: Validar catálogo del Updater
+on:
+  push:
+    paths: ['.github/workflows/check-av-engine.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          7z x -y -ocheck packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe 'Engine/*.cjs' >/dev/null
+          ls check/Engine
+          grep -inE 'wintersaber|modules|pieces|addons|RASPUI_' check/Engine/*.cjs | cut -c1-350 | head -90
