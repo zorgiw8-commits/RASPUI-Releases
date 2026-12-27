@@ -71,3 +71,37 @@ for _,v in ipairs({{"gorge",1452,58,76},{"azshara",1447,57,38},{"azshara",1447,5
  print(v[1],v[5],n,m,a==b,a:sub(1,70))
  assert(a==b and n>0)
 end
+local H={}
+local function source(name) assert(loadfile(folder..name..".lua"))("RASPUI_Mining",H) end
+TMBMinerNavigationFrame=nil;RaspuPersonalDB=nil;RASPUIMiningDB={}
+function methods:SetPoint(...) self.anchor={...} end
+function methods:SetText(v) self.text=v end
+function methods:SetStatusBarColor(...) self.color={...} end
+function methods:SetValue(v) self.amount=v end
+function methods:GetCenter() if self==UIParent then return 400,400 end return 510,500 end
+source("Bridge");source("RouteData");source("Core");source("Bars")
+local db=H.Core.Initialize()
+RUIMiningCompass.scripts.OnEvent(nil,"PLAYER_LOGIN")
+local a,b=CreateFrame(),CreateFrame()
+H.alignText(a,b,false)
+assert(a.anchor[2]==RUIMiningCompass and b.anchor[2]==a)
+local groups=H.Core.RoutePoolsFor("gorge")
+local n=#widgets
+now=1000
+H.Core.Deplete("south","me",1)
+H.showBars(groups)
+local south,mid,north=widgets[n+1],widgets[n+5],widgets[n+9]
+assert(south.name.text=="Sur" and mid.name.text=="Medio" and north.name.text=="Norte")
+assert(south.value.text=="3:10" and mid.value.text=="READY" and north.value.text=="READY")
+now=1189;H.showBars(groups);assert(south.value.text=="0:01")
+now=1190;H.showBars(groups);assert(south.value.text=="READY")
+local pos=RUIMiningCompass.anchor
+RUIMiningRespawns.scripts.OnDragStart()
+RUIMiningRespawns.scripts.OnDragStop()
+assert(RASPUIMiningDB.bars.x==110 and pos==RUIMiningCompass.anchor)
+local barPos=RUIMiningRespawns.anchor
+RUIMiningCompass.scripts.OnDragStart()
+RUIMiningCompass.scripts.OnDragStop()
+assert(RASPUIMiningDB.compass.y==100 and barPos==RUIMiningRespawns.anchor)
+H.showBars({});assert(not RUIMiningRespawns.shown)
+print("HUD OK")

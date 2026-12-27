@@ -30,7 +30,7 @@ jobs:
           python3 ../../beta1.23/build.py
           python3 ../../beta1.25/build.py
           mv RASPUI_Mining ../mining-base
-          echo 'afab8110ce7fbe9f728aee49cb62365c15ee494eca627ebf80714c5e8be8cd2e  ../../beta1.30/module.zip' | sha256sum -c -
+          echo '608039f55a0124a84994ca2e7babda5dae0c6f9476c7603b104b598693813561  ../../beta1.30/module.zip' | sha256sum -c -
           unzip -q ../../beta1.30/module.zip
           grep -q '^## Version: 2.0.0-beta1.30$' RASPUI_Mining/RASPUI_Mining.toc
           sed -i 's/1\.25/1.30/g;s/Torio rico en Darkwhisper/Rutas de minería y flecha independiente/' RASPUI/Hub.lua RASPUI/RASPUI.toc
@@ -55,7 +55,7 @@ jobs:
             done
             exit 0
           fi
-          gh release create "$tag" RASPUI.zip RASPUI_Mining.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.30 · RaspuMining" --notes "RaspuMining en el panel, el menú, el minimapa y los avisos. Ayuda de combate actualizada. Motor original TMB de Treymanblok sin cambios."
+          gh release create "$tag" RASPUI.zip RASPUI_Mining.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.30 · RaspuMining" --notes "RaspuMining. Flecha, yardas e indicaciones sin marco. Temporizadores de respawn independientes con barras de color y READY al vencer. Motor TMB de Treymanblok."
           gh release download "$tag" -D verify
           cmp RASPUI.zip verify/RASPUI.zip
           cmp RASPUI_Mining.zip verify/RASPUI_Mining.zip
