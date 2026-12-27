@@ -1,0 +1,45 @@
+name: Comprobar catálogo Rutas 1.41 desde Updater 1.4.27
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-rutas141.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Descargar la versión pública del gestor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view addon-v2.0.0-beta1.41 --json tagName,assets,isPrerelease
+          gh release download updater-v1.4.27 --pattern RASPUI_Updater_Setup_v1.4.27.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.27.exe 'Engine/*' >/dev/null
+          test -f actual/Engine/releases.cjs
+          cat actual/Engine/releases.cjs
+      - name: Comprobar detección y actualización del módulo
+        run: |
+          node <<'JS'
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert/strict')
+          ;(async()=>{
+            const c=await rel.check()
+            console.log('CATALOG',JSON.stringify({version:c.addon?.version,route:c.addon?.pieces?.RASPUI_Rutas,core:c.addon?.pieces?.RASPUI,manager:c.manager?.version}))
+            assert(c.addon?.pieces?.RASPUI_Rutas,'Rutas not found in public catalogue')
+            assert.match(c.addon.pieces.RASPUI_Rutas.version,/beta1\.41$/)
+            const d=path.resolve('fixture/Interface/AddOns')
+            for(const [name,v] of [['RASPUI','2.0.0-beta1.38'],['RASPUI_Rutas','2.0.0-beta1.40']]){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: '+v+'\n')
+            }
+            const result=await rel.autoUpdate(c.addon,d,console.log)
+            console.log('RESULT',JSON.stringify(result))
+            assert.match(fs.readFileSync(path.join(d,'RASPUI_Rutas/RASPUI_Rutas.toc'),'utf8'),/Version: 2\.0\.0-beta1\.41/)
+            assert(fs.existsSync(path.join(d,'RASPUI_Rutas/HerbData.lua')))
+            console.log('PASS actual Updater 1.4.27 → Rutas 1.41')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
