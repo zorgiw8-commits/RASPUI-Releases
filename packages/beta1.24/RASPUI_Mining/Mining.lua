@@ -1,0 +1,118 @@
+local addon,M=...
+local S=RASPUIShared
+local E=CreateFrame("Frame")
+local db,win,hud,arrow,target,info,lines,arrived,cast
+local skip,speed={},7
+local function pos()
+ local map=C_Map.GetBestMapForUnit("player")
+ if map~=1452 and map~=83 then return end
+ local p=C_Map.GetPlayerMapPosition(map,"player")
+ if p then
+  local x,y=p:GetXY()
+  return x*100,y*100
+ end
+end
+local function clock(t)
+ return ("%d:%02d"):format(math.floor(t/60),t%60)
+end
+local function nextPoint()
+ if target then skip[target]=time()+65 end
+ target,arrived=nil,nil
+end
+local function mined()
+ local x,y=pos()
+ if x and M.record(db,x,y,time()) then
+  info:SetText("Veta registrada")
+  target,arrived=nil,nil
+ else info:SetText("Sin punto conocido a menos de 26 yd") end
+end
+local function refresh()
+ local now=time()
+ for i,name in ipairs(M.groups) do
+  local g=db[i]
+  local left=M.left(g,now)
+  lines[i]:SetText(("%s     %s     ·     %d vetas     ·     ciclo ~%s"):format(name,left>0 and clock(left) or "Revisar",g.count or 0,clock(M.period(g))))
+ end
+ if not db.run then hud:Hide() info:SetText("Ruta en pausa") return end
+ hud:Show()
+ local x,y=pos()
+ arrow:Hide()
+ if not x then info:SetText("Ve a Winterspring") return end
+ local v=GetUnitSpeed("player")
+ if v and v>0 then speed=v end
+ local id=M.choose(db,x,y,now,speed,skip,target)
+ if id~=target then arrived=nil target=id end
+ if not id then info:SetText("Esperando nuevos puntos") return end
+ local p=M.points[id]
+ local dist,dx,dy=M.distance(p,x,y)
+ local left=M.left(db[p[3]],now)
+ local facing=GetPlayerFacing()
+ if facing and dist>10 then
+  arrow:SetRotation(math.atan2(-dx,-dy)-facing)
+  arrow:Show()
+ end
+ info:SetText(("%s   %.1f, %.1f   ·   %.0f yd\n%s"):format(M.groups[p[3]],p[1],p[2],dist,left>0 and ("Previsión ~"..clock(left)) or "Revisar torio"))
+ if dist<=14 and left==0 then
+  arrived=arrived or now
+  if now-arrived>=7 and not UnitCastingInfo("player") then nextPoint() end
+ else arrived=nil end
+end
+local function init()
+ db=RASPUIMiningDB or {}
+ RASPUIMiningDB=db
+ for i=1,3 do db[i]=db[i] or {samples={}} end
+ local W=S.widgets
+ win=S.window("RUIMining","RaspuMining",490,265)
+ W.text(win,17,60,460,"Darkwhisper Gorge   ·   Torio rico   ·   18 ubicaciones",16,true)
+ lines={}
+ for i=1,3 do lines[i]=W.text(win,17,63+i*26,460,"",14) end
+ W.text(win,17,174,460,"Tiempos estimados según tus recogidas. Activa Buscar minerales.",13)
+ W.button(win,17,215,140,"Iniciar",function() db.run=true refresh() end)
+ W.button(win,171,215,140,"Pausar",function() db.run=false refresh() end)
+ W.button(win,325,215,145,"Reiniciar tiempos",function()
+  for i=1,3 do db[i].last=nil end
+  skip={} target=nil arrived=nil refresh()
+ end)
+ hud=CreateFrame("Frame",nil,UIParent,"BackdropTemplate")
+ hud:SetSize(290,96) hud:SetPoint("CENTER",0,200)
+ hud:SetMovable(true) hud:SetClampedToScreen(true) hud:EnableMouse(true)
+ hud:RegisterForDrag("LeftButton")
+ hud:SetScript("OnDragStart",function() hud:StartMoving() end)
+ hud:SetScript("OnDragStop",function() hud:StopMovingOrSizing() end)
+ W.rect(hud,0,0,290,96,.06,.07,.08)
+ arrow=hud:CreateTexture(nil,"ARTWORK")
+ arrow:SetSize(40,40) arrow:SetPoint("TOPLEFT",10,-9)
+ arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
+ info=W.text(hud,56,9,230,"",14,true) info:SetHeight(44) info:SetWordWrap(true)
+ W.button(hud,7,63,90,"Minada",mined)
+ W.button(hud,100,63,88,"Saltar",nextPoint)
+ W.button(hud,191,63,92,"Pausar",function() db.run=false refresh() end)
+ function S.openMining() win:Show() refresh() end
+ refresh()
+end
+E:RegisterEvent("PLAYER_LOGIN")
+E:SetScript("OnEvent",function(self,ev,unit,guid,spell)
+ if ev=="PLAYER_LOGIN" then
+  if not S.enabled("Mining") then return end
+  init()
+  E:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED","player")
+  E:RegisterEvent("LOOT_OPENED")
+  local elapsed=0
+  E:SetScript("OnUpdate",function(_,dt)
+   elapsed=elapsed+dt
+   if elapsed>=.2 and (db.run or win:IsShown()) then elapsed=0 pcall(refresh) end
+  end)
+ elseif db.run and ev=="UNIT_SPELLCAST_SUCCEEDED" then
+  local function check()
+   local name=C_Spell and C_Spell.GetSpellName or GetSpellInfo
+   if spell==2575 or (name and spell and name(2575) and name(spell)==name(2575)) then cast=GetTime() end
+  end
+  pcall(check)
+ elseif db.run and ev=="LOOT_OPENED" and cast and GetTime()-cast<4 then
+  cast=nil
+  for i=1,GetNumLootItems() do
+   local link=GetLootSlotLink(i)
+   if link and link:find("item:10620:",1,true) then mined() break end
+  end
+ end
+end)
