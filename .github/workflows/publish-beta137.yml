@@ -1,0 +1,41 @@
+name: RASPUI Beta 1.37 - Estética RaspuRutas
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-beta137.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y comprobar módulo
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          mkdir dist
+          echo '0ba3b37c256b61c096b61d454aab623cafdc1ee260acef2f20bfca3e53108336  packages/beta1.36/module.zip' | sha256sum -c -
+          unzip -q packages/beta1.36/module.zip -d dist
+          python3 packages/beta1.37/patch.py dist/RASPUI_Rutas
+          find dist/RASPUI_Rutas -name '*.lua' -exec luac5.1 -p {} +
+          (cd dist/RASPUI_Rutas && lua5.1 ../../packages/beta1.37/test.lua)
+          (cd dist && zip -qr RASPUI_Rutas.zip RASPUI_Rutas)
+          unzip -tq dist/RASPUI_Rutas.zip
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=addon-v2.0.0-beta1.37
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" dist/RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.37 · RaspuRutas" --notes "Minería y Herboristería comparten estilo, botones, fuentes, flecha y escalado. Elimina el lanzador independiente de RaspuRutas. Conserva el registro de grupos y requiere Updater 1.4.26."
+          fi
+          gh release download "$tag" --pattern RASPUI_Rutas.zip -D verify
+          unzip -q verify/RASPUI_Rutas.zip -d verify
+          diff -qr dist/RASPUI_Rutas verify/RASPUI_Rutas
