@@ -19,15 +19,32 @@ local function nextPoint()
  if target then skip[target]=time()+65 end
  target,arrived=nil,nil
 end
-local function mined()
+-- 18 ubicaciones cotejadas con el listado comunitario de Darkwhisper
+-- https://www.wowhead.com/forever/object=175404/rich-thorium-vein
+-- El mineral recogido no identifica por sí solo el tamaño de la veta.
+local seenText
+local function mined(auto)
  local x,y=pos()
- if x and M.record(db,x,y,time()) then
+ local hit=x and M.record(db,x,y,time())
+ if hit then
+  local key=("%.1f/%.1f"):format(hit[1],hit[2])
+  local entry=db.observed[key] or {}
+  db.observed[key]=entry
+  if auto==true then entry.loot=time() else entry.manual=time() end
+  entry.x,entry.y=x,y
   info:SetText("Veta registrada")
   target,arrived=nil,nil
  else info:SetText("Sin punto conocido a menos de 26 yd") end
 end
 local function refresh()
  local now=time()
+ if win:IsShown() then
+  local n,m=0,0
+  for _,e in pairs(db.observed) do
+   if e.loot then n=n+1 elseif e.manual then m=m+1 end
+  end
+  seenText:SetText(("Puntos con botín de torio: %d/18     ·     Solo manuales: %d"):format(n,m))
+ end
  for i,name in ipairs(M.groups) do
   local g=db[i]
   local left=M.left(g,now)
@@ -60,16 +77,18 @@ end
 local function init()
  db=RASPUIMiningDB or {}
  RASPUIMiningDB=db
+ db.observed=db.observed or {}
  for i=1,3 do db[i]=db[i] or {samples={}} end
  local W=S.widgets
- win=S.window("RUIMining","RaspuMining",490,265)
+ win=S.window("RUIMining","RaspuMining",490,286)
  W.text(win,17,60,460,"Darkwhisper Gorge   ·   Torio rico   ·   18 ubicaciones",16,true)
  lines={}
  for i=1,3 do lines[i]=W.text(win,17,63+i*26,460,"",14) end
  W.text(win,17,174,460,"Tiempos estimados según tus recogidas. Activa Buscar minerales.",13)
- W.button(win,17,215,140,"Iniciar",function() db.run=true refresh() end)
- W.button(win,171,215,140,"Pausar",function() db.run=false refresh() end)
- W.button(win,325,215,145,"Reiniciar tiempos",function()
+ seenText=W.text(win,17,199,460,"",14,true)
+ W.button(win,17,237,140,"Iniciar",function() db.run=true refresh() end)
+ W.button(win,171,237,140,"Pausar",function() db.run=false refresh() end)
+ W.button(win,325,237,145,"Reiniciar tiempos",function()
   for i=1,3 do db[i].last=nil end
   skip={} target=nil arrived=nil refresh()
  end)
@@ -112,7 +131,7 @@ E:SetScript("OnEvent",function(self,ev,unit,guid,spell)
   cast=nil
   for i=1,GetNumLootItems() do
    local link=GetLootSlotLink(i)
-   if link and link:find("item:10620:",1,true) then mined() break end
+   if link and link:find("item:10620:",1,true) then mined(true) break end
   end
  end
 end)
