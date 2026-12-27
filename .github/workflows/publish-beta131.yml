@@ -1,0 +1,63 @@
+name: RASPUI Beta 1.31 - RaspuMining
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.31/**','.github/workflows/publish-beta131.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar RaspuMining con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.23/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          python3 ../../beta1.23/build.py
+          python3 ../../beta1.25/build.py
+          mv RASPUI_Mining ../mining-base
+          echo 'de7aff43860642d616bd1f8674c090e7902642fb77ae6f9072f766ce2fc0b339  ../../beta1.31/module.zip' | sha256sum -c -
+          unzip -q ../../beta1.31/module.zip
+          grep -q '^## Version: 2.0.0-beta1.31$' RASPUI_Mining/RASPUI_Mining.toc
+          sed -i 's/1\.25/1.31/g;s/Torio rico en Darkwhisper/Rutas de minería y flecha independiente/' RASPUI/Hub.lua RASPUI/RASPUI.toc
+          grep -q 'Rutas de minería' RASPUI/Hub.lua
+          lua5.1 ../../beta1.31/test.lua deplete
+          find RASPUI RASPUI_Mining -name '*.lua' -exec luac5.1 -p {} +
+          cp ../../beta1.31/module.zip RASPUI_Mining.zip
+          lua5.1 ../../beta1.31/test.lua
+          lua5.1 ../../beta1.31/ui.lua
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.31
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release download "$tag" -D verify
+            for z in RASPUI.zip RASPUI_Mining.zip; do
+              unzip -q "verify/$z" -d existing
+              diff -qr "${z%.zip}" "existing/${z%.zip}"
+            done
+            exit 0
+          fi
+          gh release create "$tag" RASPUI.zip RASPUI_Mining.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.31 · RaspuMining" --notes "RaspuMining integrado en la ventana de RASPUI con Oswald, acceso directo a las diez rutas, sesión, montura, registro de oro y ajustes. Flecha suavizada por fotograma. Motor TMB de Treymanblok sin cambios. Probado en simulación."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Mining.zip verify/RASPUI_Mining.zip
+
