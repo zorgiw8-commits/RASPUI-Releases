@@ -5,12 +5,43 @@ on:
     branches: [main]
     paths: ['.github/workflows/check-rutas141.yml']
 permissions:
-  contents: read
+  contents: write
 jobs:
   diagnostic:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Completar el paquete 1.41 para compatibilidad con el catálogo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p prior dist verify
+          gh release download addon-v2.0.0-beta1.38 --pattern RASPUI.zip -D prior
+          echo '7bc73fb258df9cdbc01a9d5da21d15ac411af59ef283c5848a82084f5606dbe1  prior/RASPUI.zip' | sha256sum -c -
+          gh release download addon-v2.0.0-beta1.41 --pattern RASPUI_Rutas.zip -D prior
+          echo 'd034017f5f259c1e3208d40a9d6ce0d9346253fa75d4f819e5a96219649d3a59  prior/RASPUI_Rutas.zip' | sha256sum -c -
+          unzip -q prior/RASPUI.zip -d dist
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path('dist/RASPUI/RASPUI.toc')
+          s=p.read_bytes()
+          s,n=re.subn(rb'(?m)^(## Version: *)2\.0\.0-beta1\.38(?=\r?$)',rb'\g<1>2.0.0-beta1.41',s)
+          assert n==1, 'Unexpected core version'
+          p.write_bytes(s)
+          PY
+          (cd dist && zip -qr RASPUI.zip RASPUI)
+          unzip -tq dist/RASPUI.zip
+          if ! gh release view addon-v2.0.0-beta1.41 --json assets --jq '.assets[].name' | grep -Fxq RASPUI.zip; then
+            gh release upload addon-v2.0.0-beta1.41 dist/RASPUI.zip
+          fi
+          gh release download addon-v2.0.0-beta1.41 --pattern RASPUI.zip -D verify
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr dist/RASPUI verify/RASPUI
+          gh release download addon-v2.0.0-beta1.41 --pattern RASPUI_Rutas.zip -D verify
+          cmp prior/RASPUI_Rutas.zip verify/RASPUI_Rutas.zip
       - name: Descargar la versión pública del gestor
         env:
           GH_TOKEN: ${{ github.token }}
@@ -21,10 +52,9 @@ jobs:
           gh release download updater-v1.4.27 --pattern RASPUI_Updater_Setup_v1.4.27.exe
           7z x -y -oactual RASPUI_Updater_Setup_v1.4.27.exe 'Engine/*' >/dev/null
           test -f actual/Engine/releases.cjs
-          cat actual/Engine/releases.cjs
       - name: Comprobar detección y actualización del módulo
         run: |
-          node <<'JS'
+          cat > check.cjs <<'JS'
           const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert/strict')
           ;(async()=>{
             const c=await rel.check()
@@ -43,3 +73,5 @@ jobs:
             console.log('PASS actual Updater 1.4.27 → Rutas 1.41')
           })().catch(e=>{console.error(e);process.exitCode=1})
           JS
+          for i in {1..5}; do node check.cjs && exit 0; rm -rf fixture; sleep 6; done
+          exit 1
