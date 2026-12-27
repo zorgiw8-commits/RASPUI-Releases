@@ -1,5 +1,6 @@
 name: RASPUI Beta 1.24 - RaspuMining
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ['packages/beta1.24/**','.github/workflows/publish-beta124.yml']
@@ -7,6 +8,7 @@ permissions:
   contents: write
 jobs:
   addon:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
