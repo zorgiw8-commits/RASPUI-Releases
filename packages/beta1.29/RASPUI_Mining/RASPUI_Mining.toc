@@ -1,0 +1,12 @@
+## Interface: 16001, 16002
+## Title: RASPUI - RaspuMining
+## Version: 2.0.0-beta1.29-dev
+## Dependencies: RASPUI
+## SavedVariablesPerCharacter: RASPUIMiningDB
+Data.lua
+Compass.lua
+Planner.lua
+Routes.lua
+Route.lua
+Mining.lua
+
