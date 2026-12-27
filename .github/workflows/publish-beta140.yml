@@ -1,0 +1,45 @@
+name: RASPUI Beta 1.40 - Botón visible en ambas profesiones
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-beta140.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar Rutas y comprobar parada
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          mkdir dist
+          echo '0ba3b37c256b61c096b61d454aab623cafdc1ee260acef2f20bfca3e53108336  packages/beta1.36/module.zip' | sha256sum -c -
+          unzip -q packages/beta1.36/module.zip -d dist
+          python3 packages/beta1.37/patch.py dist/RASPUI_Rutas
+          python3 packages/beta1.38/rename.py addon dist
+          python3 packages/beta1.39/stop.py dist/RASPUI_Rutas
+          python3 packages/beta1.40/visible.py dist/RASPUI_Rutas
+          find dist/RASPUI_Rutas -name '*.lua' -exec luac5.1 -p {} +
+          (cd dist/RASPUI_Rutas && lua5.1 ../../packages/beta1.40/test.lua)
+          (cd dist && zip -qr RASPUI_Rutas.zip RASPUI_Rutas)
+          unzip -tq dist/RASPUI_Rutas.zip
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=addon-v2.0.0-beta1.40
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" dist/RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.40 · Rutas" --notes "Botón Detener farmeo visible en el selector y en las ventanas de Minería y Herboristería. Conserva el historial."
+          fi
+          gh release download "$tag" --pattern RASPUI_Rutas.zip -D verify
+          unzip -q verify/RASPUI_Rutas.zip -d verify
+          diff -qr dist/RASPUI_Rutas verify/RASPUI_Rutas
+
