@@ -1,0 +1,147 @@
+name: RASPUI Beta 1.25 - RaspuMining
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['packages/beta1.25/**','.github/workflows/publish-beta125.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar y probar RaspuMining con Lua 5.1
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd packages/beta1.15
+          python3 stage.py
+          cd dist
+          sha256sum --quiet -c ../checksums.txt
+          python3 ../../beta1.16/patch.py
+          sha256sum --quiet -c ../../beta1.16/sha256.txt
+          sed -i 's/1\.16/1.23/g' RASPUI/RASPUI.toc RASPUI/Hub.lua
+          python3 ../../beta1.23/build.py
+          python3 ../../beta1.25/build.py
+          find RASPUI RASPUI_Mining -name '*.lua' -exec luac5.1 -p {} +
+          zip -qr RASPUI_Mining.zip RASPUI_Mining
+          lua5.1 ../../beta1.25/test.lua
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y verificar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages/beta1.15/dist
+          tag=addon-v2.0.0-beta1.25
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release download "$tag" -D verify
+            for z in RASPUI.zip RASPUI_Mining.zip; do
+              unzip -q "verify/$z" -d existing
+              diff -qr "${z%.zip}" "existing/${z%.zip}"
+            done
+            exit 0
+          fi
+          gh release create "$tag" RASPUI.zip RASPUI_Mining.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.25 · RaspuMining" --notes "RaspuMining opcional. En Darkwhisper, abre RaspuMining y pulsa Iniciar. Ciclo fijo estimado de 3:10 por defecto o adaptativo opcional."
+          gh release download "$tag" -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
+          cmp RASPUI_Mining.zip verify/RASPUI_Mining.zip
+  build:
+    needs: addon
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+          
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          python packages/beta1.25/build.py updater
+          if($LASTEXITCODE){throw 'Mining'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.24'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.24.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          & ./smoke1424.ps1
+          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Mining;if(!a)throw Error('Missing Mining in catalog');console.log(a.version)})"
+          if($LASTEXITCODE){throw 'Mining catalog'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.24
+          path: |
+            RASPUI_Updater_Setup_v1.4.24.exe
+            *.png
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RASPUI-1.4.24
+      - name: Validar el instalador anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -s RASPUI_Updater_Setup_v1.4.24.exe
+          gh release download updater-v1.4.23 --pattern RASPUI_Updater_Setup_v1.4.23.exe
+          7z x -y -oold RASPUI_Updater_Setup_v1.4.23.exe 'Engine/*' >/dev/null
+          test -f old/Engine/releases.cjs
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create updater-v1.4.24 RASPUI_Updater_Setup_v1.4.24.exe --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.24" --notes "RaspuMining como módulo opcional. Lista de módulos con desplazamiento por rueda y barra integrada. Marca RaspuMining y aplica los cambios para instalarlo."
+      - name: Comprobar la descarga pública desde 1.4.23
+        run: |
+          cat > check.cjs <<'EOF'
+          const rel=require('./old/Engine/releases.cjs'),fs=require('fs'),assert=require('assert/strict');
+          (async()=>{
+            const m=(await rel.check()).manager;
+            assert.equal(m?.version,'1.4.24');
+            const dir=fs.mkdtempSync('check-');
+            await rel.manager({version:m.version,digest:m.file.digest},dir,()=>{});
+            assert(fs.readFileSync(dir+'/Setup.exe').equals(fs.readFileSync('RASPUI_Updater_Setup_v1.4.24.exe')));
+            console.log('PASS 1.4.23 -> 1.4.24')
+          })()
+          EOF
+          for i in {1..8}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
+
