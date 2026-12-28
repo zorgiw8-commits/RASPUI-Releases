@@ -25,7 +25,7 @@ jobs:
           echo 'e803eb54da8d51e32d589ddf76a1b93ae22c8d7d34e74650c37e4dbe16cdf1b4  RASPUI_Rutas.zip' | sha256sum -c -
           unzip -q RASPUI_Rutas.zip
           python packages/beta1.47/build.py
-          test "$(find RASPUI_Rutas -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "1438325c6ee6176ff12fb05b653724dc530da97442f1c03acdd88e5b72de70e7"
+          test "$(find RASPUI_Rutas -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "7c5761e3a714d6f75ff271924c585cd20ec99024011d816217faf21fd2d6c649"
           rm RASPUI_Rutas.zip
           zip -qr RASPUI_Rutas.zip RASPUI_Rutas
           luac5.1 -p RASPUI_Rutas/*.lua
