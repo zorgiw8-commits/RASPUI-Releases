@@ -1,0 +1,57 @@
+name: Rutas 1.43 - Grupos de Herboristería
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-beta143.yml','packages/beta1.43/**']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.43
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar Rutas y preparar núcleo compatible
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cp packages/beta1.43/RASPUI_Rutas.zip .
+          echo 'e803eb54da8d51e32d589ddf76a1b93ae22c8d7d34e74650c37e4dbe16cdf1b4  RASPUI_Rutas.zip' | sha256sum -c -
+          unzip -q RASPUI_Rutas.zip
+          grep -Fx '## Version: 2.0.0-beta1.43' RASPUI_Rutas/RASPUI_Rutas.toc
+          find RASPUI_Rutas -name '*.lua' -exec luac5.1 -p {} +
+          (cd RASPUI_Rutas && lua5.1 ../packages/beta1.41/test.lua)
+          (cd RASPUI_Rutas && lua5.1 ../packages/beta1.43/relay.lua)
+          gh release download addon-v2.0.0-beta1.38 -p RASPUI.zip -D prior
+          echo '7bc73fb258df9cdbc01a9d5da21d15ac411af59ef283c5848a82084f5606dbe1  prior/RASPUI.zip' | sha256sum -c -
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2\.0\.0-beta1\.38/## Version: 2.0.0-beta1.43/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.43' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+      - name: Publicar y comprobar los dos paquetes
+        run: |
+          set -euo pipefail
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 2.0.0 Beta 1.43 · Rutas" --notes "Herboristería · Sincronización de hermandad opcional, apagada por defecto. Comparte las nuevas observaciones con posición, hora y capa. Los participantes pueden conservarlas y reenviarlas en la hermandad. Pendiente de validación en juego."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Rutas.zip verify/RASPUI_Rutas.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+      - name: Verificar catálogo público con Updater 1.4.27
+        run: |
+          set -euo pipefail
+          gh release download updater-v1.4.27 -p RASPUI_Updater_Setup_v1.4.27.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.27.exe 'Engine/*' >/dev/null
+          for i in {1..6}; do
+            node -e "require('./actual/Engine/releases.cjs').check().then(c=>{const v=c.addon?.pieces?.RASPUI_Rutas?.version; console.log(v); if(!/beta1[.]43$/.test(v)) process.exit(1)})" && exit 0
+            sleep 10
+          done
+          exit 1
