@@ -1,0 +1,7 @@
+## Interface: 16001, 16002
+## Title: RASPUI - RaspuCrusader
+## Version: 2.0.0-beta1.48
+## Notes: Scarlet Spellbinder - alertas e historial de intervalos
+## Dependencies: RASPUI
+## SavedVariablesPerCharacter: RaspuCrusaderTimes
+Crusader.lua
