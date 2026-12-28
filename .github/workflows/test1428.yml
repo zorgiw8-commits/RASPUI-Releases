@@ -1,0 +1,78 @@
+name: RASPUI Updater 1.4.28 prueba sin Node global
+on:
+  push:
+    branches: [test/updater-1428]
+    paths: ['packages/updater-1.4.28/**','.github/workflows/test1428.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          check-latest: true
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+          
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          python packages/beta1.36/updater.py updater
+          if($LASTEXITCODE){throw 'Mining'}
+          python packages/beta1.38/rename.py updater
+          if($LASTEXITCODE){throw 'Rename'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.28'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          python packages/updater-1.4.28/bundle.py
+          if($LASTEXITCODE){throw 'Bundle'}
+          $bin=(Get-Command node.exe).Source
+          Copy-Item $bin v1423/Engine/node.exe
+          Copy-Item (Join-Path (Split-Path $bin) LICENSE) v1423/Engine/LICENSE-node.txt
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.28.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
+          if($LASTEXITCODE){throw 'Catalog name'}
+          $env:Path="$env:SystemRoot\System32;$env:SystemRoot"
+          if(Get-Command node.exe -ErrorAction SilentlyContinue){throw 'PATH'}
+          $source=Get-Content verify/RASPUI-Updater.ps1 -Raw
+          $fn=$source.Substring($source.IndexOf('function Find-Node'),$source.IndexOf('function Start-Task')-$source.IndexOf('function Find-Node'))
+          Set-Content verify/probe.ps1 ($fn + [Environment]::NewLine + 'Find-Node') -Encoding UTF8
+          $local=& ./verify/probe.ps1
+          if($local -ne (Resolve-Path verify/Engine/node.exe).Path){throw 'Runtime'}
+          & $local -v
+          if($LASTEXITCODE){throw 'Runtime'}
+          & ./smoke1424.ps1
+          & $local -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!a)throw Error('Missing Rutas in catalog');console.log(a.version)})"
+          if($LASTEXITCODE){throw 'Mining catalog'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.28
+          path: |
+            RASPUI_Updater_Setup_v1.4.28.exe
+            *.png
+          if-no-files-found: error
