@@ -1,0 +1,58 @@
+name: RaspuCrusader 1.50 - Marcadores de mapa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/crusader150.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          mkdir RASPUI_Crusader
+          cp packages/beta1.50/Crusader.lua packages/beta1.50/RASPUI_Crusader.toc RASPUI_Crusader/
+          zip -qr RASPUI_Crusader.zip RASPUI_Crusader
+          luac5.1 -p RASPUI_Crusader/*.lua
+          lua5.1 packages/beta1.50/test50.lua
+          gh release download addon-v2.0.0-beta1.49 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]49/## Version: 2.0.0-beta1.50/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.50' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Crusader.zip --target "$GITHUB_SHA" --prerelease --title "RaspuCrusader 1.50" --notes "Marcadores de mayor contraste sobre el mapa de Western Plaguelands, ajuste de capas y compatibilidad con OpenMap. Diagnóstico opcional con /rcrusader mapa. Conserva el contador de sesión."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Crusader.zip verify/RASPUI_Crusader.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]50$/.test(c.addon?.pieces?.RASPUI_Crusader?.version))
+            for(const name of ['RASPUI','RASPUI_Crusader']){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?49:49)+'\n')
+            }
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Crusader/Crusader.lua')).equals(fs.readFileSync('RASPUI_Crusader/Crusader.lua')))
+          })()
+          EOF
+          for i in {1..6}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
