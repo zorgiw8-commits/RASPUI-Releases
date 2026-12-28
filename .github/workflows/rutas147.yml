@@ -1,0 +1,62 @@
+name: Rutas 1.47 - Rastreo de profesiones
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas147.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.47
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cp packages/beta1.43/RASPUI_Rutas.zip .
+          echo 'e803eb54da8d51e32d589ddf76a1b93ae22c8d7d34e74650c37e4dbe16cdf1b4  RASPUI_Rutas.zip' | sha256sum -c -
+          unzip -q RASPUI_Rutas.zip
+          python packages/beta1.47/build.py
+          test "$(find RASPUI_Rutas -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)" = "1438325c6ee6176ff12fb05b653724dc530da97442f1c03acdd88e5b72de70e7"
+          rm RASPUI_Rutas.zip
+          zip -qr RASPUI_Rutas.zip RASPUI_Rutas
+          luac5.1 -p RASPUI_Rutas/*.lua
+          lua5.1 packages/beta1.47/test.lua
+          gh release download addon-v2.0.0-beta1.46 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]46/## Version: 2.0.0-beta1.47/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.47' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "Rutas 1.47 · Rastreo de profesiones" --notes "Iconos de Buscar minerales y Buscar hierbas cuando falta el rastreo. Activa con un clic sin iniciar una ruta. Se ocultan durante combate, muerte y vuelo en taxi. Pendiente de prueba en juego."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Rutas.zip verify/RASPUI_Rutas.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]47$/.test(c.addon?.pieces?.RASPUI_Rutas?.version))
+            for(const name of ['RASPUI','RASPUI_Rutas']){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?46:43)+'\n')
+            }
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Rutas/Utilities.lua')).equals(fs.readFileSync('RASPUI_Rutas/Utilities.lua')))
+          })()
+          EOF
+          for i in {1..6}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
