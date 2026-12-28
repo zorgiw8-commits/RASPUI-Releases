@@ -1,0 +1,59 @@
+name: RaspuGather 1.51 - Informe por personaje y mapa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gather151.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.51
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cp -r packages/beta1.51/RASPUI_Gather .
+          zip -qr RASPUI_Gather.zip RASPUI_Gather
+          luac5.1 -p RASPUI_Gather/*.lua
+          lua5.1 packages/beta1.51/test51.lua
+          lua5.1 packages/beta1.45/test.lua
+          gh release download addon-v2.0.0-beta1.50 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]50/## Version: 2.0.0-beta1.51/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.51' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --prerelease --title "RaspuGather 1.51" --notes "Usa /rgpuntos para consultar las recogidas compartidas por personaje y mapa. Cada miembro puede ver los datos recibidos. Los registros sin nombre se agrupan por origen. Conserva el historial. Sincronización activa por defecto, pausa con /raspugather pausar."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Gather.zip verify/RASPUI_Gather.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]51$/.test(c.addon?.pieces?.RASPUI_Gather?.version))
+            for(const name of ['RASPUI','RASPUI_Gather']){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?50:45)+'\n')
+            }
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Gather/Informe.lua')).equals(fs.readFileSync('RASPUI_Gather/Informe.lua')))
+            for(const f of fs.readdirSync('RASPUI_Gather')) assert(fs.readFileSync(path.join(d,'RASPUI_Gather',f)).equals(fs.readFileSync(path.join('RASPUI_Gather',f))))
+          })()
+          EOF
+          for i in {1..6}; do node check.cjs && exit 0; sleep 8; done
+          exit 1

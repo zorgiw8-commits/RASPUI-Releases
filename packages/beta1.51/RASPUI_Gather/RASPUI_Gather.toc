@@ -1,0 +1,10 @@
+## Interface: 16001, 16002
+## Version: 2.0.0-beta1.51
+## Title: RASPU Gather
+## Notes: Herboristería colaborativa independiente. Comparte observaciones con la hermandad por defecto. Informe por personaje y mapa con /rgpuntos. Usa /raspugather pausar para desactivarlo.
+## SavedVariables: RaspuGatherDB
+## OptionalDeps: RASPUI
+HerbData.lua
+GuildHerbs.lua
+Herbs.lua
+Informe.lua

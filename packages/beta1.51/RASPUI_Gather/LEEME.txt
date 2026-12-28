@@ -1,0 +1,8 @@
+RaspuGather 1.51 · Informe de herboristería compartida
+
+Escribe /rgpuntos para consultar los registros compartidos en la hermandad actual. Elige un personaje. El primer mapa es el que tiene más recogidas. Zonas muestra el desglose por mapa. Las flechas recorren las zonas. Personas vuelve a la lista y Actualizar relee los registros. Puedes mover la barra arrastrando el fondo.
+Verde indica una recogida y dorado varias en las mismas coordenadas. Pasa el ratón por un punto para ver las plantas y la última hora registrada. Son posiciones del jugador al recoger, no apariciones garantizadas.
+Las recogidas recibidas directamente se agrupan por personaje remitente cuando el cliente proporciona el nombre. Las anteriores y las recuperadas por reenvío sin nombre se identifican por origen. Un origen puede tener varios personajes. La lista no identifica al autor de registros antiguos sin datos suficientes.
+
+RaspuGatherDB conserva las filas originales, con hora, mapa, especie, coordenadas y secuencia por origen. Los nombres se guardan aparte dentro de la misma base, sin transmitirlos de nuevo. El informe no registra recorridos completos ni nodos vacíos. /raspugather muestra el estado, /raspugather pausar y /raspugather activar controlan el intercambio. La sincronización está activa por defecto.
+Cualquier miembro con esta versión puede consultar los datos que haya recibido. Los demás miembros pueden guardar y reenviar tus recogidas. Pausar no retira registros ya compartidos.
