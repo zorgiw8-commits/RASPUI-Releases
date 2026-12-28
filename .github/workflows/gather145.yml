@@ -1,0 +1,61 @@
+name: Gather 1.45 - Registro automático
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gather145.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          base64 -d packages/beta1.44/Gather.zip.b64 > RASPUI_Gather.zip
+          echo 'b40baa96444bd6c3a8f813625b57acd04c12b15cd9ea8cbd27570f55478f1f0a  RASPUI_Gather.zip' | sha256sum -c -
+          unzip -q RASPUI_Gather.zip
+          python packages/beta1.45/build.py
+          rm RASPUI_Gather.zip
+          zip -qr RASPUI_Gather.zip RASPUI_Gather
+          luac5.1 -p RASPUI_Gather/*.lua
+          lua5.1 packages/beta1.45/test.lua
+          gh release download addon-v2.0.0-beta1.44 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]44/## Version: 2.0.0-beta1.45/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.45' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --prerelease --title "Gather 1.45 · Herboristería automática" --notes "Registro en segundo plano sin menú, flecha ni selección de capa. Comparte las recogidas identificadas con tu hermandad por defecto. Estado opcional con /raspugather. Para parar el intercambio, /raspugather pausar. Pendiente de prueba en juego."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Gather.zip verify/RASPUI_Gather.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.28 -p RASPUI_Updater_Setup_v1.4.28.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.28.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]45$/.test(c.addon?.pieces?.RASPUI_Gather?.version))
+            for(const name of ['RASPUI','RASPUI_Gather']){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.44\n')
+            }
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Gather/Herbs.lua')).equals(fs.readFileSync('RASPUI_Gather/Herbs.lua')))
+          })()
+          EOF
+          for i in {1..6}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
