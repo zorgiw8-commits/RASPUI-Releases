@@ -2,7 +2,7 @@ name: RASPUI Updater 1.4.28 prueba sin Node global
 on:
   push:
     branches: [test/updater-1428]
-    paths: ['packages/updater-1.4.28/**','.github/workflows/test1428.yml']
+
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,8 @@ jobs:
           if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
           node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
           if($LASTEXITCODE){throw 'Catalog name'}
+          if((Get-FileHash $bin).Hash -ne (Get-FileHash verify/Engine/node.exe).Hash){throw 'Runtime mismatch'}
+          if(!(Test-Path verify/Engine/LICENSE-node.txt)){throw 'License missing'}
           $env:Path="$env:SystemRoot\System32;$env:SystemRoot"
           if(Get-Command node.exe -ErrorAction SilentlyContinue){throw 'PATH'}
           $source=Get-Content verify/RASPUI-Updater.ps1 -Raw
