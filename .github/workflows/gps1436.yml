@@ -97,8 +97,7 @@ jobs:
           & ./smoke1424.ps1
           node -e "if(require('./verify/Engine/modules.json').RASPUI_GPS!=='GPS')throw Error('GPS')"
           if($LASTEXITCODE){throw "Catalog install"}
-          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!c.addon?.pieces?.RASPUI_Crusader || !a || !c.addon?.pieces?.RASPUI_Gather)throw Error('Missing Rutas in catalog');console.log(a.version)})"
-          if($LASTEXITCODE){throw 'Mining catalog'}
+
       - uses: actions/upload-artifact@v4
         with:
           name: RASPUI-1.4.36
@@ -133,6 +132,20 @@ jobs:
           7z x -y -overify "$exe" 'Engine/*' >/dev/null
           python3 packages/gps173/build.py
           node packages/gps173/upgrade.cjs
+          cat > catalog-auth.cjs <<'EOF'
+          const original=global.fetch;
+          global.fetch=(url,opts={})=>{
+            const u=new URL(url)
+            if(u.origin==='https://api.github.com' && u.pathname==='/repos/zorgiw8-commits/RASPUI-Releases/releases'){
+              const headers=new Headers(opts.headers)
+              headers.set('Authorization','Bearer '+process.env.GH_TOKEN)
+              return original(url,{...opts,headers,redirect:'error'})
+            }
+            return original(url,opts)
+          }
+          EOF
+          export NODE_OPTIONS="--require=$PWD/catalog-auth.cjs"
+          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!c.addon?.pieces?.RASPUI_Crusader || !a || !c.addon?.pieces?.RASPUI_Gather)throw Error('Missing Rutas in catalog');console.log(a.version)})"
           gh release create addon-v2.0.0-beta1.73 RASPUI.zip RASPUI_GPS.zip RASPUI_TigerGang.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "GPS, Tiger Gang y Rutas 1.73" --notes "Instala primero el Updater 1.4.36 con WoW cerrado. Migración de nombres y ajustes por personaje."
           gh release download addon-v2.0.0-beta1.73 -p 'RASPUI*.zip' -D checked
           cmp RASPUI_TigerGang.zip checked/RASPUI_TigerGang.zip
@@ -145,6 +158,7 @@ jobs:
           gh release create updater-v1.4.36 "$exe" --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.36" --notes "Migración de GPS y Tiger Gang. Actualizar con el juego cerrado."
           gh release download updater-v1.4.36 -p "$exe" -D checked
           cmp "$exe" "checked/$exe"
+
 
 
 

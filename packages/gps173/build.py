@@ -24,7 +24,7 @@ for name,version in [('RASPUI',72),('RASPUI_Rutas',69),('RASPUI_Wintersaber',63)
      s=re.sub(r'(?<!Raspu)Wintersaber','TigerGang',s).replace('Winterspring TIGER GANG','Tiger Gang')
      s=re.sub(r'RASPUITiger(ChiefEnd|ChiefOptions|QuestStarts|Hands)',r'RASPUITigerGang\1',s)
     data=s.encode()
-    if item.endswith('.lua'):subprocess.run(['luac5.1','-p','-'],input=data,check=True)
+    if item.endswith('.lua'):subprocess.run(['luac5.1','-p','-'],input=data.decode('utf-8-sig').encode(),check=True)
    out.writestr(item.replace('RASPUI_Wintersaber','RASPUI_TigerGang'),data)
  with zipfile.ZipFile(new+'.zip') as z:
   assert z.testzip()==None
