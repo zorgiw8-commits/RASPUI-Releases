@@ -46,40 +46,7 @@ jobs:
           $url='https://nodejs.org/dist/latest-v24.x'
           $manifest=(Invoke-WebRequest "$url/SHASUMS256.txt" -UseBasicParsing).Content
           if($manifest -is [byte[]]){$manifest=[Text.Encoding]::UTF8.GetString($manifest)}
-          if($manifest -notmatch '(?m)^([a-f0-9]{64})\s+(node-v24\.\d+\.\d+-win-x64\.zip)\s*'C:\Program Files (x86)\NSIS\makensis.exe'
-          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
-          & $nsis /V2 setup1424.nsi
-          if($LASTEXITCODE){throw 'NSIS'}
-          7z x -y -overify RASPUI_Updater_Setup_v1.4.32.exe | Out-Null
-          if($LASTEXITCODE){throw 'Unpack'}
-          if((Get-FileHash verify/Engine/node.exe).Hash -ne (Get-FileHash portable/node.exe).Hash){throw 'Node mismatch'}
-          if(!(Test-Path verify/Engine/NODE-LICENSE.txt)){throw 'Node license'}
-          foreach($scriptFile in Get-ChildItem verify/*.ps1){
-            $errors=$null
-            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
-            if($errors.Count){throw "$errors"}
-          }
-          node packages/updater-1.4.19/test.cjs verify
-          if($LASTEXITCODE){throw 'Modules'}
-          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
-          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
-          if($LASTEXITCODE){throw 'Catalog name'}
-          Copy-Item TrayTest.ps1 verify/TrayTest.ps1
-          powershell.exe -NoProfile -STA -File ./verify/TrayTest.ps1
-          if($LASTEXITCODE){throw 'Tray test'}
-          & ./smoke1424.ps1
-          node packages/updater-1.4.31/test.cjs
-          if($LASTEXITCODE){throw "Catalog install"}
-          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!c.addon?.pieces?.RASPUI_Crusader || !a || !c.addon?.pieces?.RASPUI_Gather)throw Error('Missing Rutas in catalog');console.log(a.version)})"
-          if($LASTEXITCODE){throw 'Mining catalog'}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RASPUI-1.4.32
-          path: |
-            RASPUI_Updater_Setup_v1.4.32.exe
-            *.png
-          if-no-files-found: error
-){throw 'Node manifest'}
+          if($manifest -notmatch '(?m)^([a-f0-9]{64})\s+(node-v24\.\d+\.\d+-win-x64\.zip)\s*$'){throw 'Node manifest'}
           $hash=$Matches[1];$zip=$Matches[2]
           Invoke-WebRequest "$url/$zip" -OutFile node.zip -UseBasicParsing
           if((Get-FileHash node.zip).Hash -ne $hash){throw 'Node SHA256'}
