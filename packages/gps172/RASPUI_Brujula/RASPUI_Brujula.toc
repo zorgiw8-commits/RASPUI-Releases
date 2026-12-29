@@ -1,0 +1,8 @@
+## Interface: 16001, 16002
+## OptionalDeps: RASPUI, RASPUI_Rutas
+## Title: GPS
+## Author: RASPUI
+## Version: 2.0.0-beta1.72
+## Notes: /way X Y Nombre · /rway clear
+## SavedVariablesPerCharacter: RASPUI_BrujulaDB
+Brujula.lua
