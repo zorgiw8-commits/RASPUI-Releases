@@ -1,0 +1,54 @@
+name: Rutas 1.69
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas169.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validar y publicar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cp packages/beta1.69/*.zip .
+          echo '09ebb2b998737a166ed079dee33268877233d5881a1e6279a09fe2f1eae1c288  RASPUI_Rutas.zip' | sha256sum -c -
+          for m in RASPUI_Rutas; do
+            unzip -q "$m.zip"
+            luac5.1 -p "$m"/*.lua
+            grep -F '## Version: 2.0.0-beta1.69' "$m/$m.toc"
+          done
+          gh release download addon-v2.0.0-beta1.68 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]68/## Version: 2.0.0-beta1.69/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.69' RASPUI/RASPUI.toc
+          zip -qr RASPUI.zip RASPUI
+          gh release create addon-v2.0.0-beta1.69 RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "Rutas 1.69" --notes "Winterfall Village: Vista y Vacío bajo el minimapa, botín automático y mediana de intervalos observados. Comparte por defecto hora, coordenadas, evento y nombre del personaje con la hermandad. Se puede pausar desde Guild. El intervalo es una estimación, pendiente de prueba en el juego."
+          gh release download addon-v2.0.0-beta1.69 -p 'RASPUI*.zip' -D verify
+          for z in RASPUI.zip RASPUI_Rutas.zip; do cmp "$z" "verify/$z"; done
+      - name: Verificar Updater
+        run: |
+          set -euo pipefail
+          gh release download updater-v1.4.32 -p RASPUI_Updater_Setup_v1.4.32.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.32.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check()
+            for(const m of ['RASPUI_Gather','RASPUI_Rutas']){
+              console.log(m,c.addon?.pieces?.[m]?.version)
+              assert(c.addon?.pieces?.[m]?.version?.endsWith('beta1.'+(m==='RASPUI_Gather'?68:69)))
+            }
+          })()
+          EOF
+          for i in {1..3}; do node check.cjs && exit 0; sleep 6; done
+          exit 1
