@@ -1,0 +1,71 @@
+name: Winterspring TIGER GANG 1.58
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/wintersaber158.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.58
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          base64 -d packages/beta1.58/module.b64 > RASPUI_Wintersaber.zip
+          echo '1340945e704b8de739af5696fcbb2b28256aa589e5e9d6bc0850c451711af649  RASPUI_Wintersaber.zip' | sha256sum -c
+          unzip -q RASPUI_Wintersaber.zip
+          luac5.1 -p RASPUI_Wintersaber/*.lua
+          lua5.1 -e 'SlashCmdList={} UISpecialFrames={}' packages/beta1.56/test.lua
+          lua5.1 packages/beta1.58/check.lua
+          gh release download addon-v2.0.0-beta1.57 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]57/## Version: 2.0.0-beta1.58/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.58' RASPUI/RASPUI.toc
+          gh release download addon-v2.0.0-beta1.57 -p RASPUI_Wintersaber.zip -D prior
+          mkdir -p fixture/Interface/AddOns fixture/WTF
+          echo 'test prefs' > fixture/WTF/preferences.lua
+          unzip -q prior/RASPUI_Wintersaber.zip -d fixture/Interface/AddOns
+          unzip -q prior/RASPUI.zip -d fixture/Interface/AddOns
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Wintersaber.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI Winterspring TIGER GANG 1.58" --notes "Registro local de entrega y aceptación. Usa /rivern tras completar la prueba para copiar los eventos. No envía datos ni modifica el número de clics."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Wintersaber.zip verify/RASPUI_Wintersaber.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const realFetch=global.fetch
+          global.fetch=async (u,o={})=>{
+            const res=await realFetch(u,o)
+            if(res.status!==403 || new URL(u).origin!=='https://api.github.com')return res
+            console.log("Retrying catalog request with GitHub Actions credentials")
+            const headers=new Headers(o.headers)
+            headers.set("Authorization","Bearer "+process.env.GH_TOKEN)
+            return realFetch(u,{...o,headers})
+          }
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]58$/.test(c.addon?.pieces?.RASPUI_Wintersaber?.version))
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Wintersaber/EkoArrow.lua')).equals(fs.readFileSync('RASPUI_Wintersaber/EkoArrow.lua')))
+            for(const f of fs.readdirSync('RASPUI_Wintersaber')) assert(fs.readFileSync(path.join(d,'RASPUI_Wintersaber',f)).equals(fs.readFileSync(path.join('RASPUI_Wintersaber',f))))
+            assert.equal(fs.readFileSync('fixture/WTF/preferences.lua','utf8').trim(),'test prefs')
+          })()
+          EOF
+          for i in {1..2}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
