@@ -1,0 +1,60 @@
+name: RASPUI 1.74 - Módulos en el juego
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/modules174.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre los paquetes publicados y probar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          python3 packages/modules174/build.py
+          lua5.1 packages/modules174/testcore.lua
+          (cd RASPUI_GPS && lua5.1 ../packages/gps173/testnav.lua)
+          (cd RASPUI_Vuelos && lua5.1 ../packages/vuelos170/test.lua)
+          gh release download updater-v1.4.36 -p RASPUI_Updater_Setup_v1.4.36.exe
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.36.exe 'Engine/*' >/dev/null
+          node <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('node:assert/strict'),crypto=require('crypto');
+          const modules=['RASPUI','RASPUI_GPS','RASPUI_Vuelos','RASPUI_Gather','RASPUI_Crusader'];
+          const tag='addon-v2.0.0-beta1.74',pieces={},files={},dest=path.resolve('fixture/Interface/AddOns');
+          for(const id of modules){
+            const data=fs.readFileSync(id+'.zip'),url='https://github.com/'+id+'.zip';
+            files[url]=data;
+            pieces[id]={url,version:'v2.0.0-beta1.74',tag,size:data.length,digest:'sha256:'+crypto.createHash('sha256').update(data).digest('hex')};
+            fs.mkdirSync(path.join(dest,id),{recursive:true});
+            fs.writeFileSync(path.join(dest,id,id+'.toc'),'## Version: 2.0.0-beta1.50\n');
+          }
+          global.fetch=async url=>new Response(files[url]);
+          (async()=>{
+            await rel.autoUpdate({pieces},dest,()=>{});
+            for(const id of modules){
+              const p=path.join(id,id+'.toc');
+              assert(fs.readFileSync(path.join(dest,p)).equals(fs.readFileSync(p)),id);
+            }
+            await rel.autoUpdate({pieces},dest,()=>{});
+            console.log('PASS Updater migration and repeated update');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+      - name: Publicar y verificar los archivos
+        run: |
+          set -euo pipefail
+          tag=addon-v2.0.0-beta1.74
+          gh release create "$tag" RASPUI.zip RASPUI_GPS.zip RASPUI_Vuelos.zip RASPUI_Gather.zip RASPUI_Crusader.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 1.74 - GPS y módulos en el juego" --notes "GPS, Vuelos, Gather y Crusader aparecen en el menú de módulos con sus interruptores. GPS incluye formulario de destino. El pie del menú muestra la versión instalada. Pruebas simuladas; falta verificar en WoW Forever. Actualiza con RASPUI Updater 1.4.36 y recarga."
+          gh release download "$tag" -p 'RASPUI*.zip' -D checked
+          for p in RASPUI*.zip; do cmp "$p" "checked/$p"; done
+          gh release view "$tag" --json tagName,isDraft,assets,url
