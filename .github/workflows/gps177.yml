@@ -1,0 +1,63 @@
+name: GPS 1.77 menú contextual
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gps177.yml']
+permissions:
+  contents: write
+jobs:
+  gps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Preparar GPS y verificar controles
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.74 -p RASPUI_GPS.zip
+          unzip -q RASPUI_GPS.zip
+          rm RASPUI_GPS.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RASPUI_GPS/GPS.lua')
+          s=p.read_text()
+          s=s[:s.index('hud:SetScript("OnDragStart"')]+"local armed,dragging=false,false\nlocal hint\nlocal function lock()\n armed=false\n hint:Hide()\nend\nhud:SetScript(\"OnDragStart\",function(self)\n if not (armed or IsShiftKeyDown()) then return end\n lock()\n dragging=true\n self:StartMoving()\nend)\nlocal function finish(self)\n if not dragging then return end\n dragging=false\n self:StopMovingOrSizing()\n local x,y=self:GetCenter()\n local a,b=UIParent:GetCenter()\n if not x or not a then return end\n local top=y+self:GetHeight()/2-b\n RASPUI_GPSDB.x,RASPUI_GPSDB.y=x-a,top-67\n self:ClearAllPoints()\n self:SetPoint(\"TOP\",UIParent,\"CENTER\",x-a,top)\nend\nhud:SetScript(\"OnDragStop\",finish)\n"+s[s.index('local arrow=art'):]
+          s=s[:s.index('local function button(x,s,fn)')]+"hint=label(hud,0,2,238)\nhint:Hide()\nlocal menu=CreateFrame(\"Frame\",nil,hud)\nmenu:SetSize(174,116)\nmenu:SetFrameStrata(\"DIALOG\")\nmenu:SetClampedToScreen(true)\nmenu:EnableMouse(true)\nmenu:Hide()\nlocal bg=menu:CreateTexture(nil,\"BACKGROUND\")\nbg:SetAllPoints()\nbg:SetColorTexture(.06,.065,.075,.98)\nlocal function item(i,action)\n local b=CreateFrame(\"Button\",nil,menu)\n b:SetSize(168,26)\n b:SetPoint(\"TOPLEFT\",3,-3-(i-1)*28)\n b:SetNormalFontObject(\"GameFontHighlight\")\n b:SetHighlightTexture(\"Interface\\\\QuestFrame\\\\UI-QuestTitleHighlight\")\n b:SetScript(\"OnClick\",function() menu:Hide() action() end)\n return b\nend\nlocal toggle=item(2,function()\n mini=not mini\n zone:SetShown(not mini)\n player:SetShown(not mini)\n hud:SetHeight(mini and 94 or 134)\nend)\nlocal move=item(4,function()\n armed=true\n hint:SetText(\"Mover\")\n hint:Show()\nend)\nlocal remove=item(1,clear)\nif ruiCore then item(3,function() ruiCore.openGPS(true) end):SetText(\"Cambiar\") end\nmove:SetText(\"Mover\")\nremove:SetText(\"Cerrar\")\nmenu:RegisterEvent(\"GLOBAL_MOUSE_DOWN\")\nmenu:SetScript(\"OnEvent\",function()\n if menu:IsShown() and not menu:IsMouseOver() and not hud:IsMouseOver() then menu:Hide() end\n if armed and not hud:IsMouseOver() then lock() end\nend)\nhud:SetScript(\"OnHide\",function(self) finish(self) lock() menu:Hide() end)\nhud:SetScript(\"OnMouseUp\",function(self,key)\n if key~=\"RightButton\" or dragging then return end\n lock()\n if menu:IsShown() then menu:Hide() return end\n toggle:SetText(mini and \"Mostrar más\" or \"Mostrar menos\")\n local x,y=GetCursorPosition()\n local scale=menu:GetEffectiveScale()\n menu:ClearAllPoints()\n menu:SetPoint(\"TOPLEFT\",UIParent,\"BOTTOMLEFT\",x/scale,y/scale)\n menu:Show()\nend)\n"+s[s.index('local function project()'):]
+          s=s.replace('hud:SetPoint("CENTER",db.x,db.y)','hud:SetPoint("TOP",UIParent,"CENTER",db.x,db.y+67)').replace('hud:SetPoint("CENTER",0,200)','hud:SetPoint("TOP",UIParent,"TOP",0,0)')
+          assert 'button(-2,' not in s and 'db.y+67' in s
+          s=s.replace('goal={id=id,','goal={cx=x,cy=y,id=id,').replace('title:SetText(t)','goal.desc=t; title:SetText(t)')
+          s=s.replace('function ruiCore.openGPS()', 'local editing; function ruiCore.openGPS(edit)\n  editing=edit==true and goal or nil')
+          s=s.replace('Nombre del destino (opcional)','Descripción').replace('Ir al destino','Guardar')
+          s=s.replace('local ok,result=pcall(set,coords:GetText()..', '''local c=coords:GetText()
+              if not c:match("^%s*[%d.,]+%s+[%d.,]+%s*$") then status:SetText(L("Coordenadas no válidas o mapa no disponible.")) return end
+              if editing and editing~=goal then status:SetText("Destino cambiado") return end
+              local ok,result=pcall(set,(editing and ("#"..editing.id.." ") or "")..c:match("^%s*(.-)%s*$")..''')
+          s=s.replace('status:SetText("")\n  window:Show()', '''coords:SetText(editing and (editing.cx.." "..editing.cy) or "")
+            destination:SetText(editing and editing.desc or "")
+            status:SetText("")
+            window:Show()''')
+          s=s.replace('local function clear()',"local caption\nlocal function syncCaption()\n local w=WorldMapFrame\n if not goal or not w or not w:IsShown() or not w.GetMapID or w:GetMapID()~=goal.id or not owns() then\n  if caption then caption:Hide() end\n  return\n end\n local canvas=w.GetCanvas and w:GetCanvas() or (w.ScrollContainer and w.ScrollContainer.Child)\n if not canvas then return end\n if not caption then\n  caption=canvas:CreateFontString(nil,\"OVERLAY\",\"GameFontNormal\")\n  caption:SetShadowColor(0,0,0,1)\n  caption:SetShadowOffset(1,-1)\n end\n caption:ClearAllPoints()\n caption:SetPoint(\"TOP\",canvas,\"TOPLEFT\",canvas:GetWidth()*goal.x,-canvas:GetHeight()*goal.y-6)\n caption:SetText(goal.desc)\n caption:Show()\nend\nlocal interval=0\nhud:HookScript(\"OnUpdate\",function(_,dt)\n interval=interval+dt\n if interval>=.15 then interval=0 pcall(syncCaption) end\nend)\nhud:HookScript(\"OnHide\",function() if caption then caption:Hide() end end)\n"+'local function clear()')
+          p.write_text(s)
+          t=Path('RASPUI_GPS/RASPUI_GPS.toc')
+          assert 'beta1.74' in t.read_text()
+          t.write_text(t.read_text().replace('beta1.74','beta1.77'))
+          Path('test.lua').write_text(Path('packages/gps173/testnav.lua').read_text().replace('assert(loadfile',"local inputs,buttons={},{}\nRASPUIShared={L=function(x)return x end,window=mock,field=function() local f=mock() f.GetText=function(self)return self.text end inputs[#inputs+1]=f return f end,widgets={text=mock,button=function(_,_,_,_,name,fn)buttons[name]=fn end}}\n"+'assert(loadfile')+'\n'+"local shift=false\nfunction IsShiftKeyDown() return shift end\nfunction GetCursorPosition() return 200,300 end\nlocal starts=0\nh.StartMoving=function() starts=starts+1 end\nh.GetHeight=function() return 134 end\nlocal menu,t,m,d=frames[4],frames[5],frames[6],frames[7]\nway(\"29.9 71.2 Test\")\nh:OnDragStart() h:OnDragStop() assert(starts==0)\nh:OnMouseUp(\"RightButton\") assert(menu.visible and pin and t.text==\"Mostrar menos\")\nt:OnClick() assert(not labels[4].visible and not menu.visible and pin)\nh:OnMouseUp(\"RightButton\") assert(t.text==\"Mostrar más\")\nt:OnClick() assert(labels[4].visible)\nh:OnMouseUp(\"RightButton\") m:OnClick()\nh:OnDragStart() h:OnDragStop() assert(starts==1)\nh:OnDragStart() h:OnDragStop() assert(starts==1)\nshift=true h:OnDragStart() shift=false h:OnDragStop() assert(starts==2) h:OnDragStart() h:OnDragStop() assert(starts==2 and d.text==\"Cerrar\")\nh:OnMouseUp(\"RightButton\") assert(pin) d:OnClick() assert(not pin and not h.visible)\nprint(\"PASS GPS menu\")")
+          with open('test.lua','a') as f: f.write("\nway(\"29.9 71.2 Inicio Enanos\")\nlocal change=frames[8]\nassert(change.text==\"Cambiar\")\nchange:OnClick()\nassert(inputs[1].text==\"29.9 71.2\" and inputs[2].text==\"Inicio Enanos\")\ninputs[1]:SetText(\"30 72\")\ninputs[2]:SetText(\"Nueva marca\")\nbuttons.Guardar()\nlocal x,y=pin.position:GetXY()\nassert(x==.30 and y==.72 and labels[1].text==\"Nueva marca\")\nd:OnClick() assert(not pin and not h.visible)\nprint(\"PASS editar y cerrar\")")
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          (cd RASPUI_GPS && luac5.1 -p GPS.lua && lua5.1 ../test.lua)
+          zip -qr RASPUI_GPS.zip RASPUI_GPS
+          unzip -tq RASPUI_GPS.zip
+      - name: Publicar y comparar
+        run: |
+          set -eu
+          tag=addon-v2.0.0-beta1.77
+          gh release create "$tag" RASPUI_GPS.zip --prerelease --target "$GITHUB_SHA" --title "GPS 1.77 · Menú contextual" --notes "Cambiar permite editar coordenadas y descripción del punto de /way en su mapa original. Clic derecho en el GPS para mostrar más o menos, mover o borrar destino. Shift + arrastre izquierdo para recolocar. Sin botones fijos. Pruebas Lua simuladas, pendiente validar en WoW."
+          gh release download "$tag" -p RASPUI_GPS.zip -D checked
+          cmp RASPUI_GPS.zip checked/RASPUI_GPS.zip
