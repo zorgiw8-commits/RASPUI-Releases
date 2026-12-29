@@ -1,0 +1,29 @@
+name: Publicar prueba 1.4.32
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/testrelease1432.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      build: 52454863401
+      sha: 64b7b6a93fc9fb77ef2d130d7725a84fd61a0038
+      file: RASPUI_Updater_Setup_v1.4.32.exe
+      tag: updater-v1.4.32-test
+    steps:
+      - run: |
+          set -eu
+          test "$(gh api repos/$GH_REPO/actions/runs/$build --jq '.head_sha + ":" + .conclusion')" = "$sha:success"
+          gh run download "$build" -n RASPUI-1.4.32
+          7z t "$file" >/dev/null
+          sha256sum "$file" > SHA256SUMS.txt
+          gh release create "$tag" "$file" SHA256SUMS.txt --target "$sha" --prerelease --title "RASPUI Updater 1.4.32 · Pruebas Windows x64" --notes "Node.js 24 incluido para el Updater y Loot Data. Ruta fija de WoW Forever con Examinar. Instalación manual de prueba."
+          gh release download "$tag" -p "$file" -D verify
+          cmp "$file" "verify/$file"
+          gh release view "$tag" --json assets,isPrerelease
