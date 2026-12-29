@@ -1,0 +1,83 @@
+name: Winterspring + Trinkets 1.60
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/locales160.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          base64 -d packages/beta1.60/module.b64 > modules.zip
+          echo 'a10c2aaad30f65339093815091412edd09488bde17e5677f6e2342a7a29586d5  modules.zip' | sha256sum -c
+          unzip -q modules.zip
+          for m in RASPUI_Wintersaber RASPUI_Trinkets; do
+            luac5.1 -p "$m"/*.lua
+            grep -F '## Version: 2.0.0-beta1.60' "$m/$m.toc"
+            zip -qr "$m.zip" "$m"
+          done
+          lua5.1 packages/beta1.60/locale.lua
+          lua5.1 packages/beta1.52/test.lua
+          lua5.1 -e 'SlashCmdList={} UISpecialFrames={}' packages/beta1.56/test.lua
+          lua5.1 packages/beta1.58/check.lua
+          lua5.1 packages/beta1.59/color.lua
+          gh release download addon-v2.0.0-beta1.59 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]59/## Version: 2.0.0-beta1.60/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.60' RASPUI/RASPUI.toc
+          gh release download addon-v2.0.0-beta1.59 -p RASPUI_Wintersaber.zip -D prior
+          gh release download addon-v2.0.0-beta1.52 -p RASPUI_Trinkets.zip -D prior
+          mkdir -p fixture/Interface/AddOns fixture/WTF
+          echo 'test prefs' > fixture/WTF/preferences.lua
+          unzip -q prior/RASPUI_Trinkets.zip -d fixture/Interface/AddOns
+          unzip -q prior/RASPUI_Wintersaber.zip -d fixture/Interface/AddOns
+          unzip -q prior/RASPUI.zip -d fixture/Interface/AddOns
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Wintersaber.zip RASPUI_Trinkets.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI Winterspring + Trinkets 1.60" --notes "Winterspring y Abalorios en español e inglés según el cliente. Se conservan los mensajes personalizados y /rivern."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Trinkets.zip verify/RASPUI_Trinkets.zip
+          cmp RASPUI_Wintersaber.zip verify/RASPUI_Wintersaber.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const realFetch=global.fetch
+          global.fetch=async (u,o={})=>{
+            const res=await realFetch(u,o)
+            if(res.status!==403 || new URL(u).origin!=='https://api.github.com')return res
+            console.log("Retrying catalog request with GitHub Actions credentials")
+            const headers=new Headers(o.headers)
+            headers.set("Authorization","Bearer "+process.env.GH_TOKEN)
+            return realFetch(u,{...o,headers})
+          }
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]60$/.test(c.addon?.pieces?.RASPUI_Wintersaber?.version))
+            assert(/beta1[.]60$/.test(c.addon?.pieces?.RASPUI_Trinkets?.version))
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Wintersaber/EkoArrow.lua')).equals(fs.readFileSync('RASPUI_Wintersaber/EkoArrow.lua')))
+            for(const f of fs.readdirSync('RASPUI_Wintersaber')) assert(fs.readFileSync(path.join(d,'RASPUI_Wintersaber',f)).equals(fs.readFileSync(path.join('RASPUI_Wintersaber',f))))
+            for(const f of fs.readdirSync('RASPUI_Trinkets')) assert(fs.readFileSync(path.join(d,'RASPUI_Trinkets',f)).equals(fs.readFileSync(path.join('RASPUI_Trinkets',f))))
+            assert.equal(fs.readFileSync('fixture/WTF/preferences.lua','utf8').trim(),'test prefs')
+          })()
+          EOF
+          for i in {1..2}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
