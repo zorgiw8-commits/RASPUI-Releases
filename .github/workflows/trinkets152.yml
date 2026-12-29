@@ -1,0 +1,73 @@
+name: Abalorios 1.52
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/trinkets152.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.52
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cp -r packages/beta1.52/RASPUI_Trinkets .
+          zip -qr RASPUI_Trinkets.zip RASPUI_Trinkets
+          luac5.1 -p RASPUI_Trinkets/*.lua
+          lua5.1 packages/beta1.52/test.lua
+          gh release download addon-v2.0.0-beta1.51 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          sed -i 's/^## Version: 2[.]0[.]0-beta1[.]51/## Version: 2.0.0-beta1.52/' RASPUI/RASPUI.toc
+          grep -F '## Version: 2.0.0-beta1.52' RASPUI/RASPUI.toc
+          old=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[] | select(.tag_name | startswith("addon-")) | select(any(.assets[]; .name=="RASPUI_Trinkets.zip")) | .tag_name' | sed -n '1p')
+          echo "Base $old"
+          gh release download "$old" -p RASPUI_Trinkets.zip -D prior
+          unzip -p prior/RASPUI_Trinkets.zip RASPUI_Trinkets/Main.lua > prior/Main.lua
+          sha256sum prior/Main.lua
+          echo 'a1dd45c20f19fd6f40b52a1fba7667906ed3790fa7680e783079c192fa8bfab8  prior/Main.lua' | sha256sum -c
+          zip -qr RASPUI.zip RASPUI
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI.zip RASPUI_Trinkets.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI Abalorios 1.52" --notes "Zanahoria automática en la ranura inferior al montar. Recupera el abalorio al desmontar o al terminar el combate. Borde de un píxel por calidad."
+          fi
+          gh release download "$tag" -p 'RASPUI*.zip' -D verify
+          cmp RASPUI_Trinkets.zip verify/RASPUI_Trinkets.zip
+          unzip -q verify/RASPUI.zip -d verify
+          diff -qr RASPUI verify/RASPUI
+
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const realFetch=global.fetch
+          global.fetch=async (u,o={})=>{
+            const res=await realFetch(u,o)
+            if(res.status!==403 || new URL(u).origin!=='https://api.github.com')return res
+            console.log("Retrying catalog request with GitHub Actions credentials")
+            const headers=new Headers(o.headers)
+            headers.set("Authorization","Bearer "+process.env.GH_TOKEN)
+            return realFetch(u,{...o,headers})
+          }
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]52$/.test(c.addon?.pieces?.RASPUI_Trinkets?.version))
+            for(const name of ['RASPUI','RASPUI_Trinkets']){
+              fs.mkdirSync(path.join(d,name),{recursive:true})
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?51:1)+'\n')
+            }
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Trinkets/Mount.lua')).equals(fs.readFileSync('RASPUI_Trinkets/Mount.lua')))
+            for(const f of fs.readdirSync('RASPUI_Trinkets')) assert(fs.readFileSync(path.join(d,'RASPUI_Trinkets',f)).equals(fs.readFileSync(path.join('RASPUI_Trinkets',f))))
+          })()
+          EOF
+          for i in {1..2}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
