@@ -24,7 +24,7 @@ for name in ["setup1424.nsi","smoke1424.ps1","v1423/RASPUI-Updater.ps1","TrayTes
   assert 'migrateNames(dest,selected);' in s
   s+='\n'+Path(__file__).with_name('migrate.cjs').read_text()+'\n'
  if name.endswith('.ps1'):
-  s=s.replace('Wintersaber','TigerGang').replace('Winterspring TIGER GANG','Tiger Gang')
+  s=s.replace('Wintersaber','TigerGang').replace('Winterspring TIGER GANG','Tiger Gang').replace('*Winterspring*','*Tiger Gang*')
   s=s.replace('$script:localVersions[$m.Name]=$v',"""$script:localVersions[$m.Name]=$v
     if($m.Name -eq 'RASPUI_Brujula' -and !$script:localVersions.ContainsKey('RASPUI_GPS')){$script:localVersions['RASPUI_GPS']=$v}
     if($m.Name -eq 'RASPUI_Wintersaber' -and !$script:localVersions.ContainsKey('RASPUI_TigerGang')){$script:localVersions['RASPUI_TigerGang']=$v}""")
