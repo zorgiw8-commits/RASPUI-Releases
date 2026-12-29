@@ -73,13 +73,13 @@ jobs:
           cat > RaspuRaidDebuffs/tests.tmp <<'LUA'
           for line in io.lines('RaspuRaidDebuffs.toc') do if line:match('lua$') then assert(loadfile(line)) end end
           local R={}
-          local s=io.open('Core.lua'):read('a')
+          local s=io.open('Core.lua'):read('*a')
           assert(loadstring('local R=...; '..s:match('(function R.clockText.-\nend)')))(R)
           local rules
           C_StringUtil={CreateNumericRuleFormatter=function()return {SetBreakpoints=function(_,r)rules=r end}end}
           Enum={NumericRuleFormatRounding={Up=1,Down=2}}
           R.db={}
-          local n=io.open('Native.lua'):read('a')
+          local n=io.open('Native.lua'):read('*a')
           assert(loadstring(n:sub(1,n:find('local function style')-1)..' clock(0)'))('',R)
           for v,w in pairs({[0]='',[.1]='1',[45]='45',[59]='59',[59.1]='1:00',[60]='1:00',[65]='1:05',[90]='1:30',[119.3]='2:00',[3600]='60:00'}) do
            assert(R.clockText(v)==w)
