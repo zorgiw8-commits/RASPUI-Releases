@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Vuelos
+## Author: RASPUI
+## Version: 2.0.0-beta1.70
+## Notes: Tiempo estimado de vuelo y aterrizaje en la siguiente parada.
+Times.lua
+Vuelos.lua
