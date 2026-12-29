@@ -1,3 +1,4 @@
+local LL=RASPUIShared.L or function(key) return key end
 local addon,S="RASPUI",RASPUIShared
 if not S.enabled("Trinkets") then return end
 local T,W=S.tools,S.widgets
@@ -19,7 +20,7 @@ local menu=plate("RASPUITrinketsList",230,70,0)
 menu:SetFrameStrata("DIALOG") menu:EnableMouse(true)
 table.insert(UISpecialFrames,"RASPUITrinketsList")
 local function blocked()
- if InCombatLockdown() then T.say("Espera a salir de combate.") return true end
+ if InCombatLockdown() then T.say(LL("Espera a salir de combate.")) return true end
 end
 function T.trinkets()
  local a={}
@@ -40,15 +41,15 @@ local function equip(self)
  local v=self.data
  local now=C_Container.GetContainerItemInfo(v.bag,v.slot)
  if not now or now.itemID~=v.id or now.isLocked or (v.link and now.hyperlink~=v.link) then
-  menu:Hide() T.say("Las bolsas han cambiado. Abre otra vez la lista.") return
+  menu:Hide() T.say(LL("Las bolsas han cambiado. Abre otra vez la lista.")) return
  end
- if GetCursorInfo() then T.say("Libera el cursor antes de equipar.") return end
+ if GetCursorInfo() then T.say(LL("Libera el cursor antes de equipar.")) return end
  if not EquipCursorItem and C_Item and C_Item.EquipItemByName then
   C_Item.EquipItemByName(v.link or v.id,menu.target)
   menu:Hide() GameTooltip:Hide()
   return
  end
- if not EquipCursorItem then T.say("Esta versión no permite equipar desde el menú.") return end
+ if not EquipCursorItem then T.say(LL("Esta versión no permite equipar desde el menú.")) return end
  C_Container.PickupContainerItem(v.bag,v.slot)
  local kind,id=GetCursorInfo()
  if kind=="item" and id==v.id then
@@ -122,8 +123,8 @@ for i=13,14 do
  b:HookScript("PostClick",function(_,key,down) if key=="RightButton" and not down then selectSlot(i) end end)
  b:SetScript("OnEnter",function(self)
   GameTooltip:SetOwner(self,"ANCHOR_TOP") GameTooltip:SetInventoryItem("player",i)
-  GameTooltip:AddLine("Izquierdo para usar  •  Derecho para cambiar",.34,.86,.8)
-  GameTooltip:AddLine("Atajo: "..(T.me and T.me.keys[i] or "Sin asignar")) GameTooltip:Show()
+  GameTooltip:AddLine(LL("Izquierdo para usar  •  Derecho para cambiar"),.34,.86,.8)
+  GameTooltip:AddLine(LL("Atajo")..": "..(T.me and T.me.keys[i] or LL("Sin asignar"))) GameTooltip:Show()
  end)
  b:SetScript("OnLeave",function() GameTooltip:Hide() end)
 end
@@ -135,7 +136,7 @@ end
 local grip=CreateFrame("Button",nil,UIParent)
 grip:SetSize(104,24) grip:SetPoint("TOP",bar,"BOTTOM",0,-3)
 grip:SetFrameStrata("DIALOG") rect(grip,0,0,104,24,.08,.36,.33)
-text(grip,8,3,92,"Mover abalorios",12)
+text(grip,8,3,92,LL("Mover abalorios"),12)
 grip:RegisterForDrag("LeftButton")
 grip:SetScript("OnDragStart",function() if not InCombatLockdown() then bar:StartMoving() end end)
 grip:SetScript("OnDragStop",function()
@@ -152,7 +153,7 @@ function T.moveBar()
  if grip:IsShown() then grip:Hide() return end
  T.me.bar=true T.placeBar() bindings() grip:Show()
  RASPUITools:Hide()
- T.say("Arrastra la pestaña verde. Haz clic en ella para terminar.")
+ T.say(LL("Arrastra la pestaña verde. Haz clic en ella para terminar."))
 end
 grip:SetScript("OnClick",function() grip:Hide() end)
 local owner=CreateFrame("Frame")
@@ -165,7 +166,7 @@ bindings=function()
   if key then
    local prior=GetBindingAction(key,true)
    if not prior or prior=="" then SetOverrideBindingClick(owner,false,key,"RASPUIUse"..i,"LeftButton")
-   else T.say("Atajo omitido por conflicto: "..key) end
+   else T.say(LL("Atajo omitido por conflicto")..": "..key) end
   end
  end
 end
@@ -175,8 +176,8 @@ function T.toggleBar()
 end
 local capture=plate("RASPUIBind",340,72,0)
 capture:SetFrameStrata("FULLSCREEN_DIALOG")
-text(capture,14,9,315,"Pulsa una tecla o combinación",16,true)
-text(capture,14,39,315,"Esc para cancelar   •   Supr para quitar el atajo",13)
+text(capture,14,9,315,LL("Pulsa una tecla o combinación"),16,true)
+text(capture,14,39,315,LL("Esc para cancelar   •   Supr para quitar el atajo"),13)
 capture:EnableKeyboard(true)
 capture:SetPropagateKeyboardInput(false)
 capture:SetScript("OnKeyDown",function(self,key)
@@ -186,16 +187,16 @@ capture:SetScript("OnKeyDown",function(self,key)
  local slot=self.slot
  if key=="DELETE" then T.me.keys[slot]=nil else
   local k=(IsAltKeyDown() and "ALT-" or "")..(IsControlKeyDown() and "CTRL-" or "")..(IsShiftKeyDown() and "SHIFT-" or "")..key
-  if T.me.keys[27-slot]==k then T.say("El otro abalorio ya usa esa tecla.") return end
+  if T.me.keys[27-slot]==k then T.say(LL("El otro abalorio ya usa esa tecla.")) return end
   local prev=GetBindingAction(k,true)
-  if prev and prev~="" and T.me.keys[slot]~=k then T.say(k.." ya está asignada a "..prev..". Elige otra tecla.") return end
+  if prev and prev~="" and T.me.keys[slot]~=k then T.say(k.." "..LL("ya está asignada a").." "..prev..LL(". Elige otra tecla.")) return end
   T.me.keys[slot]=k
  end
  bindings() T.dirty=true
 end)
 function T.bind(i)
  if blocked() then return end
- if T.me.bar==false then T.say("Muestra primero la barra de abalorios.") return end
+ if T.me.bar==false then T.say(LL("Muestra primero la barra de abalorios.")) return end
  capture.slot=i capture:Show()
 end
 T.on("PLAYER_LOGIN",function()
@@ -235,11 +236,11 @@ T.on("PLAYER_LOGIN",function()
   end
  end)
 end)
-S.options("Trinkets","Abalorios",{
- {"Ranura superior",function() return T.me.keys[13] or "Asignar tecla" end,function() T.bind(13) end},
- {"Ranura inferior",function() return T.me.keys[14] or "Asignar tecla" end,function() T.bind(14) end},
- {"Tamaño de iconos",function() return math.floor(bar:GetScale()*25+.5) end,function(n) if not InCombatLockdown() then bar:SetScale(n/25) S.capture("RASPUITrinkets") end end,15,70},
- {"Tamaño del aviso",function() return flash:GetScale()*112 end,function(n) flash:SetScale(n/112) S.capture("RASPUIFlash") end,32,280},
- S.toggle("noFlash","Destello al recuperarse",true),S.toggle("noPing","Sonido suave",true),
- {"Vista previa","Probar",function() ready(GetInventoryItemTexture("player",13) or 134400) end}
-},function() return "Izquierdo para usar   ·   Derecho para equipar   ·   Supr para quitar la tecla" end)
+S.options("Trinkets",LL("Abalorios"),{
+ {LL("Ranura superior"),function() return T.me.keys[13] or LL("Asignar tecla") end,function() T.bind(13) end},
+ {LL("Ranura inferior"),function() return T.me.keys[14] or LL("Asignar tecla") end,function() T.bind(14) end},
+ {LL("Tamaño de iconos"),function() return math.floor(bar:GetScale()*25+.5) end,function(n) if not InCombatLockdown() then bar:SetScale(n/25) S.capture("RASPUITrinkets") end end,15,70},
+ {LL("Tamaño del aviso"),function() return flash:GetScale()*112 end,function(n) flash:SetScale(n/112) S.capture("RASPUIFlash") end,32,280},
+ S.toggle("noFlash",LL("Destello al recuperarse"),true),S.toggle("noPing",LL("Sonido suave"),true),
+ {LL("Vista previa"),LL("Probar"),function() ready(GetInventoryItemTexture("player",13) or 134400) end}
+},function() return LL("Izquierdo para usar   ·   Derecho para equipar   ·   Supr para quitar la tecla") end)
