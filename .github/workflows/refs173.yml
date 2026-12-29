@@ -1,0 +1,50 @@
+name: Revisar nombres de módulos
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/refs173.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          gh release download updater-v1.4.35 -p '*.exe'
+          7z x -y -overify *.exe 'Engine/*' '*.ps1' >/dev/null
+          node <<'EOF'
+          const r=require('./verify/Engine/releases.cjs'),fs=require('fs'),mods=require('./verify/Engine/modules.json')
+          ;(async()=>{const c=await r.check()
+          for(const [id,title] of Object.entries({RASPUI:'Core',...mods})){
+            let p=c.addon.pieces[id]
+            if(!p||!['RASPUI','RASPUI_Wintersaber','RASPUI_Rutas'].includes(id))continue
+            console.log('MODULE',id,title,p.version)
+            const a=await fetch(p.url);if(!a.ok)throw Error(a.status)
+            fs.writeFileSync(id+'.zip',Buffer.from(await a.arrayBuffer()))
+          }})()
+          EOF
+          python <<'EOF'
+          import zipfile,glob,re,pathlib
+          for p in sorted(glob.glob('RASPUI*.zip')):
+           z=zipfile.ZipFile(p)
+           name=p[:-4]
+           toc=z.read(name+'/'+name+'.toc').decode('utf-8-sig','replace')
+           files=[x.split('/')[-1] for x in z.namelist() if x.endswith('.lua') and x.count('/')==1]
+           print('TOC',name,';'.join(l for l in toc.splitlines() if l.startswith(('## Title:', '## Saved','## Dependencies'))),','.join(files)[:180])
+           hits=set()
+           for n in z.namelist():
+            if n.endswith('.lua'): hits.update(re.findall(r'RASPUI_[A-Za-z0-9]+',z.read(n).decode('utf8','replace')))
+           for n in z.namelist():
+            if n.endswith('.lua'):
+             for l in z.read(n).decode('utf8','replace').splitlines():
+              if re.search(r'Wintersaber|RASPUI_Echo|openMining|RASPUI_Wintersaber|RASPUIMiningDB',l):print('HIT',n,l[:150])
+           print('REF',name,','.join(sorted(hits))[:420])
+          for f in ['verify/Engine/releases.cjs','verify/RASPUI-Updater.ps1']:
+           for l in pathlib.Path(f).read_text(encoding='utf-8-sig').splitlines():
+            if re.search(r'Wintersaber|current|pending|remove|RASPUI_Brujula|pieces\[|autoUpdate|mods\[',l,re.I):print('SRC',l[:290])
+          EOF
+
