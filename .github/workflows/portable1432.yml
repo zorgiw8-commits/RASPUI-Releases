@@ -1,0 +1,122 @@
+name: Updater 1.4.32 - Node portable
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portable1432.yml','packages/updater-1.4.32/**']
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+          
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          python packages/beta1.36/updater.py updater
+          if($LASTEXITCODE){throw 'Mining'}
+          python packages/beta1.38/rename.py updater
+          if($LASTEXITCODE){throw 'Rename'}
+          python packages/beta1.44/updater.py
+          if($LASTEXITCODE){throw 'Gather'}
+          python packages/beta1.46/updater.py
+          if($LASTEXITCODE){throw 'Crusader'}
+          python packages/updater-1.4.30/tray.py
+          if($LASTEXITCODE){throw 'Tray'}
+          python packages/updater-1.4.31/catalog.py
+          if($LASTEXITCODE){throw 'Pagination'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.32'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          python packages/updater-1.4.32/portable.py
+          if($LASTEXITCODE){throw 'Portable patch'}
+          $url='https://nodejs.org/dist/latest-v24.x'
+          $manifest=(Invoke-WebRequest "$url/SHASUMS256.txt" -UseBasicParsing).Content
+          if($manifest -is [byte[]]){$manifest=[Text.Encoding]::UTF8.GetString($manifest)}
+          if($manifest -notmatch '(?m)^([a-f0-9]{64})\s+(node-v24\.\d+\.\d+-win-x64\.zip)\s*'C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.32.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          if((Get-FileHash verify/Engine/node.exe).Hash -ne (Get-FileHash portable/node.exe).Hash){throw 'Node mismatch'}
+          if(!(Test-Path verify/Engine/NODE-LICENSE.txt)){throw 'Node license'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
+          if($LASTEXITCODE){throw 'Catalog name'}
+          Copy-Item TrayTest.ps1 verify/TrayTest.ps1
+          powershell.exe -NoProfile -STA -File ./verify/TrayTest.ps1
+          if($LASTEXITCODE){throw 'Tray test'}
+          & ./smoke1424.ps1
+          node packages/updater-1.4.31/test.cjs
+          if($LASTEXITCODE){throw "Catalog install"}
+          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!c.addon?.pieces?.RASPUI_Crusader || !a || !c.addon?.pieces?.RASPUI_Gather)throw Error('Missing Rutas in catalog');console.log(a.version)})"
+          if($LASTEXITCODE){throw 'Mining catalog'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.32
+          path: |
+            RASPUI_Updater_Setup_v1.4.32.exe
+            *.png
+          if-no-files-found: error
+){throw 'Node manifest'}
+          $hash=$Matches[1];$zip=$Matches[2]
+          Invoke-WebRequest "$url/$zip" -OutFile node.zip -UseBasicParsing
+          if((Get-FileHash node.zip).Hash -ne $hash){throw 'Node SHA256'}
+          7z e -y -oportable node.zip "$($zip.Substring(0,$zip.Length-4))/node.exe" "$($zip.Substring(0,$zip.Length-4))/LICENSE" | Out-Null
+          if($LASTEXITCODE){throw 'Node extract'}
+          $sig=Get-AuthenticodeSignature portable/node.exe
+          if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation'){throw "Node signature $($sig.Status) $($sig.SignerCertificate.Subject)"}
+          Copy-Item portable/node.exe v1423/Engine/node.exe
+          Copy-Item portable/LICENSE v1423/Engine/NODE-LICENSE.txt
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.32.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
+          if($LASTEXITCODE){throw 'Catalog name'}
+          Copy-Item TrayTest.ps1 verify/TrayTest.ps1
+          powershell.exe -NoProfile -STA -File ./verify/TrayTest.ps1
+          if($LASTEXITCODE){throw 'Tray test'}
+          & ./smoke1424.ps1
+          node packages/updater-1.4.31/test.cjs
+          if($LASTEXITCODE){throw "Catalog install"}
+          node -e "require('./verify/Engine/releases.cjs').check().then(c=>{const a=c.addon?.pieces?.RASPUI_Rutas;if(!c.addon?.pieces?.RASPUI_Crusader || !a || !c.addon?.pieces?.RASPUI_Gather)throw Error('Missing Rutas in catalog');console.log(a.version)})"
+          if($LASTEXITCODE){throw 'Mining catalog'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.32
+          path: |
+            RASPUI_Updater_Setup_v1.4.32.exe
+            *.png
+          if-no-files-found: error
