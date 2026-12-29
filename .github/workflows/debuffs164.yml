@@ -29,6 +29,7 @@ jobs:
           gh release download updater-v1.4.32 -p RASPUI_Updater_Setup_v1.4.32.exe
           7z x -y -oactual RASPUI_Updater_Setup_v1.4.32.exe 'Engine/*' >/dev/null
           previous=$(node -e "require('./actual/Engine/releases.cjs').check().then(c=>console.log(c.addon.pieces.RASPUI_Debuffs.version))")
+          previous=${previous#v}
           echo "Debuffs $previous"
           [[ "$previous" =~ ^2\.0\.0-beta1\.[0-9]+$ ]]
           gh release download "addon-v$previous" -p RASPUI_Debuffs.zip -D prior
