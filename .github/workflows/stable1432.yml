@@ -1,0 +1,38 @@
+name: RASPUI Updater 1.4.32 estable
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stable1432.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -eu
+          file=RASPUI_Updater_Setup_v1.4.32.exe
+          gh release download updater-v1.4.32-test -p "$file"
+          echo "2de75eb4a63a1fd00083fd17dcf4a532d9f3afb956ffd8d46f997a4438f94dd0  $file" | sha256sum -c
+          gh release download updater-v1.4.31 -p RASPUI_Updater_Setup_v1.4.31.exe
+          7z x -y -oold RASPUI_Updater_Setup_v1.4.31.exe 'Engine/*' >/dev/null
+          test -f old/Engine/releases.cjs
+          gh release create updater-v1.4.32 "$file" --target 64b7b6a93fc9fb77ef2d130d7725a84fd61a0038 --latest --title "RASPUI Updater 1.4.32" --notes "Node.js 24 incluido para Windows x64. Updater y Loot Data funcionan sin instalar Node.js aparte. Carpeta de WoW Forever con ruta fija y botón Examinar."
+          gh release view updater-v1.4.32 --json isPrerelease,isDraft,url
+          cat > check.cjs <<'EOF'
+          const rel=require('./old/Engine/releases.cjs'),fs=require('fs'),assert=require('assert/strict');
+          (async()=>{
+            const m=(await rel.check()).manager;
+            assert.equal(m?.version,'1.4.32');
+            const dir=fs.mkdtempSync('check-');
+            await rel.manager({version:m.version,digest:m.file.digest},dir,()=>{});
+            assert(fs.readFileSync(dir+'/Setup.exe').equals(fs.readFileSync('RASPUI_Updater_Setup_v1.4.32.exe')));
+            console.log('PASS 1.4.31 -> 1.4.32')
+          })()
+          EOF
+          for i in {1..8}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
+
