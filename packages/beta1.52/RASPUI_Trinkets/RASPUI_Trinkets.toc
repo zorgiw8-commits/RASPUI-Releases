@@ -1,0 +1,6 @@
+## Interface: 16001, 16002
+## Title: RASPUI - Trinkets
+## Dependencies: RASPUI
+## Version: 2.0.0-beta1.52
+Main.lua
+Mount.lua
