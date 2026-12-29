@@ -20,10 +20,14 @@ jobs:
           7z x -y -overify RASPUI_Updater_Setup_v1.4.36.exe 'Engine/*' >/dev/null
           gh release download addon-v2.0.0-beta1.73 -p RASPUI.zip
           mkdir -p fixture/Interface/AddOns
-          unzip -q RASPUI.zip -d fixture/Interface/AddOns
+          for pair in RASPUI:73 RASPUI_GPS:73 RASPUI_Gather:68 RASPUI_Vuelos:70 RASPUI_Crusader:50; do
+            id=${pair%:*}
+            if [ "$id" != RASPUI ]; then gh release download addon-v2.0.0-beta1.${pair#*:} -p "$id.zip"; fi
+            unzip -q "$id.zip" -d fixture/Interface/AddOns
+          done
+          sed -n '59,72p;134,150p' verify/Engine/releases.cjs
       - name: Consultar catálogo público y probar actualización
         run: |
-          grep -nE 'releases\?|autoUpdate|boundedJSON|function check|pending|cache' verify/Engine/releases.cjs || true
           node <<'JS'
           const rel=require('./verify/Engine/releases.cjs'),fs=require('fs'),path=require('path');
           (async()=>{
