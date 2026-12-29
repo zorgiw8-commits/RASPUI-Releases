@@ -1,0 +1,123 @@
+name: Debuffs 1.64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/debuffs164.yml']
+permissions:
+  contents: write
+jobs:
+  addon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      tag: addon-v2.0.0-beta1.64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          tag=addon-v2.0.0-beta1.64
+          standalone=RaspuRaidDebuffs_v1.7.1_Forever.zip
+          base64 -d packages/beta1.64/standalone.b64 > "$standalone"
+          echo "5751fc7bd127efdbbc96bcd4e69ab29239f3135a39d611ebb3594dbd0682e342  $standalone" | sha256sum -c
+          unzip -q "$standalone"
+          gh release download updater-v1.4.32 -p RASPUI_Updater_Setup_v1.4.32.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.32.exe 'Engine/*' >/dev/null
+          previous=$(node -e "require('./actual/Engine/releases.cjs').check().then(c=>console.log(c.addon.pieces.RASPUI_Debuffs.version))")
+          echo "Debuffs $previous"
+          [[ "$previous" =~ ^2\.0\.0-beta1\.[0-9]+$ ]]
+          gh release download "addon-v$previous" -p RASPUI_Debuffs.zip -D prior
+          gh release download addon-v2.0.0-beta1.63 -p RASPUI.zip -D prior
+          mkdir -p fixture/Interface/AddOns fixture/WTF
+          echo 'test prefs' > fixture/WTF/preferences.lua
+          for m in RASPUI RASPUI_Debuffs; do
+            unzip -q prior/$m.zip
+            unzip -q prior/$m.zip -d fixture/Interface/AddOns
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for module in ['RASPUI','RASPUI_Debuffs']:
+           p=Path(module,module+'.toc')
+           s=p.read_text()
+           assert '## Version: 2.0.0-beta' in s
+           p.write_text(re.sub(r'## Version: 2.0.0-beta1\.\d+', '## Version: 2.0.0-beta1.64',s))
+          for name in ['Core','Native','Personal','Markers','Typography']:
+           p=Path('RASPUI_Debuffs/Debuffs',name+'.lua')
+           s=p.read_text()
+           source=Path('RaspuRaidDebuffs',name+'.lua').read_text()
+           if name=='Native':
+            a=s.index(' local fmt=C_StringUtil.CreateSecondsFormatter()')
+            s=s[:a]+source[source.index(' -- Let the client'):source.index(' options={textFormatter')]+s[s.index(' options={textFormatter'):]
+           if name=='Core':
+            assert 'function R.previewTick' in s and 'math.ceil(s/60)' in s
+            s=s.replace('function R.previewTick',source[source.index('function R.clockText'):source.index('function R.previewTick')]+'function R.previewTick')
+            s=s.replace('(s>=60 and math.ceil(s/60).."m" or s)','R.clockText(s)')
+            assert 'db.timer and R.clockText(s)' in s
+           if name=='Markers':
+            assert 'tostring(cfg.seconds)' in s
+            s=s.replace('or tostring(cfg.seconds)','or R.clockText(cfg.seconds)').replace('  b:SetSize(width,s)','  if i==11 and cfg.seconds>=60 then width=math.max(width,math.ceil(s*1.9)) end\n  b:SetSize(width,s)')
+            assert 'R.clockText(cfg.seconds)' in s
+           s=s.replace('time:SetText("18")','time:SetText(R.clockText(90))')
+           for var in ['n','count']:
+            v='(('+var+'*7+13)%30)+1'
+            s=s.replace(v,'('+var+'==1 and 90 or '+v+')')
+           p.write_text(s)
+          PY
+          cat > RaspuRaidDebuffs/tests.tmp <<'LUA'
+          for line in io.lines('RaspuRaidDebuffs.toc') do if line:match('lua$') then assert(loadfile(line)) end end
+          local R={}
+          local s=io.open('Core.lua'):read('a')
+          assert(loadstring('local R=...; '..s:match('(function R.clockText.-\nend)')))(R)
+          local rules
+          C_StringUtil={CreateNumericRuleFormatter=function()return {SetBreakpoints=function(_,r)rules=r end}end}
+          Enum={NumericRuleFormatRounding={Up=1,Down=2}}
+          R.db={}
+          local n=io.open('Native.lua'):read('a')
+          assert(loadstring(n:sub(1,n:find('local function style')-1)..' clock(0)'))('',R)
+          for v,w in pairs({[0]='',[.1]='1',[45]='45',[59]='59',[59.1]='1:00',[60]='1:00',[65]='1:05',[90]='1:30',[119.3]='2:00',[3600]='60:00'}) do
+           assert(R.clockText(v)==w)
+           local r=v>=rules[2].threshold and rules[2] or rules[1]
+           local t=math.ceil(v)
+           local a=r.components
+           local got=v==0 and '' or (a and r.format:format(math.floor(t/a[1].div),t%a[2].mod) or r.format:format(t))
+           assert(got==w,got)
+          end
+          print('syntax and simulated timer cases passed')
+          LUA
+          (cd RaspuRaidDebuffs && lua5.1 tests.tmp)
+          find RASPUI_Debuffs -name '*.lua' -exec luac5.1 -p {} +
+          for m in RASPUI RASPUI_Debuffs; do
+            grep -F '## Version: 2.0.0-beta1.64' "$m/$m.toc"
+            zip -qr "$m.zip" "$m"
+          done
+          gh release create "$tag" RASPUI.zip RASPUI_Debuffs.zip "$standalone" --target "$GITHUB_SHA" --prerelease --title "RASPUI 1.64 · Debuffs y marcas · RaspuRaidDebuffs 1.7.1" --notes "Tiempo restante sin sufijos en las barras personal y de objetivo, las vistas previas y el botón de pull. 45 segundos se muestran como 45 y 90 como 1:30. El ZIP independiente es opcional, para usuarios sin el módulo integrado."
+          gh release download "$tag" -p '*.zip' -D verify
+          for z in "$standalone" RASPUI.zip RASPUI_Debuffs.zip; do cmp "$z" "verify/$z"; done
+          cat > check.cjs <<'EOF'
+          const realFetch=global.fetch
+          global.fetch=async (u,o={})=>{
+            const res=await realFetch(u,o)
+            if(res.status!==403 || new URL(u).origin!=='https://api.github.com')return res
+            console.log("Retrying catalog request with GitHub Actions credentials")
+            const headers=new Headers(o.headers)
+            headers.set("Authorization","Bearer "+process.env.GH_TOKEN)
+            return realFetch(u,{...o,headers})
+          }
+          const rel=require('./actual/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check(),d=path.resolve('fixture/Interface/AddOns')
+            assert(/beta1[.]64$/.test(c.addon?.pieces?.RASPUI_Debuffs?.version))
+            await rel.autoUpdate(c.addon,d,console.log)
+            assert(fs.readFileSync(path.join(d,'RASPUI_Debuffs/Debuffs/Native.lua')).equals(fs.readFileSync('RASPUI_Debuffs/Debuffs/Native.lua')))
+            for(const f of fs.readdirSync('RASPUI_Debuffs/Debuffs')) assert(fs.readFileSync(path.join(d,'RASPUI_Debuffs/Debuffs',f)).equals(fs.readFileSync(path.join('RASPUI_Debuffs/Debuffs',f))))
+            assert.equal(fs.readFileSync('fixture/WTF/preferences.lua','utf8').trim(),'test prefs')
+          })()
+          EOF
+          for i in {1..2}; do node check.cjs && exit 0; sleep 8; done
+          exit 1
