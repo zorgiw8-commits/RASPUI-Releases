@@ -34,7 +34,7 @@ jobs:
           gh release download "$old" -p RASPUI_Trinkets.zip -D prior
           unzip -p prior/RASPUI_Trinkets.zip RASPUI_Trinkets/Main.lua > prior/Main.lua
           sha256sum prior/Main.lua
-          echo 'a1dd45c20f19fd6f40b52a1fba7667906ed3790fa7680e783079c192fa8bfab8  prior/Main.lua' | sha256sum -c
+          echo '0bcacc86acde3e2c5ef293e507baacf8d8ccdc35117dd9367ac3f9321d81e079  prior/Main.lua' | sha256sum -c
           zip -qr RASPUI.zip RASPUI
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" RASPUI.zip RASPUI_Trinkets.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI Abalorios 1.52" --notes "Zanahoria automática en la ranura inferior al montar. Recupera el abalorio al desmontar o al terminar el combate. Borde de un píxel por calidad."
@@ -62,7 +62,7 @@ jobs:
             assert(/beta1[.]52$/.test(c.addon?.pieces?.RASPUI_Trinkets?.version))
             for(const name of ['RASPUI','RASPUI_Trinkets']){
               fs.mkdirSync(path.join(d,name),{recursive:true})
-              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?51:1)+'\n')
+              fs.writeFileSync(path.join(d,name,name+'.toc'),'## Version: 2.0.0-beta1.'+(name==='RASPUI'?51:15)+'\n')
             }
             await rel.autoUpdate(c.addon,d,console.log)
             assert(fs.readFileSync(path.join(d,'RASPUI_Trinkets/Mount.lua')).equals(fs.readFileSync('RASPUI_Trinkets/Mount.lua')))
