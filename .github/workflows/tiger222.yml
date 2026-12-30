@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.28 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.28 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.29 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.29 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > RASPUI_TigerGang/EkoArrow.lua <<'EKO'
           local T=RASPUIShared and RASPUIShared.tigerGang
@@ -98,18 +98,45 @@ jobs:
           end
           -- Chat history is independent of arrow visibility and manual dismissal.
           local prior={}
+          local function chatHistory()
+           if type(RASPUITigerGangQuestStarts)~="table" then RASPUITigerGangQuestStarts={} end
+           local db=RASPUITigerGangQuestStarts
+           if type(db.ekoChatHistory)~="table" then db.ekoChatHistory={} end
+           local cache=db.ekoChatHistory
+           local now=GetServerTime()
+           for id,r in pairs(cache) do
+            if type(r)~="table" or type(r.untilTime)~="number" or r.untilTime<=now or r.untilTime>now+300 then cache[id]=nil end
+           end
+           return cache
+          end
+          local function restoreChat()
+           local now,server=GetTime(),GetServerTime()
+           for id,r in pairs(chatHistory()) do
+            prior[id]={x=r.x,y=r.y,expires=now+(r.untilTime-server)}
+           end
+          end
           local function mark(id,x,y,ttl)
            local now=GetTime()
            for k,r in pairs(prior) do if r.expires<=now then prior[k]=nil end end
            prior[id]={x=x,y=y,expires=now+ttl}
+           if type(id)=="string" then
+            local cache=chatHistory()
+            local count,oldest,expiry=0,nil,math.huge
+            for k,r in pairs(cache) do
+             count=count+1
+             if r.untilTime<expiry then oldest,expiry=k,r.untilTime end
+            end
+            if count>=200 and not cache[id] and oldest then cache[oldest]=nil end
+            cache[id]={x=x,y=y,untilTime=GetServerTime()+ttl}
+           end
           end
           local function repeated(ids,x,y)
            local now=GetTime()
            local function near(unknownOnly)
             if not x then return false end
             for k,r in pairs(prior) do
-             if r.expires>now and r.x and (not unknownOnly or not corpse(k))
-                and (x-r.x)^2+(y-r.y)^2<=25 then return true end
+             if r.expires>now and r.x and (not corpse(k) or r.expires-now>180) and (not unknownOnly or not corpse(k))
+                and (x-r.x)^2+(y-r.y)^2<=100 then return true end
             end
             return false
            end
@@ -127,6 +154,7 @@ jobs:
           local loot,seq,target,bearing,angle,heading=nil,0
           local function clear()
            prior={}
+           restoreChat()
            points,seen,loot,target,bearing,angle,heading={},{},nil,nil,nil,nil,nil
            f:Hide()
           end
@@ -224,11 +252,15 @@ jobs:
            end
            if resolve() then return end
            local guess={}
-           if x then mark(guess,x,y,45) end
+           if x then mark(guess,x,y,120) end
            C_Timer.After(.55,function()
             local current=UnitGUID(unit)
             if queue~=points or not clean(who) or not clean(current) or current~=who or not inParty() then return end
             if resolve() then prior[guess]=nil return end
+            if x and prior[guess] then
+             prior[guess]=nil
+             mark("chat:"..unit..":"..tostring(GetTime()),x,y,120)
+            end
             if not mine(nil,x,y) then display() estimate(unit,x,y) end
            end)
           end
@@ -243,7 +275,7 @@ jobs:
            if not who then return end
            local k=key(id,who)
            local a,b=world(x,y)
-           mark(k,a,b,120-math.max(0,age))
+           mark(k,a,b,(corpse(id) and 300 or 120)-math.max(0,age))
            if age<=5 then
             record(unit,id,a,b)
             if a then
@@ -284,8 +316,12 @@ jobs:
            if not (T.inWinter() or inParty()) then return end
            if not loot or GetTime()-loot.at>120 or (loot.closed and GetTime()-loot.closed>3) then
             local a,b=world(here())
-            if a then rememberOwn({},a,b);discardOwned() end
-            return repeated({},a,b)
+            local duplicate=repeated({},a,b)
+            if a then
+             rememberOwn({},a,b);discardOwned()
+             mark("local:"..tostring(GetTime()),a,b,120)
+            end
+            return duplicate
            end
            if loot.sent then return true end
            loot.sent=true
@@ -294,7 +330,8 @@ jobs:
            for id in pairs(loot.ids) do ids[id]=true end
            rememberOwn(ids,a,b)
            local duplicate=repeated(ids,a,b)
-           for id in pairs(ids) do mark(id,a,b,120) end
+           if not next(ids) and a then mark("local:"..tostring(GetTime()),a,b,120) end
+           for id in pairs(ids) do mark(id,a,b,300) end
            if not inParty() or not cfg.ekoArrow or not loot.x then discardOwned();return duplicate end
            local known={}
            for k,p in pairs(points) do
@@ -368,41 +405,13 @@ jobs:
            elseif inParty() or T.inWinter() then capture() end
           end)
           EKO
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          d=Path("RASPUI_TigerGang")
-          (d/"Chief.lua").unlink()
-          p=d/"RASPUI_TigerGang.toc"
-          s=p.read_text()
-          s=re.sub(r'(?m)^(## Notes[^:]*: ).*',r"\1Rivern Frostwind · Ready · E'ko · Winterfall Intrusion",s)
-          s=s.replace("RASPUITigerGangChiefEnd, RASPUITigerGangChiefOptions, ","").replace("Chief.lua\n","")
-          p.write_text(s)
-          p=d/"Options.lua"
-          s=p.read_text()
-          s=s[:s.index('    local o=T.chiefOptions()')]+s[s.index('    toggle(24,677,'):]
-          s=s.replace('600,776','600,586').replace(',677,',',487,').replace(',712,',',522,').replace(',728,',',538,')
-          s=s.replace('        T.resetChief()\n','').replace('if source then T.chiefRefresh() elseif changed','if changed').replace('            if source then T.chiefRefresh() end\n','')
-          s=s.replace(',source)\n        local cfg=source or cfg',')')
-          p.write_text(s)
-          p=d/"TurnIn.lua"
-          p.write_text(p.read_text().replace('RASPUITigerQuestStarts','RASPUITigerGangQuestStarts'))
-          p=Path("RASPUI/Edit.lua")
-          s=p.read_text().replace('(only=="RASPUIChiefAlert" and "High Chief Winterfall" or only)','only')
-          s=re.sub('(?m)^S.editTigerChief=.*\n','',s)
-          p.write_text(s)
-          for p in Path("RASPUI/Languages").glob("*.lua"):
-           s=p.read_text()
-           s=re.sub(r'(?m)^ *\["(?:High Chief Winterfall · Ya podría salir|Probar élite)"\].*\n','',s)
-           p.write_text(s)
-          PY
           test ! -f RASPUI_TigerGang/Chief.lua
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.29/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.29/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.30/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.30/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.29' "$n/$n.toc"
+           grep -F '## Version: 2.0.30' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -418,7 +427,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.29'&&c.pieces.RASPUI.version==='v2.0.29'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.30'&&c.pieces.RASPUI.version==='v2.0.30'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -429,8 +438,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.29 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.29" --notes "Tiger Gang · Eliminado High Chief Winterfall, incluidos avisos y configuración. La flecha recuerda los E’ko saqueados tras recargar y distingue cadáveres por identificador cuando está disponible. Corregida la persistencia de la guía de Rivern."
-          gh release download addon-v2.0.29 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.30 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.30" --notes "Tiger Gang · Evita repetir EKO en el chat de grupo si otro jugador ya ha saqueado la misma fuente. Recuerda el identificador cinco minutos incluso al recargar. Si falta, usa proximidad y tiempo como aproximación."
+          gh release download addon-v2.0.30 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
