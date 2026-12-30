@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.21 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.21 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.22 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.22 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > TurnIn.lua <<'BEAM'
           local folder,N=...
@@ -815,12 +815,14 @@ jobs:
            end
           end)
           
-          local bundled="" -- TG1 data for future distributions
+          local bundled={ida="",vuelta=""} -- TG1 data for future distributions
           local function database()
            RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
            local db=RASPUITigerQuestStarts
            db.rivernPoints=db.rivernPoints or {}
-           return db,db.rivernPoints
+           db.rivernReturn=db.rivernReturn or {}
+           if db.rivernLeg=="vuelta" then return db,db.rivernReturn,"vuelta","receivedReturn" end
+           return db,db.rivernPoints,"ida","received"
           end
           local function encode(list)
            local out={"TG1",tostring(#list)}
@@ -841,6 +843,22 @@ jobs:
             list[#list+1]={id=m,x=x,y=y,z=z}
            end
            if #list==n and encode(list)==s then return list end
+          end
+          local panels={}
+          local function refreshRoutes()
+           for _,fn in ipairs(panels) do fn() end
+          end
+          local function exportLeg(list,leg)
+           return "TG2:"..leg..":"..encode(list)
+          end
+          local function importLeg(db,text)
+           local leg,data=text:match("^TG2:(%a+):(.+)$")
+           local _,_,current,key=database()
+           if not leg and text:sub(1,4)=="TG1;" then leg,data="ida",text end
+           if leg~=current then return nil end
+           local list=decode(data)
+           if list then db[key]=list end
+           return list
           end
           local function message(s) print("|cff57dbcbTiger Gang|r · "..s) end
           local function record()
@@ -871,6 +889,7 @@ jobs:
              if ((last.x-x)*w)^2+((last.y-y)*h)^2<25 then message("Demasiado cerca del anterior.");return end
             end
             list[#list+1]={id=id,x=x,y=y,z=z}
+            refreshRoutes()
             message(string.format("Punto %d guardado · %.2f yd",#list,z))
            end
            local function step()
@@ -901,7 +920,7 @@ jobs:
            herb=nil;bearing=nil;driver.checkAt=0;hud:Hide()
            local p=list[i]
            if not p then trial=false;message("Fin del camino.");return end
-           trial={id=p.id,x=p.x,y=p.y,z=p.z,title="Rivern · "..i.."/"..#list,relief=true,autoZ=true,list=list,index=i}
+           trial={id=p.id,x=p.x,y=p.y,z=p.z,title=(database().rivernLeg=="vuelta" and "Campamento · " or "Rivern · ")..i.."/"..#list,relief=true,autoZ=true,list=list,index=i}
           end
           local function follow(list)
            if not list or not list[1] then message("Ruta vacía.");return end
@@ -938,7 +957,7 @@ jobs:
            end
            f:SetScript("OnShow",refresh)
            local e=CreateFrame("EditBox",nil,f,"InputBoxTemplate")
-           e:SetSize(345,28);e:SetPoint("TOPLEFT",25,-218);e:SetAutoFocus(false);e:SetMaxLetters(16000)
+           e:SetSize(345,28);e:SetPoint("TOPLEFT",25,-278);e:SetAutoFocus(false);e:SetMaxLetters(16000)
            e:SetScript("OnEscapePressed",function() e:ClearFocus() end)
            local function button(s,x,y,fn)
             local b=CreateFrame("Button",nil,f,"UIPanelButtonTemplate")
@@ -948,33 +967,52 @@ jobs:
              local db,list=database()
              if not pcall(fn,db,list) then message("Acción no disponible. Revisa el seguimiento.") end
             end)
+            return b
            end
-           button("Guardar punto",18,-119,record)
-           button("Deshacer",140,-119,function(db,list)
+           local function choose(leg)
+            if trial then message("Detén el recorrido antes de cambiar.");return end
+            database().rivernLeg=leg
+            refreshRoutes()
+           end
+           local ida=button("Ida",18,-117,function() choose("ida") end)
+           local vuelta=button("Vuelta",202,-117,function() choose("vuelta") end)
+           ida:SetWidth(172);vuelta:SetWidth(172)
+           local label=f:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+           label:SetPoint("TOPLEFT",20,-149)
+           panels[#panels+1]=function()
+            local db,_,leg=database()
+            ida:SetText("Ida ("..#db.rivernPoints..")")
+            vuelta:SetText("Vuelta ("..#db.rivernReturn..")")
+            ida:SetEnabled(leg~="ida");vuelta:SetEnabled(leg~="vuelta")
+            label:SetText(leg=="ida" and "Ida   ·   Campamento → Rivern" or "Vuelta   ·   Rivern → Campamento")
+           end
+           f:SetScript("OnShow",function() refresh();refreshRoutes() end)
+           button("Guardar punto",18,-179,record)
+           button("Deshacer",140,-179,function(db,list)
             if trial or #list==0 then return end
-            table.remove(list);message("Quedan "..#list.." puntos.")
+            table.remove(list);refreshRoutes();message("Quedan "..#list.." puntos.")
            end)
-           button("Mi camino",262,-119,function(db,list) follow(list) end)
-           button("Exportar",18,-152,function(db,list)
+           button("Mi camino",262,-179,function(db,list) follow(list) end)
+           button("Exportar",18,-212,function(db,list)
             if #list==0 then message("Sin puntos.");return end
-            e:SetText(encode(list));e:SetFocus();e:HighlightText();message("Ctrl+C para copiar "..#list.." puntos.")
+            e:SetText(exportLeg(list,select(3,database())));e:SetFocus();e:HighlightText();message("Ctrl+C para copiar "..#list.." puntos.")
            end)
-           button("Importar",140,-152,function(db)
-            local list=decode(e:GetText())
-            if not list then message("Código incompleto o incorrecto.");return end
+           button("Importar",140,-212,function(db)
+            local list=importLeg(db,e:GetText())
+            if not list then message("Comprueba el sentido elegido y el código.");return end
             db.received=list;message("Ruta recibida · "..#list.." puntos.");e:ClearFocus()
            end)
-           button("Recibida",262,-152,function(db) follow(db.received or decode(bundled)) end)
-           title("Código de ruta   ·   Ctrl+C para copiar o Ctrl+V para pegar",-194)
-           button("Detener",18,-260,function() if trial then SlashCmdList.RASPUITIGERBEAM("") end end)
-           if bundled~="" then button("Oficial",140,-260,function() follow(decode(bundled)) end) end
+           button("Recibida",262,-212,function(db) local _,_,leg,key=database();follow(db[key] or decode(bundled[leg])) end)
+           title("Código de ruta   ·   Ctrl+C para copiar o Ctrl+V para pegar",-254)
+           button("Detener",18,-320,function() if trial then SlashCmdList.RASPUITIGERBEAM("") end end)
+           if bundled.ida~="" or bundled.vuelta~="" then button("Oficial",140,-320,function() follow(decode(bundled[database().rivernLeg or "ida"])) end) end
           end
           local pop
           SLASH_TIGERRIVERN1="/rivern"
           SlashCmdList.TIGERRIVERN=function()
            if not pop then
             pop=CreateFrame("Frame",nil,UIParent)
-            pop:SetSize(395,305);pop:SetPoint("LEFT",30,0);pop:SetFrameStrata("DIALOG");pop:EnableMouse(true)
+            pop:SetSize(395,365);pop:SetPoint("LEFT",30,0);pop:SetFrameStrata("DIALOG");pop:EnableMouse(true)
             pop:SetMovable(true);pop:SetClampedToScreen(true);pop:RegisterForDrag("LeftButton")
             pop:SetScript("OnDragStart",pop.StartMoving);pop:SetScript("OnDragStop",pop.StopMovingOrSizing)
             local bg=pop:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.04,.06,.08,.97)
@@ -994,10 +1032,10 @@ jobs:
           cp TurnIn.lua RASPUI_TigerGang/
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.22/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.22/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.23/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.23/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.22' "$n/$n.toc"
+           grep -F '## Version: 2.0.23' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -1327,8 +1365,8 @@ jobs:
           assert(loadfile("RASPUI_TigerGang/TurnIn.lua"))
           local part=file:sub(file:find("local bundled",1,true),file:find("local function panel",1,true)-1)
           local src=file:match("(local sites=.-)\nlocal scan")
-          local f=assert((loadstring or load)(src.."\n"..part.."\nreturn record,encode,decode,visibility"))
-          local record,encode,decode,visibility=f()
+          local f=assert((loadstring or load)(src.."\n"..part.."\nreturn record,encode,decode,visibility,database,importLeg,exportLeg"))
+          local record,encode,decode,visibility,database,importLeg,exportLeg=f()
           local X,Y=8067.5,-3861.9
           local k,n
           M={GetBestMapForUnit=function()return 1452 end,GetUserWaypoint=function()end,GetPlayerMapPosition=function()return {GetXY=function()return X/16000,-Y/40000 end}end,GetMapWorldSize=function()return 16000,40000 end}
@@ -1362,6 +1400,34 @@ jobs:
            assert(tag.visible~=v and beams[1].visible~=w)
           end end
           print("PASS",code)
+          local combat=file:match("(local function combatBeam.-)local function tick")
+          local cb,resume=assert((loadstring or load)(combat.."return combatBeam,resumeZ"))()
+          local t={goal=43.5,d=80,fix=1}
+          owned=t
+          live=function()return true end
+          matches=live
+          S.IsSuperTrackingUserWaypoint=live
+          yards={SetText=function()end}
+          frame={Hide=function()error("hidden")end}
+          drawBeam=function(a,held)assert(held and a.rise==43.5);a.drawn=true end
+          cb(t,2);assert(t.drawn and t.held);resume(t,3);assert(not t.held and t.nextMeasure==0)
+          print("PASS combat")
+          local _,first,leg=database()
+          assert(leg=="ida" and first==a)
+          local copy=exportLeg(first,leg)
+          assert(importLeg(db,code) and importLeg(db,copy))
+          local old=db.received
+          db.rivernLeg="vuelta"
+          local _,back,dir=database()
+          assert(dir=="vuelta" and #back==0 and back~=first)
+          back[1]={id=1452,x=.52,y=.13,z=705}
+          assert(not importLeg(db,copy) and not importLeg(db,code))
+          local other=exportLeg(back,dir)
+          assert(importLeg(db,other) and db.receivedReturn[1].z==705 and db.received==old)
+          table.remove(back)
+          db.rivernLeg="ida"
+          assert(not importLeg(db,other) and #first==2 and #db.receivedReturn==1)
+          print("PASS separate routes, legacy and cross-import")
           CHECK
           lua5.1 check.lua
           gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
@@ -1373,7 +1439,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.22'&&c.pieces.RASPUI.version==='v2.0.22'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.23'&&c.pieces.RASPUI.version==='v2.0.23'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -1384,8 +1450,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.22 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.22" --notes "Tiger Gang · /rivern: grabar, exportar, importar y seguir el camino en Winterspring. Carteles y haz independientes. Altura experimental, en combate se conserva la última medición. Sin ruta precargada."
-          gh release download addon-v2.0.22 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.23 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.23" --notes "Tiger Gang · /rivern: Ida y Vuelta independientes con contadores, seguimiento e importación separados. Los puntos anteriores se conservan como Ida. Sin recorridos pregrabados."
+          gh release download addon-v2.0.23 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
