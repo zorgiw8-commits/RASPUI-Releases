@@ -1,0 +1,47 @@
+name: verifytiger215
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/verifytiger215.yml"]
+permissions:
+  contents: write
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/Interface/AddOns prior
+          gh release download addon-v2.0.14 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.14 -p RASPUI.zip -D prior
+          for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
+          gh release download addon-v2.0.15 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          for n in RASPUI RASPUI_TigerGang;do unzip -qo "verified/$n.zip";done
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),assert=require('assert'),path=require('path')
+          ;(async()=>{
+           const dir=path.resolve('fixture/Interface/AddOns')
+           for(let i=0;i<8;i++){
+           const c=(await rel.check()).addon
+           console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.15'&&c.pieces.RASPUI.version==='v2.0.15'){
+           await rel.autoUpdate(c,dir,console.log)
+           assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
+           console.log("PASS Updater")
+           return
+           }
+           await new Promise(r=>setTimeout(r,8000))
+           }
+           throw Error('catalog')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          EOF
+          node check.cjs || { sleep 12; node check.cjs; }
+          for n in RASPUI RASPUI_TigerGang;do diff -qr "$n" "fixture/Interface/AddOns/$n";done
