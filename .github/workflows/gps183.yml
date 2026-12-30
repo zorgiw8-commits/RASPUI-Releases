@@ -39,12 +39,6 @@ jobs:
           s=s[:i]+s[j:]
           patch('local distance=nativeDistance()', '''local valid,distance=pcall(nativeDistance)
            if not valid then distance=nil end''')
-          patch('local x,y=p.position:GetXY()', '''local pos=p.position
-           if not pos then return false end
-           local x,y=pos.x,pos.y
-           if not x or not y then x,y=pos:GetXY() end
-           if not x or not y then return false end''')
-          patch('math.abs(x-goal.x)<.0001 and math.abs(y-goal.y)<.0001','math.abs(x-goal.x)<.0005 and math.abs(y-goal.y)<.0005')
           i=s.index('local attached,lastHeight')
           j=s.index('local function layout(',i)
           s=s[:i]+'''local lastHeight
