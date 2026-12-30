@@ -1,0 +1,101 @@
+name: Rutas 2.0.33 recorrido de plantas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas2033.yml']
+permissions: {}
+jobs:
+  rutas:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar versiones de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          for n in RASPUI_Rutas RASPUI; do
+            tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
+            echo "$n $tag"
+            gh release download "$tag" -p "$n.zip" -D src
+          done
+          echo '5dd47acf9dde66ddc1669bf631ef918479e93fbd862504221b55b34c52900666  src/RASPUI_Rutas.zip' | sha256sum -c
+          echo 'ff1a4c386d1de164240ca05c978efb5c1f70ff9eae68283e88540cd768b1839a  src/RASPUI.zip' | sha256sum -c
+      - name: Actualizar la navegación de plantas y verificar los ZIP
+        run: |
+          set -eu
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          python3 - <<'PY'
+          import zipfile,re,subprocess
+          for mod in ['RASPUI_Rutas','RASPUI']:
+              file=mod+'.zip'
+              with zipfile.ZipFile('src/'+file) as z:
+                  assert z.testzip() is None
+                  before={k:z.read(k) for k in z.namelist()}
+              after=before.copy()
+              toc=mod+'/'+mod+'.toc'
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.33',before[toc])
+              assert n==1
+              if mod=='RASPUI_Rutas':
+                  s=after['RASPUI_Rutas/Herbs.lua'].decode()
+                  def edit(a,b):
+                      global s
+                      assert s.count(a)==1,a
+                      s=s.replace(a,b)
+                  edit('hud:SetPoint("CENTER",0,175);hud:SetSize(210,108);drag(hud);hud:Hide()',"hud:SetSize(210,108);hud:SetClampedToScreen(true);hud:Hide()\nlocal function placeArrow()\n local w,h=UIParent:GetWidth(),UIParent:GetHeight()\n local p=db and db.herbArrowPosition\n hud:ClearAllPoints()\n hud:SetPoint(\"CENTER\",UIParent,\"CENTER\",p and w*p.x or 0,p and h*p.y or h*.40-21)\nend\nlocal moving=false\nlocal function stopArrow()\n if not moving then return end\n moving=false;hud:StopMovingOrSizing();hud:SetMovable(false)\n if hud.SetUserPlaced then hud:SetUserPlaced(false) end\n local x,y=hud:GetCenter()\n local a,b=UIParent:GetCenter()\n if db and x and a then\n  db.herbArrowPosition={x=(x-a)/UIParent:GetWidth(),y=(y-b)/UIParent:GetHeight()}\n  placeArrow()\n end\nend\nlocal function lockArrow()\n local held=IsShiftKeyDown()\n if not held then stopArrow() end\n hud:EnableMouse(not not held)\nend\nhud:SetMovable(false);hud:RegisterForDrag(\"LeftButton\")\nhud:SetScript(\"OnDragStart\",function()\n if IsShiftKeyDown() and not moving then hud:SetMovable(true);hud:StartMoving();moving=true end\nend)\nhud:SetScript(\"OnDragStop\",stopArrow)\nhud:SetScript(\"OnHide\",stopArrow)\nhud:SetScript(\"OnShow\",lockArrow)\nhud:RegisterEvent(\"MODIFIER_STATE_CHANGED\")\nhud:RegisterEvent(\"UI_SCALE_CHANGED\")\nhud:RegisterEvent(\"DISPLAY_SIZE_CHANGED\")\nhud:SetScript(\"OnEvent\",function(_,e)\n lockArrow()\n if e~=\"MODIFIER_STATE_CHANGED\" and not moving then placeArrow() end\nend)\nplaceArrow();lockArrow()")
+                  edit('db=RaspuRutasHerbsDB','db=RaspuRutasHerbsDB;placeArrow()')
+                  edit('local function nextStop()',"local trip={}\nlocal function plan(x,y)\n local points={}\n for _,p in ipairs(base) do\n  local q=points[#points]\n  if q and dist(p[1],p[2],q)<=70 then\n   local cx,cy=q[1]+(p[1]-q[1])/(q.n+1),q[2]+(p[2]-q[2])/(q.n+1)\n   local ok=true\n   for _,v in ipairs(q.nodes) do if dist(cx,cy,v)>48 then ok=false;break end end\n   if ok and dist(cx,cy,p)<=48 then\n    q.n=q.n+1;q[1],q[2]=cx,cy;q.nodes[q.n]=p\n   else q=nil end\n  else q=nil end\n  if not q then points[#points+1]={p[1],p[2],n=1,nodes={p}} end\n end\n local best,i=math.huge,1\n for j,q in ipairs(points) do\n  if q.n==1 and #points>1 then\n   local v=points[j%#points+1].nodes[1]\n   local f=math.min(.35,24/math.max(1,dist(q[1],q[2],v)))\n   q[1],q[2]=q[1]+f*(v[1]-q[1]),q[2]+f*(v[2]-q[2])\n  end\n  local d=dist(x,y,q)\n  if d<best then best=d;i=j end\n end\n trip={points=points,i=i,epoch=epoch,base=base,seen={},blocked={},clock=0}\nend\nlocal function advance()\n local t=trip\n if t.points and #t.points>1 then\n  t.i=t.i%#t.points+1;t.start=nil;t.pause=true\n end\nend\nlocal function observe(x,y,dt)\n local t=trip\n t.clock=t.clock-dt\n if t.clock>0 then return end\n t.clock=.2\n local now=GetTime()\n local unsafe=UnitAffectingCombat(\"player\") or pending or (UnitCastingInfo and UnitCastingInfo(\"player\")) or (UnitChannelInfo and UnitChannelInfo(\"player\"))\n for _,p in ipairs(base) do\n  local d=dist(x,y,p)\n  local v=t.seen[p]\n  if unsafe and (v or d<=20) then t.seen[p]=nil;t.blocked[p]=true\n  elseif d<=20 then\n   if not t.blocked[p] then t.seen[p]=true end\n  elseif t.blocked[p] then\n   if d>25 then t.blocked[p]=nil end\n  elseif v==true then t.seen[p]=now\n  elseif v and now-v>=5 then\n   t.seen[p]=nil\n   db.herbPasses=db.herbPasses or {}\n   local log=db.herbPasses\n   log[#log+1]={map=map().id,k=kind,x=p[1],y=p[2],layer=layer,t=GetServerTime()-5,event=\"VACIO_PROBABLE\"}\n   if #log>3000 then table.remove(log,1) end\n  end\n end\nend\nlocal function follow(x,y,dt)\n if trip.epoch~=epoch or trip.base~=base then plan(x,y) end\n local t=trip\n local q=t.points[t.i]\n if not q then return end\n observe(x,y,dt)\n local d,a,b=dist(x,y,q)\n if t.pause then\n  t.start=t.start or {x,y}\n  if dist(x,y,t.start)>6 then t.pause=false end\n end\n local prev=t.points[(t.i-2)%#t.points+1]\n local _,u,v=dist(q[1],q[2],prev)\n if not t.pause and #t.points>1 and d<=20 then\n  advance();t.start={x,y};q=t.points[t.i];d,a,b=dist(x,y,q)\n end\n return d,a,b\nend\n"+'local function nextStop()')
+                  edit('local x,y=pos();guide(x,y,idx and base[idx][3]);return end;', 'reason=nil;advance();return end;')
+                  a=s.index(' if mode==2 and not idx then guide(x,y) end')
+                  b=s.index(' local facing=GetPlayerFacing()',a)
+                  c=s.index(' if mode==2 then',a)
+                  s=s[:a]+''' local d,a,b
+                   if mode==2 and reason~="Revisar" then
+                    d,a,b=follow(x,y,dt)
+                    if not d then hud:Hide();return end
+                   else
+                  '''+s[s.index(' if not idx then',a):c].replace('local d,a,b=','d,a,b=')+''' if mode==2 and d<=20 then reason=nil;plan(x,y);advance()
+                   elseif (mode==1 or mode==5) and d<=20 and #route>1 and not arrival then
+                    nextStop();arrival={x,y};d,a,b=dist(x,y,route[idx])
+                   elseif arrival and dist(x,y,arrival)>8 then arrival=nil end
+                   end
+                  '''+s[b:]
+                  edit('if mode==5 then\n   local q=route[idx];local age=', 'if mode==2 and reason~="Revisar" then target:SetText("Ruta · "..trip.i.."/"..#trip.points)\n  elseif mode==5 then\n   local q=route[idx];local age=')
+                  edit('if mode==2 and l==layer then','''if mode==2 and trip.epoch==epoch and event~="VACIO" then
+                    for _,p in ipairs(base) do
+                     if dist(x,y,p)<=20 then trip.seen[p]=nil;trip.blocked[p]=true end
+                    end
+                   end
+                   if mode==2 and l==layer then''')
+                  edit('groupRoute();origin=id;originTime=t;guide(x,y,id)','groupRoute();origin=id;originTime=t')
+                  edit('elseif event=="VACIO" then guide(x,y,id) end','end')
+                  edit('if mode==2 and event=="RECOGIDA" then guide(x,y,id) end','')
+                  edit('function RaspuRoutesProbableEmpty(m,k,x,y,t)','function RaspuRoutesProbableEmpty(m,k,x,y,t)\n if mode==2 then return end')
+                  edit('Gather marca vacío probable tras 10 s a 14 yd sin combate ni recoger. Puedes marcarlo a mano.','Grupos: radio de 20 yd. Vacíos probables separados tras 5 s fuera. Mayús + arrastrar para mover la flecha.')
+                  after['RASPUI_Rutas/Herbs.lua']=s.encode()
+                  subprocess.run(['lua5.1','-'],input="local db,UIParent,hud,shift={}, {},{},false\nfunction UIParent:GetWidth() return 1920 end\nfunction UIParent:GetHeight() return 1080 end\nfunction UIParent:GetCenter() return 960,540 end\nfunction IsShiftKeyDown() return shift end\nfunction hud:SetScript(k,f) self[k]=f end\nfunction hud:StartMoving() self.m=true end\nfunction hud:StopMovingOrSizing() self.m=false end\nfunction hud:GetCenter() return 960,880 end\nsetmetatable(hud,{__index=function() return function()end end})\nhud:SetSize(210,108);hud:SetClampedToScreen(true);hud:Hide()\nlocal function placeArrow()\n local w,h=UIParent:GetWidth(),UIParent:GetHeight()\n local p=db and db.herbArrowPosition\n hud:ClearAllPoints()\n hud:SetPoint(\"CENTER\",UIParent,\"CENTER\",p and w*p.x or 0,p and h*p.y or h*.40-21)\nend\nlocal moving=false\nlocal function stopArrow()\n if not moving then return end\n moving=false;hud:StopMovingOrSizing();hud:SetMovable(false)\n if hud.SetUserPlaced then hud:SetUserPlaced(false) end\n local x,y=hud:GetCenter()\n local a,b=UIParent:GetCenter()\n if db and x and a then\n  db.herbArrowPosition={x=(x-a)/UIParent:GetWidth(),y=(y-b)/UIParent:GetHeight()}\n  placeArrow()\n end\nend\nlocal function lockArrow()\n local held=IsShiftKeyDown()\n if not held then stopArrow() end\n hud:EnableMouse(not not held)\nend\nhud:SetMovable(false);hud:RegisterForDrag(\"LeftButton\")\nhud:SetScript(\"OnDragStart\",function()\n if IsShiftKeyDown() and not moving then hud:SetMovable(true);hud:StartMoving();moving=true end\nend)\nhud:SetScript(\"OnDragStop\",stopArrow)\nhud:SetScript(\"OnHide\",stopArrow)\nhud:SetScript(\"OnShow\",lockArrow)\nhud:RegisterEvent(\"MODIFIER_STATE_CHANGED\")\nhud:RegisterEvent(\"UI_SCALE_CHANGED\")\nhud:RegisterEvent(\"DISPLAY_SIZE_CHANGED\")\nhud:SetScript(\"OnEvent\",function(_,e)\n lockArrow()\n if e~=\"MODIFIER_STATE_CHANGED\" and not moving then placeArrow() end\nend)\nplaceArrow();lockArrow()\nhud.OnDragStart();assert(not moving)\nshift=true;lockArrow();hud.OnDragStart();assert(moving)\nshift=false;lockArrow();assert(not moving and db.herbArrowPosition.y>0)\nlocal base={{0,0},{40,0},{170,0},{210,0}}\nlocal epoch,now,kind,layer=1,0,1,1\nlocal function dist(x,y,p) local a,b=p[1]-x,y-p[2];return math.sqrt(a*a+b*b),a,b end\nfunction GetTime() return now end\nGetServerTime=GetTime\nlocal combat=false\nfunction UnitAffectingCombat() return combat end\nfunction map() return {id=1} end\nlocal trip={}\nlocal function plan(x,y)\n local points={}\n for _,p in ipairs(base) do\n  local q=points[#points]\n  if q and dist(p[1],p[2],q)<=70 then\n   local cx,cy=q[1]+(p[1]-q[1])/(q.n+1),q[2]+(p[2]-q[2])/(q.n+1)\n   local ok=true\n   for _,v in ipairs(q.nodes) do if dist(cx,cy,v)>48 then ok=false;break end end\n   if ok and dist(cx,cy,p)<=48 then\n    q.n=q.n+1;q[1],q[2]=cx,cy;q.nodes[q.n]=p\n   else q=nil end\n  else q=nil end\n  if not q then points[#points+1]={p[1],p[2],n=1,nodes={p}} end\n end\n local best,i=math.huge,1\n for j,q in ipairs(points) do\n  if q.n==1 and #points>1 then\n   local v=points[j%#points+1].nodes[1]\n   local f=math.min(.35,24/math.max(1,dist(q[1],q[2],v)))\n   q[1],q[2]=q[1]+f*(v[1]-q[1]),q[2]+f*(v[2]-q[2])\n  end\n  local d=dist(x,y,q)\n  if d<best then best=d;i=j end\n end\n trip={points=points,i=i,epoch=epoch,base=base,seen={},blocked={},clock=0}\nend\nlocal function advance()\n local t=trip\n if t.points and #t.points>1 then\n  t.i=t.i%#t.points+1;t.start=nil;t.pause=true\n end\nend\nlocal function observe(x,y,dt)\n local t=trip\n t.clock=t.clock-dt\n if t.clock>0 then return end\n t.clock=.2\n local now=GetTime()\n local unsafe=UnitAffectingCombat(\"player\") or pending or (UnitCastingInfo and UnitCastingInfo(\"player\")) or (UnitChannelInfo and UnitChannelInfo(\"player\"))\n for _,p in ipairs(base) do\n  local d=dist(x,y,p)\n  local v=t.seen[p]\n  if unsafe and (v or d<=20) then t.seen[p]=nil;t.blocked[p]=true\n  elseif d<=20 then\n   if not t.blocked[p] then t.seen[p]=true end\n  elseif t.blocked[p] then\n   if d>25 then t.blocked[p]=nil end\n  elseif v==true then t.seen[p]=now\n  elseif v and now-v>=5 then\n   t.seen[p]=nil\n   db.herbPasses=db.herbPasses or {}\n   local log=db.herbPasses\n   log[#log+1]={map=map().id,k=kind,x=p[1],y=p[2],layer=layer,t=GetServerTime()-5,event=\"VACIO_PROBABLE\"}\n   if #log>3000 then table.remove(log,1) end\n  end\n end\nend\nlocal function follow(x,y,dt)\n if trip.epoch~=epoch or trip.base~=base then plan(x,y) end\n local t=trip\n local q=t.points[t.i]\n if not q then return end\n observe(x,y,dt)\n local d,a,b=dist(x,y,q)\n if t.pause then\n  t.start=t.start or {x,y}\n  if dist(x,y,t.start)>6 then t.pause=false end\n end\n local prev=t.points[(t.i-2)%#t.points+1]\n local _,u,v=dist(q[1],q[2],prev)\n if not t.pause and #t.points>1 and d<=20 then\n  advance();t.start={x,y};q=t.points[t.i];d,a,b=dist(x,y,q)\n end\n return d,a,b\nend\n\nfollow(-1,0,1);assert(trip.i==1)\nfollow(0,0,1);assert(trip.i==2)\nfollow(0,0,1);assert(trip.i==2)\nfollow(-25,0,1);now=4;follow(-26,0,1);assert(not db.herbPasses)\nnow=5;follow(-27,0,1);assert(#db.herbPasses==1)\ncombat=true;follow(0,0,1);combat=false;follow(-26,0,1);now=15;follow(-28,0,1);assert(#db.herbPasses==1)\nprint(\"PASS\")".encode(),check=True)
+                  for k,v in after.items():
+                      if k.endswith(('.lua','.toc')):
+                          assert not re.search(rb'ResourceBeam|HerbBeam|OreBeam',v),k
+                          if k.endswith('.lua'):
+                              subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+                  print('PASS: no beam loader or calls, Lua syntax OK')
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.33
+          gh release create "$tag" RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Rutas 2.0.33" --notes "Grupos de plantas: recorrido intermedio, avance a 20 yd, vacíos probables locales separados tras 5 s. Flecha alta bloqueada, Mayús para mover. Núcleo solo versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_Rutas.zip -D checked
+          for n in RASPUI RASPUI_Rutas; do cmp "$n.zip" "checked/$n.zip"; done
