@@ -1,0 +1,74 @@
+name: Rutas 2.0.32 sin marcadores flotantes de recursos
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas2032.yml']
+permissions: {}
+jobs:
+  rutas:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar versiones de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          for n in RASPUI_Rutas RASPUI; do
+            tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
+            echo "$n $tag"
+            gh release download "$tag" -p "$n.zip" -D src
+          done
+          echo '61f2bd8c3ee0dcdb8fb838135ae144a1e832d645845629ec8eb749d5c118caca  src/RASPUI_Rutas.zip' | sha256sum -c
+          echo 'f8751e3d6d33c0431260e5a1cc805fb48d3b245b02ff6406b7b1ae5ffbbae111  src/RASPUI.zip' | sha256sum -c
+      - name: Quitar solo los avisos de hierbas y minerales y verificar los ZIP
+        run: |
+          set -eu
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          python3 - <<'PY'
+          import zipfile,re,subprocess
+          for mod in ['RASPUI_Rutas','RASPUI']:
+              file=mod+'.zip'
+              with zipfile.ZipFile('src/'+file) as z:
+                  assert z.testzip() is None
+                  before={k:z.read(k) for k in z.namelist()}
+              after=before.copy()
+              toc=mod+'/'+mod+'.toc'
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.32',before[toc])
+              assert n==1
+              if mod=='RASPUI_Rutas':
+                  def remove(name,line,count):
+                      k=mod+'/'+name
+                      b=line.encode()
+                      assert after[k].count(b)==count,(name,line)
+                      after[k]=after[k].replace(b,b'')
+                  del after[mod+'/ResourceBeam.lua']
+                  remove(mod+'.toc','ResourceBeam.lua',1)
+                  remove('Herbs.lua','pcall(NS.HerbBeam,hud,map().id,route[idx],d,herbs[kind])',1)
+                  remove('Interface.lua','pcall(NS.OreBeam,frame,x,y,distance,skipBeam)',1)
+                  remove('Interface.lua','NS.StopOreBeam(frame)',2)
+                  for k,v in after.items():
+                      if k.endswith(('.lua','.toc')):
+                          assert not re.search(rb'ResourceBeam|HerbBeam|OreBeam',v),k
+                          if k.endswith('.lua'):
+                              subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+                  print('PASS: no beam loader or calls, Lua syntax OK')
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.32
+          gh release create "$tag" RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Rutas 2.0.32" --notes "Retirados el haz y el cartel flotante de plantas y minerales. Se mantienen las flechas de navegación. Tiger Gang y Gather siguen intactos. Núcleo con solo cambio de versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_Rutas.zip -D checked
+          for n in RASPUI RASPUI_Rutas; do cmp "$n.zip" "checked/$n.zip"; done
