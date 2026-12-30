@@ -1,0 +1,45 @@
+name: GPS 1.74 a 1.78 con Updater 1.4.36
+on:
+  push:
+    paths: ['.github/workflows/checkgps178.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener instalador y núcleo anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download updater-v1.4.36 -p RASPUI_Updater_Setup_v1.4.36.exe
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.36.exe 'Engine/*' >/dev/null
+          gh release download addon-v2.0.0-beta1.74 -p 'RASPUI*.zip'
+          mkdir -p fixture/Interface/AddOns
+          for p in RASPUI*.zip; do unzip -q "$p" -d fixture/Interface/AddOns; done
+          gh release download addon-v2.0.0-beta1.78 -p RASPUI_GPS.zip -D expected
+          unzip -q expected/RASPUI_GPS.zip -d expected
+          grep Version expected/RASPUI_GPS/*.toc
+          sed -n '1,58p' verify/Engine/releases.cjs
+      - name: Consultar catálogo público y probar actualización
+        run: |
+          node <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),fs=require('fs'),path=require('path');
+          (async()=>{
+            const dir=path.resolve('fixture/Interface/AddOns');
+            const toc=()=>fs.readFileSync(dir+'/RASPUI_GPS/RASPUI_GPS.toc','utf8').match(/^## Version:.*$/m)?.[0];
+            console.log('ANTES',toc());
+            const c=await rel.check(),pieces=c.addon?.pieces;
+            for(const id of ['RASPUI','RASPUI_GPS','RASPUI_Gather','RASPUI_Vuelos','RASPUI_Crusader']) console.log('CATALOGO',id,pieces?.[id]?.version);
+            if(!pieces?.RASPUI)throw Error('Falta núcleo');
+            console.log('RESULTADO',await rel.autoUpdate(c.addon,dir,console.log));
+            console.log('DESPUES',toc());
+            if(!toc().includes('1.78'))throw Error('No se instaló 1.78');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+
+          diff -qr expected/RASPUI_GPS fixture/Interface/AddOns/RASPUI_GPS
