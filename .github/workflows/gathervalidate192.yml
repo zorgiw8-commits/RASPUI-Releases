@@ -1,0 +1,29 @@
+name: gathervalidate192
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/gathervalidate192.yml"]
+permissions:
+  contents: read
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.74 -p RASPUI_Gather.zip
+          unzip -q RASPUI_Gather.zip
+          cd RASPUI_Gather
+          wc -lc *.lua
+          grep -nE 'function G\.|G\.record|G\.init|plants=|code=|db.rows|objects\[' GuildHerbs.lua HerbData.lua Herbs.lua |cut -c1-180 |head -65
+          cd ..
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          sed -n '29,34p' actual/Engine/releases.cjs
+          gh api repos/Nevcairiel/GatherMate2/git/trees/HEAD?recursive=1 --jq '.tree[].path'|grep -E 'GatherNode|Constants' || true
