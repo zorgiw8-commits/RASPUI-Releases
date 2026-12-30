@@ -1,4 +1,4 @@
-name: Gather 2.0.37 puntos fucsia
+name: Gather 2.0.38 minerales sin borde
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.36
+          test "$tag" = addon-v2.0.37
           for n in RASPUI RASPUI_Gather; do
-            v=2.0.36
-            if [ "$n" = RASPUI_Gather ]; then v=2.0.35; fi
+            v=2.0.37
+            if [ "$n" = RASPUI_Gather ]; then v=2.0.37; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,7 +44,7 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.37',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.38',before[toc])
               assert n==1
               if mod=='RASPUI_Gather':
                   k=mod+'/Pins.lua'
@@ -68,25 +68,140 @@ jobs:
             return
            end
           """
+                  dot=dot.replace('"BACKGROUND",nil,-8','"ARTWORK",nil,1')
                   assert s.count(dot)==1
-                  fixed=dot.replace('"BACKGROUND",nil,-8','"ARTWORK",nil,1')
-                  assert fixed!=dot
-                  after[k]=s.replace(dot,fixed).encode()
-                  dot=fixed
-                  test="""local mini={}
-          local count=0
-          local parent={GetEffectiveScale=function()return .8 end,CreateTexture=function(_,_,layer,_,level)
-           assert(layer=="ARTWORK" and level==1)
-           count=count+1
-           return {SetColorTexture=function(_,r,g,b,a)assert(r==1 and g==0 and b==1 and a==.85)end,
-           SetSize=function(_,w,h)assert(w==2.5 and h==w)end,ClearAllPoints=function()end,
-           SetPoint=function(t,_,_,_,x,y)t.x=x end,Show=function(t)t.shown=true end}
-          end}
-          """+h[0]+'\n'+dot+"""error("icon")
-          end
-          for i=1,2 do draw(mini,parent,1,i,0,18,4201,i==1);assert(mini[1].shown and mini[1].x==i and count==1) end
+                  patch=""" if N.Ore[c] then
+            local t=pool[n]
+            if not t then
+             t=parent:CreateTexture(nil,"ARTWORK",nil,1)
+             if t.SetMouseClickEnabled then t:SetMouseClickEnabled(false) end
+             if t.SetMouseMotionEnabled then t:SetMouseMotionEnabled(false) end
+             pool[n]=t
+            end
+            if edges[t] then edges[t]:Hide() end
+            t:ClearAllPoints()
+            t:SetPoint("CENTER",parent,"TOPLEFT",x,y)
+            t:SetSize(size,size)
+            t:SetTexture(icon(c))
+            t:SetVertexColor(1,1,1,.80)
+            t:Show()
+            return
+           end
           """
-                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
+                  after[k]=s.replace(dot,dot+patch).encode()
+                  import tempfile,pathlib
+                  with tempfile.TemporaryDirectory() as tmp:
+                      for name,data in after.items():
+                          if re.fullmatch(r'RASPUI_Gather/\w+\.lua',name):
+                              out=pathlib.Path(tmp)/name
+                              out.parent.mkdir(exist_ok=True)
+                              out.write_bytes(data)
+                      test=r"""local frames,packets={},{}
+          local function noop() end
+          local function surface()
+           local p={textures={},IsVisible=function()return true end,GetSize=function()return 1000,700 end,GetWidth=function()return 160 end,GetHeight=function()return 160 end,GetZoom=function()return 0 end}
+           function p:CreateTexture(_,draw,_,level)
+            if self==Minimap then assert(draw=="ARTWORK" and (level==1 or level==0))
+            else assert(draw=="ARTWORK" and (level==1 or level==0)) end
+            local t={SetBlendMode=function(s,m)s.blend=m end,SetDrawLayer=noop,SetColorTexture=function(s,r,g,b)s.edge=r;s.green=g;s.blue=b end,SetPoint=noop,ClearAllPoints=noop,SetSize=function(s,w)s.w=w end,SetVertexColor=function(s,r,g,b,a)s.alpha=a;s.r=r end,Show=function(s)s.show=true end,Hide=function(s)s.show=false end,SetTexture=function(s,id)s.id=id end}
+            table.insert(self.textures,t);return t
+           end
+           function p:count()
+            local n=0
+            for _,t in ipairs(self.textures) do if t.show and not t.edge and t.w~=15.5 then n=n+1 end end
+            return n
+           end
+           return p
+          end
+          local layer
+          function CreateFrame(_,_,parent)
+           if parent then
+            layer=surface()
+            layer.EnableMouse=function(_,enabled)assert(not enabled)end
+            layer.SetAllPoints=function(s,p)s.anchor=p end
+            layer.SetFrameLevel=function(s,n)s.level=n end
+            layer.GetFrameLevel=function(s)return s.level or 0 end
+            layer.Show=function(s)s.visible=true end
+            layer.Hide=function(s)s.visible=false end
+            layer.SetParent=noop;layer.ClearAllPoints=noop
+            return layer
+           end
+           local f={RegisterEvent=noop,SetScript=function(s,k,v)s[k]=v end}
+           table.insert(frames,f);return f
+          end
+          local zone=9999
+          local guild="Test"
+          function GetGuildInfo() return guild end
+          function GetRealmName() return "Test" end
+          function UnitName()return "Test" end
+          function GetServerTime()return 10000 end
+          function GetTime()return 100 end
+          C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,ch)assert(ch=="GUILD");if m:sub(1,2)=="L " then packets[#packets+1]=m end end}
+          local mode=182
+          function GetProfessions()return 1 end
+          function GetProfessionInfo()return "test",nil,nil,nil,nil,nil,mode end
+          local qty=0
+          C_Item={GetItemIconByID=function(i)return i end,GetItemCount=function()return qty end}
+          C_Map={GetBestMapForUnit=function()return zone end,GetMapWorldSize=function()return 4000,3000 end,GetPlayerMapPosition=function()return {GetXY=function()return .5,.5 end} end}
+          function GetNumLootItems()return 1 end
+          function GetLootSlotLink()return "item:2447" end
+          function GetLootSlotInfo()return nil,nil,1 end
+          function GetLootSourceInfo()return "GameObject-0-1-2-3-1618-ABC",1 end
+          C_Timer={After=function(t,f)f()end}
+          SlashCmdList={}
+          local function start(db)
+           RaspuGatherDB=db
+           frames={}
+           Minimap=surface(); WorldMapFrame=surface()
+           WorldMapFrame.GetFrameLevel=function()return 4 end;WorldMapFrame.GetScale=function()return 1 end;WorldMapFrame.GetCanvas=function(s)return s end
+           WorldMapFrame.GetMapID=function()return zone end
+           local N={}
+           for _,f in ipairs({"HerbData","Resources","Atlas","GuildHerbs","Herbs","Pins"}) do
+            assert(loadfile("RASPUI_Gather/"..f..".lua"))("RASPUI_Gather",N)
+           end
+           assert(#N.HerbData.plants==30)
+           local n=0
+           for _,s in pairs(N.Atlas) do for i=1,#s,12 do
+            local code=tonumber(s:sub(i+8,i+11));assert(N.Ore[code] or N.Herb[code]);n=n+1
+           end end
+           assert(n==32655)
+           for i=2,3 do frames[i]:OnEvent("PLAYER_LOGIN") end
+           return N
+          end
+          local function tick()frames[3]:OnUpdate(1.1)end
+          start()
+          frames[2]:OnEvent("LOOT_READY");qty=1;frames[2]:OnEvent("LOOT_CLOSED")
+          frames[1]:OnUpdate(1);assert(#packets==1)
+          local N=start()
+          local function receive()frames[1]:OnEvent("CHAT_MSG_ADDON","RGHerbLive1",packets[1],"GUILD","Test");tick()end
+          receive();receive()
+          assert(layer:count()==1 and layer.textures[1].id==2447)
+          mode=186
+          assert(N.Ore[215]==10620 and N.Ore[4201]==248815)
+          local function check(m,total,heavy)
+           zone=m;tick()
+           local count,h=0,0
+           for _,v in ipairs(layer.textures) do
+            if v.show then
+             assert(not v.edge and v.alpha==.8 and v.id)
+             count=count+1
+             if v.id==248815 then h=h+1 end
+            end
+           end
+           assert(count>0 and (not total or count==total) and h==heavy)
+          end
+          check(1452,234,0)
+          check(2482,nil,189)
+          N.visitPosition=function()return zone,50,50 end
+          for i,c in ipairs({215,4201,215}) do
+           N.Atlas[9900+i]="50005000"..string.format("%04d",c)
+           check(9900+i,1,c==4201 and 1 or 0)
+           local dot=Minimap.textures[1]
+           assert(dot.show and dot.w==2 and dot.edge==1 and dot.green==0 and dot.blue==1)
+           assert(layer.textures[1].id==N.Ore[c])
+          end
+          print("PASS Hyjal, Winterspring, Rich, Heavy, plants and minimap")"""
+                      subprocess.run(['lua5.1','-'],cwd=tmp,input=test.encode(),check=True)
               for k,v in after.items():
                   if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
               with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
@@ -99,7 +214,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.37
-          gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.37" --notes "Gather recupera la capa visible para los puntos fucsia de 2 px en el minimapa, sin iconos, aros ni brillo. Mapa grande sin cambios. Núcleo solo versión."
+          tag=addon-v2.0.38
+          gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.38" --notes "Mapa grande: minerales al 80 % sin bordes. Rich Thorium usa Thorium Ore y Heavy Thorium su icono propio en Hyjal. Minimap y plantas sin cambios. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_Gather.zip -D checked
           for n in RASPUI RASPUI_Gather; do cmp "$n.zip" "checked/$n.zip"; done
