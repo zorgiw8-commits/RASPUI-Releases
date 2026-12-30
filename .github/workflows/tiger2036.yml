@@ -1,4 +1,4 @@
-name: TigerGang 2.0.47 iconos de progreso
+name: Tiger Gang 2.0.48 · grupo y seguimiento en combate
 on:
   push:
     branches: [main]
@@ -21,27 +21,741 @@ jobs:
           gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
           for n in RASPUI_TigerGang RASPUI; do
             tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
-            test "$tag" = addon-v2.0.46
+            test "$tag" = addon-v2.0.47
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.46
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.46
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.46; fi
+            v=2.0.47
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
-      - name: Comprobar el rayo y la huella en solitario y en grupo
+      - name: Verificar clics, nombres, combates y archivos modificados
         run: |
-          set -eu
+          set -euo pipefail
           sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          for name in Progress.lua TurnIn.lua; do
+            unzip -p src/RASPUI_TigerGang.zip "RASPUI_TigerGang/$name" > "$name"
+          done
+          echo '38a227e023f93de9fece8750e7c00ee01e9382a10d7b9d7a4699aaed78e7bbbf  Progress.lua' | sha256sum -c
+          echo 'fdb94843dde586683c962aa13c93cada877a0e4fb0670187ab4ad6b641af4c79  TurnIn.lua' | sha256sum -c
+          patch --batch --fuzz=0 -p0 <<'DIFF'
+          --- Progress.lua
+          +++ Progress.lua
+          @@ -75,29 +75,108 @@
+               return "|cff"..c..n.."|r"
+           end
+           local cols={}
+          -local buttons,selected={},nil
+          +local function public(v)
+          +    return not (issecretvalue and issecretvalue(v))
+          +end
+          +local function plain(v,kind)
+          +    return public(v) and type(v)==kind
+          +end
+          +local function clean(s)
+          +    return (s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%s+"," "):match("^%s*(.-)%s*$"))
+          +end
+          +local function part(s)
+          +    if plain(s,"string") then
+          +        local v=clean(s)
+          +        if v~="" and not v:find("[|%c]") then return v end
+          +    end
+          +end
+          +-- WoW Forever returns the family name before the realm.
+          +local function identity(unit)
+          +    local ok,first,last,realm=pcall(UnitFullName,unit)
+          +    if not ok or not part(first) then
+          +        ok,first,last,realm=pcall(UnitName,unit)
+          +        if not ok then return end
+          +    end
+          +    first,last,realm=part(first),part(last),part(realm)
+          +    if not first then return end
+          +    local full=first
+          +    if last and first:sub(-#last-1)~=" "..last then full=first.." "..last end
+          +    local valid,guid=pcall(UnitGUID,unit)
+          +    return {unit=unit,first=first,full=full,realm=realm,guid=valid and part(guid) or nil}
+          +end
+          +-- A short name is usable only if it identifies one roster member and one record.
+          +local function indexParty(units)
+          +    local players,aliases={},{}
+          +    local function add(key,p)
+          +        key=key:lower()
+          +        if aliases[key]==nil then aliases[key]=p
+          +        elseif aliases[key]~=p then aliases[key]=false end
+          +    end
+          +    for _,unit in ipairs(units) do
+          +        local p=identity(unit)
+          +        if p then
+          +            add(p.full,p)
+          +            add(p.first,p)
+          +            if p.realm then
+          +                add(p.full.."-"..p.realm,p)
+          +                add(p.first.."-"..p.realm,p)
+          +            end
+          +        end
+          +        players[unit]=p or {unit=unit}
+          +    end
+          +    local function resolve(record)
+          +        if record.guid then
+          +            for _,p in pairs(players) do
+          +                if p.guid and p.guid==record.guid then return p,true end
+          +            end
+          +        end
+          +        local n=part(record.name)
+          +        local p=n and aliases[n:lower()]
+          +        if p and not (p.guid and record.guid) then return p,false end
+          +    end
+          +    return players,resolve
+          +end
+          +local buttons={}
+          +local lastMessage,lastSent
+          +local function announce(self,mouse)
+          +    if mouse~="LeftButton" or not self:IsVisible() or not cfg.partyProgress then return end
+          +    if not IsInGroup() or IsInRaid() or not inZone() then return end
+          +    local row=self.row
+          +    if not row or row[4] or type(row[2])~="number" or type(row[3])~="number" then return end
+          +    local p=row.player
+          +    if not p.full then return end
+          +    local live=identity(p.unit)
+          +    if not live or live.full~=p.full or live.realm~=p.realm or (p.guid and p.guid~=live.guid) then return end
+          +    local online=UnitIsConnected(p.unit)
+          +    if not public(online) or not online then return end
+          +    local message=("%s - %s %d/5 · Ursas %d/5"):format(p.full,tr("Chamanes","Shamans"),row[2],row[3])
+          +    local now=GetTime()
+          +    if #message>255 or (message==lastMessage and now-lastSent<.6) then return end
+          +    local send=C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+          +    if send then
+          +        lastMessage,lastSent=message,now
+          +        send(message,"PARTY")
+          +    end
+          +end
+           local function clearButtons()
+          -    for _,button in ipairs(buttons) do button:Hide() end
+          -end
+          -local function bind(i,y,r)
+          +    for _,button in ipairs(buttons) do button.row=nil;button:Hide() end
+          +end
+          +local function bind(i,y,r,width)
+               local button=buttons[i]
+               if not button then
+                   button=CreateFrame("Button",nil,frame)
+                   buttons[i]=button
+          -        button:SetSize(204,21)
+                   button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+          -        button:SetScript("OnClick",function(self)
+          -            selected=selected~=self.key and self.key or nil
+          -        end)
+          -    end
+          -    button.key=r[1]
+          +        button:RegisterForClicks("LeftButtonUp")
+          +        button:SetScript("OnClick",function(self,mouse) pcall(announce,self,mouse) end)
+          +    end
+          +    button.row=r
+          +    button:SetSize(width+2,21)
+               button:ClearAllPoints()
+               button:SetPoint("TOPLEFT",frame,"TOPLEFT",3,-y)
+               button:Show()
+          -    if selected==r[1] then button:LockHighlight();return true end
+          -    button:UnlockHighlight()
+          -end
+          -local function hideGrid() clearButtons();selected=nil
+          +end
+          +local function hideGrid() clearButtons()
+               for _,v in ipairs(cols) do v:Hide() end
+           end
+           local own={}
+          @@ -116,6 +195,9 @@
+               region:Show()
+               return region
+           end
+          +local ruler=frame:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+          +style(ruler,16)
+          +ruler:Hide()
+           local function render(list,extra)
+               for _,v in ipairs(own) do v:Hide() end
+               local used=0
+          @@ -136,28 +218,29 @@
+                   v:SetText(str)
+                   v:Show()
+               end
+          -    marks(145,179)
+          +    local width=130
+          +    for _,r in ipairs(list) do
+          +        ruler:SetText(r[1])
+          +        width=math.max(width,math.ceil(ruler:GetStringWidth() or 0)+6)
+          +    end
+          +    local countX=width+7
+          +    marks(countX+8,countX+42)
+               local y=22
+               clearButtons()
+          -    local chosen
+               for i,r in ipairs(list) do
+          -        if bind(i,y,r) then chosen=r end
+          -        cell(4,y,130,r[1],true)
+          -        if r[4] then cell(137,y,68,r[4])
+          +        bind(i,y,r,width)
+          +        cell(4,y,width,r[1],true)
+          +        if r[4] then cell(countX,y,68,r[4])
+                   else
+          -            cell(137,y,34,digit(r[2]))
+          -            cell(171,y,34,digit(r[3]))
+          +            cell(countX,y,34,digit(r[2]))
+          +            cell(countX+34,y,34,digit(r[3]))
+                   end
+                   y=y+21
+               end
+          -    if chosen then
+          -        local msg=chosen[4] or (tr("Chamanes ","Shamans ")..digit(chosen[2]).."   "..tr("Ursas ","Ursas ")..digit(chosen[3]))
+          -        cell(4,y,200,msg)
+          -        y=y+22
+          -    else selected=nil end
+          -    for _,v in ipairs(extra) do cell(4,y,284,v,true);y=y+22 end
+          +    local panelWidth=math.max(#extra>0 and 296 or 210,countX+73)
+          +    for _,v in ipairs(extra) do cell(4,y,panelWidth-12,v,true);y=y+22 end
+               for i=used+1,#cols do cols[i]:Hide() end
+          -    frame:SetWidth(#extra>0 and 296 or 210)
+          +    frame:SetWidth(panelWidth)
+               frame:SetHeight(y+3)
+               frame:Show()
+           end
+          @@ -239,18 +322,8 @@
+               local now=GetTime()
+               if type(RASPUITigerGangQuestStarts)~="table" then RASPUITigerGangQuestStarts={} end
+               local stats=RASPUITigerGangQuestStarts
+          -    local title="|cff57dbcbWinterfall Intrusion|r"
+               if not (C_TooltipInfo and C_TooltipInfo.GetQuestPartyProgress and Enum and Enum.TooltipDataLineType) then
+                   return soloPanel()
+          -    end
+          -    local function public(v)
+          -        return not (issecretvalue and issecretvalue(v))
+          -    end
+          -    local function plain(v, kind)
+          -        return public(v) and type(v) == kind
+          -    end
+          -    local function clean(s)
+          -        return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+               end
+               -- Read fresh native data. Never retain a previous repeat's completion.
+               local function readQuest(qid,limit)
+          @@ -275,7 +348,7 @@
+                               if public(line.type) then
+                                   if line.type == Enum.TooltipDataLineType.QuestPlayer then
+                                       member = {counts = {}}
+          -                            if plain(line.guid, "string") then member.guid = line.guid end
+          +                            member.guid = part(line.guid)
+                                       if plain(line.leftText, "string") then member.name = clean(line.leftText) end
+                                       records[#records + 1] = member
+                                   elseif line.type == Enum.TooltipDataLineType.QuestObjective and member then
+          @@ -368,38 +441,23 @@
+               end
+               local villageAll, villageOutside, villageCount = true, false, 0
+               local villageRoster = {}
+          -    local rows, everyone = {title}, true
+          -    local participants, excluded = 0, {}
+          +    local everyone = true
+          +    local participants = 0
+               local confirmedIncomplete = false
+          -    local function counter(n)
+          -        if n == nil then return "|cffaaaaaa?/5|r" end
+          -        return (n == 5 and "|cff55ff55" or "|cffffffff") .. n .. "/5|r"
+          -    end
+          -    for _, unit in ipairs(units) do
+          -        local name, realm = UnitFullName(unit)
+          -        name = plain(name, "string") and name or unit
+          -        realm = plain(realm, "string") and realm or ""
+          -        local fullName = realm ~= "" and name .. "-" .. realm or name
+          -        local guid = UnitGUID(unit)
+          -        local record
+          -        if plain(guid, "string") then
+          -            for _, candidate in ipairs(records) do
+          -                if candidate.guid == guid then record = candidate; break end
+          -            end
+          -        end
+          -        if not record then
+          -            -- Only use a name match if it is unambiguous in the current roster.
+          -            local matches = 0
+          -            for _, other in ipairs(units) do
+          -                local otherName = UnitName(other)
+          -                if plain(otherName, "string") and otherName == name then matches = matches + 1 end
+          -            end
+          -            for _, candidate in ipairs(records) do
+          -                if candidate.name == fullName or (matches == 1 and candidate.name == name) then
+          -                    record = candidate; break
+          -                end
+          -            end
+          -        end
+          +    local players,resolve=indexParty(units)
+          +    local byUnit,exact={},{}
+          +    for _,candidate in ipairs(records) do
+          +        local p,byGuid=resolve(candidate)
+          +        if p then
+          +            if byGuid and not exact[p] then byUnit[p],exact[p]=candidate,true
+          +            elseif not exact[p] or byGuid then
+          +                if byUnit[p]==nil then byUnit[p]=candidate else byUnit[p]=false end
+          +            end
+          +        end
+          +    end
+          +    for _,unit in ipairs(units) do
+          +        local p=players[unit]
+          +        local guid,record=p.guid,byUnit[p]
+                   local connected = UnitIsConnected(unit)
+                   local online = public(connected) and connected
+                   local membership
+          @@ -412,7 +470,6 @@
+                       record.counts.shaman ~= nil or record.counts.ursa ~= nil)
+                   local notOnQuest = not hasProgress and (membership == false or
+                       (membership == nil and record and record.notOnQuest))
+          -        local label = className(unit,record and record.name or fullName) .. (unit == "player" and tr(" (tú)"," (you)") or "")
+                   local offline = public(connected) and connected == false
+                   if villageEnabled and not offline and not notOnQuest then
+                       if not online or not (membership == true or hasProgress) then
+          @@ -429,23 +486,23 @@
+                           if outside then villageOutside = true end
+                       end
+                   end
+          -        local item={className(unit,name)}
+          -                roster[#roster+1]=item
+          -                if offline then item[4]=tr("Descon.","Offline")
+          -                elseif notOnQuest then item[4]="|cff999999-|r"
+          -                else
+          -                    local shaman,ursa
+          -                    if online and record then
+          -                        shaman,ursa=record.counts.shaman,record.counts.ursa
+          -                        if record.complete then shaman,ursa=5,5 end
+          -                    end
+          -                    item[2],item[3]=shaman,ursa
+          -                    if membership==true or hasProgress then participants=participants+1 end
+          -                    if (shaman and shaman<5) or (ursa and ursa<5) then confirmedIncomplete=true end
+          -                    everyone=everyone and shaman==5 and ursa==5
+          -                end
+          -            end
+          -            if villageEnabled and stats and not stats.villageAnnounced then
+          +        local item={className(unit,p.full or "?"),player=p}
+          +        roster[#roster+1]=item
+          +        if offline then item[4]=tr("Descon.","Offline")
+          +        elseif notOnQuest then item[4]="|cff999999-|r"
+          +        else
+          +            local shaman,ursa
+          +            if online and record then
+          +                shaman,ursa=record.counts.shaman,record.counts.ursa
+          +                if record.complete then shaman,ursa=5,5 end
+          +            end
+          +            item[2],item[3]=shaman,ursa
+          +            if membership==true or hasProgress then participants=participants+1 end
+          +            if (shaman and shaman<5) or (ursa and ursa<5) then confirmedIncomplete=true end
+          +            everyone=everyone and shaman==5 and ursa==5
+          +        end
+          +    end
+          +    if villageEnabled and stats and not stats.villageAnnounced then
+                   table.sort(villageRoster)
+                   local signature = table.concat(villageRoster, ":")
+                   if village.signature ~= signature then
+          @@ -537,7 +594,7 @@
+                       end
+                   end
+               end
+          -    rows={}
+          +    local rows={}
+               local ok,giants=pcall(readQuest,5981,4)
+               if ok then
+                   local header=false
+          @@ -547,19 +604,8 @@
+                           if not header then rows[#rows+1]="|cff57dbcbRampaging Giants|r" header=true end
+                           local status=(r.complete or (a==4 and b==4)) and tr("|cff55ff55Listo|r","|cff55ff55Ready|r") or
+                               ("Giant %s/4   Preserver %s/4"):format(a or "?",b or "?")
+          -                local owner
+          -                for _,u in ipairs(units) do
+          -                    local guid=UnitGUID(u)
+          -                    if r.guid and plain(guid,"string") and guid==r.guid then owner=u break end
+          -                    if not r.guid and r.name then
+          -                        local n,b=UnitFullName(u)
+          -                        if plain(n,"string") and (r.name==n or (plain(b,"string") and (r.name==n.."-"..b or r.name==n.." "..b))) then
+          -                            if owner then owner=nil break end
+          -                            owner=u
+          -                        end
+          -                    end
+          -                end
+          -                rows[#rows+1]=className(owner,r.name or tr("Grupo","Party")).." · "..status
+          +                local owner=resolve(r)
+          +                rows[#rows+1]=className(owner and owner.unit,owner and owner.full or r.name or tr("Grupo","Party")).." · "..status
+                       end
+                   end
+               end
+          --- TurnIn.lua
+          +++ TurnIn.lua
+          @@ -179,6 +179,7 @@
+            local point=sample(herb,UIParent,id,q[1]*100,q[2]*100,dist,title)
+            if point then
+             point.autoZ=true
+          +  point.ready=ready
+             point.targetZ=q[3]
+             point.previous=path[state.index-1]
+             point.dx,point.dy=dx,dy
+          @@ -194,26 +195,78 @@
+            if GetFactionInfoByID then return select(3,GetFactionInfoByID(589)) end
+           end
+           local lastRank
+          +local function number(v)
+          + return not (issecretvalue and issecretvalue(v)) and type(v)=="number" and v==v and math.abs(v)<100000
+          +end
+          +local function mapXY(id)
+          + local pos=M.GetPlayerMapPosition(id,"player")
+          + if (issecretvalue and issecretvalue(pos)) or not pos then return end
+          + local x,y=pos:GetXY()
+          + if number(x) and number(y) and x>0 and y>0 and x<=1 and y<=1 then return x,y end
+          +end
+          +-- Pair map coordinates with the player's world position. In combat one
+          +-- reading can stop changing while the other is still available.
+          +local anchor
+          +local function position(id,w,h,combat)
+          + local got,x,y=pcall(mapXY,id)
+          + if not got then x,y=nil,nil end
+          + local ok,north,west=pcall(UnitPosition,"player")
+          + if not ok or not number(north) or not number(west) or (north==0 and west==0) then
+          +  if not combat then anchor=nil end
+          +  return x,y
+          + end
+          + local a=anchor
+          + if combat and a and a.id==id and a.w==w and a.h==h then
+          +  local east,south=a.west-west,a.north-north
+          +  local mx,my=a.x+east/w,a.y+south/h
+          +  if mx>0 and mx<=1 and my>0 and my<=1 and (not x or (x==a.x and y==a.y)) then
+          +   -- Keep the original pair while the map is stale, so no drift accumulates.
+          +   if not x or math.abs(east)+math.abs(south)>.001 then return mx,my end
+          +  end
+          + end
+          + if x then
+          +  anchor=anchor or {}
+          +  anchor.id,anchor.w,anchor.h=id,w,h
+          +  anchor.x,anchor.y,anchor.north,anchor.west=x,y,north,west
+          + end
+          + return x,y
+          +end
+           local function detect()
+            bearing=nil
+          - if not T.inWinter() then prior=nil;return end
+          + if not T.inWinter() then prior=nil;anchor=nil;return end
+            local log=C_QuestLog
+            local function on(q)
+             if log.IsOnQuest then return log.IsOnQuest(q) end
+             return log.GetLogIndexForQuestID and (log.GetLogIndexForQuestID(q) or 0)>0
+            end
+          - local activeQuest=on(5201)
+          - local ready=activeQuest and log.IsComplete(5201) and true or false
+          + local id=M.GetBestMapForUnit("player")
+          + if id~=1452 and id~=83 then anchor=nil;return end
+          + local combat=InCombatLockdown()
+          + local function mission()
+          +  local activeQuest=on(5201)
+          +  if (issecretvalue and issecretvalue(activeQuest)) or (activeQuest==nil and combat and herb and herb.autoZ) then return end
+          +  if activeQuest then
+          +   local ready=log.IsComplete(5201)
+          +   if (issecretvalue and issecretvalue(ready)) or (ready==nil and combat and herb and herb.autoZ) then return end
+          +   return true,ready and true or false
+          +  end
+          +  return false,false
+          + end
+          + local valid,activeQuest,ready=pcall(mission)
+          + if not valid or activeQuest==nil then
+          +  if not (combat and herb and herb.autoZ and herb.id==id) then return end
+          +  activeQuest,ready=true,herb.ready
+          + end
+            if not activeQuest then reset() end
+          - local complete=ready or (on(4970) and log.IsComplete(4970)) or (on(5981) and log.IsComplete(5981))
+          + local complete=ready
+          + if not ready and not (combat and activeQuest and herb and herb.autoZ) then
+          +  complete=(on(4970) and log.IsComplete(4970)) or (on(5981) and log.IsComplete(5981))
+          + end
+            if not activeQuest and not complete then return end
+          - local id=M.GetBestMapForUnit("player")
+          - if id~=1452 and id~=83 then return end
+          - local pos=M.GetPlayerMapPosition(id,"player")
+          - if not pos then return end
+          - local x,y=pos:GetXY()
+            local w,h=M.GetMapWorldSize(id)
+            if not w or w<=0 or not h or h<=0 then return end
+          + local x,y=position(id,w,h,combat)
+          + if not x or not y then return end
+            local ok,rank=pcall(rank589)
+            if ok and not (issecretvalue and issecretvalue(rank)) and type(rank)=="number" then
+             lastRank=rank
+          @@ -233,7 +286,7 @@
+            if not p or not t or p.uiMapID~=t.id or not p.position then return false end
+            local x,y=p.position.x,p.position.y
+            if not x or not y then x,y=p.position:GetXY() end
+          - return x and y and math.abs(x-t.x)<.0005 and math.abs(y-t.y)<.0005
+          + return x and y and math.abs(x-t.x)<.000002 and math.abs(y-t.y)<.000002
+           end
+           local retryClear=0
+           local function release()
+          @@ -383,16 +436,26 @@
+           
+           -- Kalimdor height references from Azeroth Atlas, HeightRefs (29435c47).
+           local sites={{"TaxiNode",559,5283.19,-3306.7,1658.93},{"TaxiNode",49,7458.45,-2487.21,462.33},{"AreaPOI",1247,7961.75,-2491.77,487.883}}
+          -local scan
+          +local scan,pendingPin
+          +local function externalPin()
+          + if not S.GetSuperTrackedMapPin then return false end
+          + local k,id=S.GetSuperTrackedMapPin()
+          + if (issecretvalue and (issecretvalue(k) or issecretvalue(id))) then return true end
+          + if pendingPin and k==pendingPin.k and id==pendingPin.r[2] then return false end
+          + pendingPin=nil
+          + return k~=nil and number(id) and id>0
+          +end
+           local function restoreZ()
+          - local a=scan
+          + local a=scan or pendingPin
+            scan=nil
+          - if not a then return end
+          + if not a or not a.r then return end
+          + pendingPin=a
+            local k,id=S.GetSuperTrackedMapPin()
+            if k==a.k and id==a.r[2] then
+             if matches(M.GetUserWaypoint(),a.t) then S.SetSuperTrackedUserWaypoint(true)
+             else S.ClearSuperTrackedMapPin() end
+            end
+          + pendingPin=nil
+           end
+           local function interruptZ()
+            pcall(restoreZ)
+          @@ -401,18 +464,18 @@
+           end
+           local function playerZ()
+            local _,_,z=UnitPosition("player")
+          - if issecretvalue and issecretvalue(z) then return end
+          + if issecretvalue and issecretvalue(z) then return nil,true end
+            if type(z)=="number" and z>580 and z<900 then return z end
+           end
+           local function rememberHeight(t,z)
+            local ok,raw=pcall(playerZ)
+          - t.originZ=ok and raw and math.abs(raw-z)<3 and raw or nil
+          + t.badZ=ok and raw and math.abs(raw-z)>=3
+          + t.originZ=ok and raw and not t.badZ and raw or nil
+            t.anchorX,t.anchorY=t.dx,t.dy
+           end
+          -local function combatRise(t)
+          - local ok,z=pcall(playerZ)
+          - if ok and z and not t.goal then return t.targetZ-z end
+          - if ok and z and t.originZ and t.goal then
+          +local function combatRise(t,z)
+          + if z and (not t.goal or not t.originZ) then return t.targetZ-z end
+          + if z and t.originZ and t.goal then
+             return t.goal+t.originZ-z
+            end
+            local a=t.previous
+          @@ -430,14 +493,18 @@
+            if start>.0001 and u<=start then return t.goal*u/start end
+            return t.goal+grade*(u-start)
+           end
+          -local function measureZ(t,now,dt)
+          +local function measureZ(t,now,dt,combat)
+            if t~=owned or not matches(M.GetUserWaypoint(),t) then
+          -  if scan or t.started then interruptZ();return true end
+          +  if scan then pcall(restoreZ) end
+          +  t.started=nil
+          +  if combat then return end
+             return false
+            end
+            if not scan and not S.IsSuperTrackingUserWaypoint() then
+          -  if t.started and now>(t.recover or 0) then interruptZ();return true end
+          -  if t.started then return true end
+          +  if combat then return end
+          +  if externalPin() then t.started=nil;frame:Hide();return true end
+          +  if t.started and now<=(t.recover or 0) then return true end
+          +  t.started=nil
+             return false
+            end
+            if UnitIsDeadOrGhost("player") or t.d>300 or not live(t) then
+          @@ -446,18 +513,26 @@
+            end
+            if t.goal then t.rise=t.rise+(t.goal-t.rise)*(1-math.exp(-dt*12)) end
+            if not scan and now<(t.nextMeasure or 0) then return now<(t.recover or 0) end
+          - local x,y=UnitPosition("player")
+          - if not x or not y then error("position") end
+          + local valid,x,y=pcall(UnitPosition,"player")
+          + if not valid or not number(x) or not number(y) or (x==0 and y==0) then
+          +  if scan then pcall(restoreZ) end
+          +  if combat then t.skipScan=true end
+          +  t.nextMeasure=now+.25
+          +  return false
+          + end
+            local a=scan
+            if not a then
+             a={t=t,i=0,values={},at=now}
+             scan=a;t.started=true
+            else
+             local k,id=S.GetSuperTrackedMapPin()
+          -  if k~=a.k or id~=a.r[2] then interruptZ();return true end
+          +  if k~=a.k or id~=a.r[2] then
+          +   scan=nil;t.started=nil;t.skipScan=true
+          +   frame:Hide();return true
+          +  end
+             local r=a.r
+             local d=V.GetDistance()
+          -  if type(d)=="number" and not (issecretvalue and issecretvalue(d)) and d>0 and now-a.at<.5 then
+          +  if number(d) and d>0 and now-a.at<.5 then
+              -- Distance belongs to the position when the previous frame selected the reference.
+              local h2=d*d-(a.x-r[3])^2-(a.y-r[4])^2
+              if h2>0 then
+          @@ -481,6 +556,7 @@
+              rememberHeight(t,z)
+              if not t.fix or now-t.fix>1.5 then t.rise=t.goal end
+              t.fix=now;t.warned=false
+          +  elseif combat then t.skipScan=true
+             elseif not t.warned and (not t.fix or now-t.fix>1.5) then
+              print("Tiger Gang · Sin altura fiable. Párate un momento.");t.warned=true
+             end
+          @@ -488,9 +564,17 @@
+             t.nextMeasure=now+((GetUnitSpeed("player")>0 or IsFalling()) and .32 or 1)
+             return true
+            end
+          - a.i=a.i+1;a.r=sites[a.i]
+          - a.x,a.y=x,y;a.k=Enum.SuperTrackingMapPinType[a.r[1]]
+          - S.SetSuperTrackedMapPin(a.k,a.r[2])
+          + local r=sites[a.i+1]
+          + local k=Enum.SuperTrackingMapPinType[r[1]]
+          + -- Commit the new reference only after it has actually been selected.
+          + local set=pcall(S.SetSuperTrackedMapPin,k,r[2])
+          + local actual,tag=S.GetSuperTrackedMapPin()
+          + if not set or actual~=k or tag~=r[2] then
+          +  if a.i==0 then scan=nil else pcall(restoreZ) end
+          +  if combat then t.skipScan=true else t.nextMeasure=now+1 end
+          +  return false
+          + end
+          + a.i,a.r,a.k,a.x,a.y=a.i+1,r,k,x,y
+            return true
+           end
+           
+          @@ -511,18 +595,42 @@
+            else tag:SetPoint("BOTTOM",frame,"CENTER",0,190) end
+            frame:Show()
+           end
+          --- Do not cycle through reference pins during combat. Reproject the last
+          --- reliable world height each frame, never a frozen screen coordinate.
+          +-- Use live player height if available. Only reuse the normal height
+          +-- measurement when Z is missing and the game allows map tracking.
+           local tick
+          -local function combatBeam(t,now)
+          +local function combatBeam(t,now,dt)
+            if not t.held then
+             t.held=true
+          +  t.skipScan=nil
+             if scan then
+          -   local saved=scan
+          -   if not pcall(restoreZ) then scan=saved end
+          +   if not pcall(restoreZ) then t.skipScan=true end
+              t.readyAt=now+.04
+             end
+             t.lastProjection=nil
+          + end
+          + if t.d>300 or UnitIsDeadOrGhost("player") or not live(t) then
+          +  if scan then pcall(restoreZ) end
+          +  frame:Hide();return
+          + end
+          + if scan and not matches(M.GetUserWaypoint(),t) then
+          +  pcall(restoreZ)
+          +  t.started=nil
+          +  frame:Hide();return
+          + end
+          + local ok,z,restricted=pcall(playerZ)
+          + if not ok then z=nil;restricted=true end
+          + if t.badZ then z=nil end
+          + if not t.skipScan and (scan or (not z and not restricted and now>=(t.nextMeasure or 0))) and
+          +    t==owned and t==active and matches(M.GetUserWaypoint(),t) and (scan or S.IsSuperTrackingUserWaypoint()) then
+          +  local before=scan
+          +  local good,skip=pcall(measureZ,t,now,dt,true)
+          +  if not good then
+          +   t.skipScan=true
+          +   pcall(restoreZ)
+          +  elseif skip then
+          +   if before and not scan then t.readyAt=now+.04 end
+          +   return
+          +  end
+            end
+            if t~=owned or t~=active or not matches(M.GetUserWaypoint(),t) or not S.IsSuperTrackingUserWaypoint() then
+             frame:Hide()
+          @@ -533,17 +641,15 @@
+             end
+             return
+            end
+          - if t.d>300 or UnitIsDeadOrGhost("player") or not live(t) then
+          -  frame:Hide();return
+          - end
+            if now<(t.readyAt or 0) then return end
+          - local rise=combatRise(t)
+          + local rise=combatRise(t,z)
+            t.rise=rise or 0
+            yards:SetText(math.floor(t.d+.5).." yd")
+            drawBeam(t,true)
+           end
+           local function resumeZ(t,now)
+            if scan then pcall(restoreZ) end
+          + t.skipScan=nil
+            t.held=nil;t.lastProjection=nil;t.nextMeasure=0;t.grace=now+.8;t.recover=now+.12
+           end
+           function tick(bindOnly)
+          @@ -555,7 +661,7 @@
+            local p=M.GetUserWaypoint()
+            if owned and not matches(p,owned) then owned=nil frame:Hide() end
+            if not owned then
+          -  if p or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(t.id)) then return end
+          +  if p or externalPin() or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(t.id)) then return end
+             if t.placed and GetTime()-t.placed<1 then return end
+             t.placed=GetTime()
+             M.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(t.id,t.x,t.y))
+          @@ -568,7 +674,8 @@
+            if owned~=t then frame:Hide() return end
+            if not S.IsSuperTrackingUserWaypoint() then
+             frame:Hide()
+          -  if GetTime()>=t.nextTry then
+          +  if externalPin() then return end
+          +  if GetTime()>=(t.nextTry or 0) then
+              t.nextTry=GetTime()+.4
+              S.SetSuperTrackedUserWaypoint(true)
+             end
+          @@ -607,7 +714,7 @@
+            if scan and herb~=scan.t then pcall(restoreZ) end
+            if herb and herb.autoZ then
+             if InCombatLockdown() then
+          -   if not pcall(combatBeam,herb,now) then frame:Hide() end
+          +   if not pcall(combatBeam,herb,now,dt) then frame:Hide() end
+              return
+             end
+             if herb.held then resumeZ(herb,now) end
+          @@ -625,6 +732,7 @@
+             if not valid or not tracking or not pcall(drawBeam,herb) then frame:Hide() end
+            end
+           end)
+          +driver:RegisterEvent("PLAYER_REGEN_DISABLED")
+           driver:RegisterEvent("PLAYER_REGEN_ENABLED")
+           driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+           driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+          @@ -632,6 +740,7 @@
+           driver:RegisterEvent("PLAYER_LEAVING_WORLD")
+           for _,e in ipairs({"QUEST_ACCEPTED","QUEST_REMOVED","QUEST_TURNED_IN","QUEST_LOG_UPDATE","PLAYER_ENTERING_WORLD"}) do driver:RegisterEvent(e) end
+           driver:SetScript("OnEvent",function(_,event,q,second)
+          + if event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_LEAVING_WORLD" then anchor=nil end
+            if event=="PLAYER_ENTERING_WORLD" then visibility() end
+            if scan and (event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" or event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then pcall(restoreZ) end
+            if event=="NAME_PLATE_UNIT_ADDED" then
+          @@ -644,6 +753,7 @@
+            end
+            driver.checkAt=0
+            if event=="PLAYER_REGEN_ENABLED" then
+          +  if pendingPin then pcall(restoreZ) end
+             retryClear=0
+             if herb then herb.placed=nil;herb.nextTry=0 end
+            end
+          DIFF
+          echo '434dd8781d4302978c675848ede1ad7cb087d9c9229a06849eec6598c923d03c  Progress.lua' | sha256sum -c
+          echo '9471e3c0efe0b0dfb1534b3a4ab52ef68a1b7cbc182f6db8c17808ace8209de2  TurnIn.lua' | sha256sum -c
           cat > paneltest.lua <<'LUA'
           -- Lua 5.1, or texlua paneltest.lua fixed/Progress.lua
           local target=assert(arg[1],"Pass path to Progress.lua")
           local widgets={}
           local methods={}
-          for key in ("SetFrameLevel SetFrameStrata SetClampedToScreen SetMovable EnableMouse RegisterForDrag SetJustifyH SetJustifyV SetSpacing SetWordWrap SetNonSpaceWrap SetHighlightTexture LockHighlight UnlockHighlight SetTextColor SetVertexColor SetTexCoord SetShadowColor SetShadowOffset SetDrawLayer SetAllPoints SetFontObject"):gmatch("%S+") do methods[key]=function()end end
+          for key in ("RegisterForClicks SetFrameLevel SetFrameStrata SetClampedToScreen SetMovable EnableMouse RegisterForDrag SetJustifyH SetJustifyV SetSpacing SetWordWrap SetNonSpaceWrap SetHighlightTexture LockHighlight UnlockHighlight SetTextColor SetVertexColor SetTexCoord SetShadowColor SetShadowOffset SetDrawLayer SetAllPoints SetFontObject"):gmatch("%S+") do methods[key]=function()end end
           local function new(kind,parent)
            local o=setmetatable({kind=kind,parent=parent,show=true,alpha=1,scripts={},events={},width=0,height=0},{__index=methods})
            widgets[#widgets+1]=o
@@ -83,7 +797,7 @@ jobs:
           local messages={}
           local T={cfg=cfg,inWinter=function()return zone end,say=function(s)messages[#messages+1]=s end,className=function(_,s)return "|cffffff00"..s.."|r" end}
           STANDARD_TEXT_FONT="Fonts\\FRIZQT__.TTF"
-          RASPUIShared={tigerGang=T,locale="esES",font="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_400Regular.ttf",bold="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_700Bold.ttf"}
+          RASPUIShared={tigerGang=T,locale=arg[2] or "esES",font="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_400Regular.ttf",bold="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_700Bold.ttf"}
           RASPUITigerGangQuestStarts={}
           function IsInGroup()return group end
           function IsInRaid()return raid end
@@ -92,7 +806,7 @@ jobs:
           function UnitName(u)return u=="player" and "PlayerTest" or "PartyTest" end
           function UnitFullName(u)return UnitName(u),"" end
           function UnitIsConnected(u)return true end
-          function GetTime()return 1200 end
+          local clock=1200;function GetTime()return clock end
           GetServerTime=GetTime
           function issecretvalue(v)return false end
           function GetRealZoneText()return "" end
@@ -170,213 +884,708 @@ jobs:
           map=1452;visible("re-enter 1452 solo","solo")
           group=true;visible("1452 party","roster")
           print("PASS "..checks.." panel checks")
-          local clicked=false
-          for _,v in ipairs(widgets) do
-           if v.kind=='Button' and v:IsVisible() and v.scripts.OnClick then
-            v.scripts.OnClick(v)
-            T.refreshProgress()
-            for _,w in ipairs(widgets) do
-             if w:IsVisible() and (w.text or ''):find("Chamanes") then clicked=true end
-            end
-            break
-           end
-          end
-          assert(clicked,'missing clickable party breakdown')
           local oldFont=methods.SetFont
           methods.SetFont=function() error("font unavailable") end
           group=false
-          visible('party to solo after click','solo')
+          visible("party to solo after click","solo")
           methods.SetFont=oldFont
           group=true
-          for _,w in ipairs(widgets) do
-           if w.events.GROUP_ROSTER_UPDATE then w.scripts.OnEvent(w,"GROUP_ROSTER_UPDATE") end
+          local function rosterChanged()
+           for _,w in ipairs(widgets) do
+            if w.events.GROUP_ROSTER_UPDATE then w.scripts.OnEvent(w,"GROUP_ROSTER_UPDATE") end
+           end
           end
-          visible('roster update','roster')
+          rosterChanged()
+          visible("roster update","roster")
           assert(not T.progressError,tostring(T.progressError))
-          print('PASS: party clicks and group roster event')
+
+          local output=print
+          local function progressTest(label)
+           checks=checks+1
+           output("PASS "..label)
+          end
+          local deliveries={}
+          function print(msg) error("unexpected print: "..tostring(msg)) end
+          local function send(msg,target)
+           assert(target=="PARTY","wrong channel: "..tostring(target))
+           assert(not msg:find("|",1,true),"unexpected formatting")
+           deliveries[#deliveries+1]=msg
+          end
+          C_ChatInfo={SendChatMessage=send}
+          function SendChatMessage(msg,target) send(msg,target) end
+          local names={
+           player={"Nilo","Prado","Forever","X0",2,4},
+           party1={"Nilo","García","Forever","X1",3,0},
+           party2={"Tina","Lago","Forever","X2",5,5}
+          }
+          local roster={"player","party1","party2"}
+          local withGuid,shortNames,disconnected,noQuest,noData=true,false,nil,nil,nil
+          local function full(u)
+           local n=names[u]
+           return n[1]..(n[2]~="" and (" "..n[2]) or "")
+          end
+          function UnitGUID(u) if withGuid and names[u] then return names[u][4] end end
+          function UnitName(u) if names[u] then return names[u][1],names[u][2] end end
+          function UnitFullName(u) if names[u] then return unpack(names[u],1,3) end end
+          function GetUnitName(u,realm) if names[u] then return full(u)..(realm and "-"..names[u][3] or "") end end
+          function GetNormalizedRealmName()return "Forever" end
+          function UnitIsConnected(u)return u~=disconnected end
+          function GetNumSubgroupMembers()return group and #roster-1 or 0 end
+          C_QuestLog.IsUnitOnQuest=function(u,id) return id==5201 and q and u~=noQuest end
+          C_TooltipInfo.GetQuestPartyProgress=function(id)
+           local lines={}
+           if id==5201 then
+            for i=#roster,1,-1 do
+             local u=roster[i]
+             local n=names[u]
+             local title=shortNames and n[1] or full(u)
+             lines[#lines+1]={type=1,guid=UnitGUID(u),leftText="|cff22aadd"..title.."|r"}
+             if u==noQuest then
+              lines[#lines+1]={type=2,leftText="Not on quest"}
+             elseif u~=noData then
+              lines[#lines+1]={type=2,leftText="Winterfall Shaman",numFulfilled=n[5],numRequired=5}
+              lines[#lines+1]={type=2,leftText="Winterfall Ursa",numFulfilled=n[6],numRequired=5}
+             end
+            end
+           end
+           return {lines=lines}
+          end
+          function methods:GetUnboundedStringWidth()return #(self.text or "")*8 end
+          local function buttons()
+           local b,txt={},{}
+           for _,v in ipairs(widgets) do
+            if v:IsVisible() then
+             if v.kind=="Button" and v.scripts.OnClick then b[#b+1]=v end
+             if v.text then
+              local cleaned=v.text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+              assert(not cleaned:find("Chamanes") and not cleaned:find("Shamans") and not cleaned:find("Ursas"),"visible detail: "..cleaned)
+              txt[#txt+1]=cleaned
+             end
+            end
+           end
+           return b,table.concat(txt,";")
+          end
+          local function snapshot()
+           T.refreshProgress()
+           assert(not T.progressError,tostring(T.progressError))
+           local b,raw=buttons()
+           for _,u in ipairs(roster) do assert(raw:find(full(u),1,true), "name missing "..full(u).." in "..raw) end
+           assert(not raw:find("Forever",1,true),"realm in panel: "..raw)
+           return b,raw
+          end
+          local function click(i,key,expected,label)
+           clock=clock+2
+           local b,raw=snapshot()
+           local pre=#deliveries
+           if expected or #b==#roster then
+            local v=assert(b[i],"missing button "..i.." in "..raw)
+            local h=v.parent:GetHeight()
+            v.scripts.OnClick(v,key)
+            assert(#messages==0, "unexpected local message")
+            local _,after=snapshot()
+            assert(after==raw and v.parent:GetHeight()==h,"extra detail line: "..after)
+           end
+           if expected then
+            assert(#deliveries==pre+1,label..": expected single message, got "..(#deliveries-pre))
+            local text=deliveries[#deliveries]
+            local es=RASPUIShared.locale=="esES"
+            local n=names[expected]
+            assert(text:find(full(expected),1,true) and not text:find("Forever",1,true),"missing name or shows realm: "..text)
+            assert(text:find((es and "Chamanes" or "Shamans").."%s*:?%s*"..n[5].."/5") and text:find("Ursas%s*:?%s*"..n[6].."/5"),"wrong counts: "..text)
+           else
+            assert(#deliveries==pre,label..": unexpected send")
+           end
+           progressTest(label)
+          end
+          rosterChanged()
+          click(2,"LeftButton","party1","surname with accent, same first name, different counts")
+          click(1,"LeftButton","player","self click")
+          click(3,"LeftButton","party2","completed mission")
+          click(2,"RightButton",nil,"ignore right clicks")
+          shortNames=true
+          click(2,"LeftButton","party1","GUID when tooltip only gives first name")
+          shortNames=false;withGuid=false
+          click(2,"LeftButton","party1","no GUID, two matching first names")
+          click(1,"LeftButton","player","no GUID, own name")
+          shortNames=true
+          click(2,"LeftButton",nil,"ambiguous first name and no GUID")
+          shortNames=false;withGuid=true;disconnected="party1"
+          click(2,"LeftButton",nil,"disconnected")
+          disconnected=nil;names.party1[5]=4;names.party1[6]=1
+          click(2,"LeftButton","party1","reconnected with new counters")
+          noQuest="party1"
+          click(2,"LeftButton",nil,"player not on quest")
+          noQuest=nil;noData="party1"
+          click(2,"LeftButton",nil,"unknown objectives")
+          noData=nil;names.party1[6]=nil
+          click(2,"LeftButton",nil,"one missing counter")
+          names.party1[6]=2;names.party1,names.party2=names.party2,names.party1
+          rosterChanged()
+          click(2,"LeftButton","party1","slot reused after roster change")
+          C_ChatInfo=nil
+          click(3,"LeftButton","party2","legacy send API")
+          local before=#deliveries
+          group=false;rosterChanged();T.refreshProgress();assert(#buttons()==0,"stale button after leaving party")
+          group=true;raid=true;rosterChanged();T.refreshProgress();assert(#buttons()==0,"stale button in raid")
+          raid=false;rosterChanged();T.refreshProgress()
+          assert(#deliveries==before and #messages==0,"unexpected automatic messages")
+          progressTest("no stale buttons in solo or raid")
+          output("PASS "..checks.." panel checks "..RASPUIShared.locale)
+          local i=2
+          local b=snapshot()
+          local btn=b[i]
+          local function pressed() btn.scripts.OnClick(btn,"LeftButton") end
+          local sent=#deliveries
+          clock=clock+2
+          pressed()
+          pressed()
+          assert(#deliveries==sent+1,"double click")
+          progressTest("one send on double click")
+          clock=clock+2
+          local oldGuid=names.party1[4]
+          names.party1[4]="swapped"
+          pressed()
+          assert(#deliveries==sent+1,"wrong member after replacement")
+          names.party1[4]=oldGuid
+          progressTest("discard stale name button before roster event")
+          names.party1[1],names.party1[2]="Daniel","Daniel"
+          click(2,"LeftButton","party1","identical name parts")
+          function methods:GetStringWidth()return #(self.text or "")*9 end
+          names.party1[1],names.party1[2]="Verónica","Del Castillo"
+          b=snapshot()
+          assert(b[2]:GetWidth()>=#full("party1")*9,"name too wide for click")
+          click(2,"LeftButton","party1","long compound name")
+          output("TOTAL "..checks.." panel checks "..RASPUIShared.locale)
           LUA
-          cat > editpanel.py <<'EDIT'
-          from pathlib import Path
-          src=before[k].decode()
-          s=src
-          def replace(a,b):
-           global s
-           assert s.count(a)==1,a
-           s=s.replace(a,b)
-          def cut(a,b,value):
-           global s
-           start=s.index(a);end=s.index(b,start)
-           s=s[:start]+value+s[end:]
-          replace('frame:SetWidth(296)\nframe:SetClampedToScreen(true)','''frame:SetWidth(296)
-          frame:SetHeight(26)
-          frame:SetFrameStrata("HIGH")
-          frame:SetClampedToScreen(true)''')
-          cut('local text=frame:CreateFontString','local function anchor()',r'''local function style(region,size)
-              local function apply(path)
-                  if not path then return false end
-                  local ok,accepted=pcall(region.SetFont,region,path,size,"OUTLINE")
-                  return ok and accepted
-              end
-              if not apply(S.font) and not apply(S.bold) then apply(STANDARD_TEXT_FONT) end
+          cat > beamtest.lua <<'LUA'
+          local file=assert(arg[1])
+          local log=print
+          local function run(name,fn)
+           local scope=setmetatable({},{__index=_G})
+           local function setup()
+          -- Isolated WoW UI + navigation simulator. No game files loaded beyond the Lua under test.
+          local newObj
+          local methods={}
+          for key in string.gmatch("EnableMouse SetFrameStrata SetBlendMode SetVertexColor SetColorTexture SetClampedToScreen SetTextColor SetAllPoints SetTexture SetChecked", "%S+") do methods[key]=function() end end
+          function methods:Show() self.shown=true end
+          function methods:Hide() self.shown=false end
+          function methods:SetShown(v) self.shown=v end
+          function methods:IsShown() return self.shown end
+          function methods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
+          function methods:SetSize(w,h) self.w,self.h=w,h end
+          function methods:SetWidth(w) self.w=w end
+          function methods:SetHeight(h) self.h=h end
+          function methods:GetWidth() return self.w end
+          function methods:GetHeight() return self.h end
+          function methods:GetEffectiveScale() return 1 end
+          function methods:SetPoint(pt,ref,rt,x,y) self.x,self.y=x,y;self.count=self.count+1 end
+          function methods:ClearAllPoints() self.x,self.y=nil,nil end
+          function methods:SetText(text) self.text=text end
+          function methods:GetText() return self.text end
+          function methods:GetStringWidth() return #(self.text or "")*8 end
+          function methods:SetRotation(a) self.angle=a end
+          function methods:GetCenter() return self.x,self.y end
+          function methods:CreateTexture() return newObj(self,"Texture") end
+          function methods:CreateFontString() return newObj(self,"FontString") end
+          function methods:SetScript(k,fn) self.scripts[k]=fn;if k=="OnUpdate" then driver=self end end
+          function methods:RegisterEvent(k) self.events[k]=true end
+          function newObj(p,kind)
+           local f=setmetatable({kind=kind,parent=p,shown=true,scripts={},events={},children={},count=0},{__index=methods})
+           if p then table.insert(p.children,f) end
+           return f
           end
-          local function marker(file)
-              local icon=frame:CreateTexture(nil,"ARTWORK")
-              icon:SetSize(18,18)
-              icon:SetTexture("Interface\\AddOns\\RASPUI_TigerGang\\"..file..".tga")
-              return icon
+          UIParent=newObj(nil,"UIParent")
+          UIParent:SetSize(1920,1080)
+          function CreateFrame(kind,n,p) return newObj(p,kind) end
+          local function vec(x,y) return {x=x,y=y,GetXY=function(self) return self.x,self.y end} end
+          CreateVector2D=vec
+          UiMapPoint={CreateFromCoordinates=function(id,x,y) return {uiMapID=id,position=vec(x,y)} end}
+          -- Positions are normalized on the map, north and west in world coordinates.
+          s={now=10,zone=1452,w=6000,h=4000,x=.639500737+110/6000,y=.340008974,z=696.95,rank=4,quest=true,ready=true,
+             combat=false,camX=960,camY=540,facing=0,zoom=12,trace={},pins=0,battlePins=0,denied=0,hidden=false}
+          function worldXY(x,y) return 8100-y*s.h,1200-x*s.w end
+          local function player() return worldXY(s.x,s.y) end
+          function GetTime() return s.now end
+          function InCombatLockdown() return s.combat end
+          function UnitAffectingCombat() return s.combat end
+          function GetCameraZoom() return s.zoom end
+          function GetPlayerFacing() return s.facing end
+          function GetUnitSpeed() return s.speed or 0 end
+          function UnitIsDeadOrGhost() return s.dead end
+          function IsFalling() return false end
+          function IsSwimming() return false end
+          function UnitOnTaxi() return false end
+          function GetCVar(k) if k=="cameraFov" then return "90" end end
+          function issecretvalue(v) return v=="secret" end
+          function UnitPosition()
+           if s.noUnit then return nil end
+           local x,y=player()
+           if s.noZ then return x,y,nil,1 end
+           if s.zSecret then return x,y,"secret",1 end
+           return x,y,s.z,1
           end
-          local bolt,paw=marker("Bolt"),marker("Paw")
-          local function marks(x1,x2)
-              bolt:ClearAllPoints()
-              bolt:SetPoint("TOPLEFT",frame,"TOPLEFT",x1,-2)
-              paw:ClearAllPoints()
-              paw:SetPoint("TOPLEFT",frame,"TOPLEFT",x2,-2)
-              bolt:Show()
-              paw:Show()
+          function print(...) table.insert(s.trace,table.concat({...}," ")) end
+          RASPUIShared={tigerGang={inWinter=function() return s.zone==1452 or s.zone==83 end}}
+          C_QuestLog={
+           IsOnQuest=function(id)
+            if s.blockQuest then error("Restricted quest read") end
+            return id==5201 and s.quest or false
+           end,
+           IsComplete=function(id) return id==5201 and s.ready or false end,
+          }
+          C_Reputation={GetFactionDataByID=function() return {reaction=s.rank} end}
+          C_Map={
+           GetBestMapForUnit=function() return s.zone end,
+           GetPlayerMapPosition=function()
+            if s.noMap then return nil end
+            if s.mapError then error("Restricted player map position") end
+            if s.mapOld then return s.mapOld end
+            return vec(s.x,s.y)
+           end,
+           GetMapWorldSize=function(id) return s.w,s.h end,
+           GetWorldPosFromMapPos=function(id,p) return 1,vec(worldXY(p.x,p.y)) end,
+           GetMapPosFromWorldPos=function(cont,p,id) return id,vec((1200-p.y)/s.w,(8100-p.x)/s.h) end,
+           GetUserWaypoint=function() return s.wp end,
+           CanSetUserWaypointOnMap=function(id) return true end,
+           SetUserWaypoint=function(p)
+            if s.lockWp then s.denied=s.denied+1; error("Waypoint locked") end
+            s.wp=p
+           end,
+           ClearUserWaypoint=function()
+            if s.lockWp then s.denied=s.denied+1; error("Waypoint locked") end
+            s.wp=nil;s.tracking=false
+           end
+          }
+          local refs={
+           [559]={5283.19,-3306.7,1658.93},[49]={7458.45,-2487.21,462.33},[1247]={7961.75,-2491.77,487.883}
+          }
+          Enum={SuperTrackingMapPinType={TaxiNode=2,AreaPOI=3}}
+          C_SuperTrack={
+           GetSuperTrackedMapPin=function() return s.kind,s.pin end,
+           IsSuperTrackingUserWaypoint=function() return s.tracking or false end,
+           SetSuperTrackedUserWaypoint=function(b)
+            if s.lockTrack then s.denied=s.denied+1;error("Tracking locked") end
+            s.kind,s.pin=nil,nil
+            s.tracking=b and s.wp~=nil
+           end,
+           ClearSuperTrackedMapPin=function() s.kind,s.pin=nil,nil end,
+           SetSuperTrackedMapPin=function(k,id)
+            if s.combat then s.battlePins=s.battlePins+1 end
+            if s.lockPin then s.denied=s.denied+1;error("Pins locked") end
+            local q=assert(refs[id])
+            s.kind,s.pin,s.tracking=k,id,false
+            local x,y=player()
+            s.dist=math.sqrt((x-q[1])^2+(y-q[2])^2+(s.z-q[3])^2)
+            s.pins=s.pins+1
+           end
+          }
+          local nav=newObj(nil,"Navigation")
+          function nav:GetCenter()
+           if s.pin then return 750,870 end
+           if s.noNav then return nil,nil end
+           return s.camX,s.camY
           end
-          local function inZone()
-              if C_Map and C_Map.GetBestMapForUnit then
-                  local ok,map=pcall(C_Map.GetBestMapForUnit,"player")
-                  if ok and not (issecretvalue and issecretvalue(map)) and (map==1452 or map==83) then return true end
-              end
-              return T.inWinter and T.inWinter()
+          C_Navigation={
+           GetFrame=function() if not s.noNav then return nav end end,
+           WasClampedToScreen=function() return s.clamp end,
+           GetDistance=function()
+            if s.pin then return s.dist end
+            if s.wp then return math.sqrt(((s.x-s.wp.position.x)*s.w)^2+((s.y-s.wp.position.y)*s.h)^2) end
+           end,
+          }
+          function event(e,...)
+           if driver.events[e] and driver.scripts.OnEvent then driver.scripts.OnEvent(driver,e,...) end
           end
-          local function offset(v,default)
-              if type(v)=="number" and v==v and math.abs(v)<10000 then return v end
-              return default
+          function combat(on)
+           s.combat=on
+           event(on and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
           end
-          ''')
-          replace('cfg.progressX or 320,cfg.progressY or 75','offset(cfg.progressX,320),offset(cfg.progressY,75)')
-          cut('            text:Show()','            local used=0','''        end
-                  local own={}
-                  local function personalText(i,x,y,w,str)
-                      local region=own[i]
-                      if not region then
-                          region=frame:CreateFontString(nil,"OVERLAY","GameFontHighlight")
-                          style(region,i<=2 and 18 or 14)
-                          own[i]=region
-                      end
-                      region:ClearAllPoints()
-                      region:SetPoint("TOPLEFT",frame,"TOPLEFT",x,-y)
-                      region:SetWidth(w)
-                      region:SetJustifyH("CENTER")
-                      region:SetText(str)
-                      region:Show()
-                      return region
-                  end
-                  local function render(list,extra)
-                      for _,v in ipairs(own) do v:Hide() end
-          ''')
-          replace('v:SetFont(font or S.bold,16,"OUTLINE")','style(v,16)')
-          cut('            local base="|TInterface','            local y=22','''            marks(145,179)
-          ''')
-          cut('        local function publish(s)','local function reset()','')
-          cut('local function showSolo(value)','            local log=C_QuestLog', '''local function showSolo(a,b,extra)
-              hideGrid()
-              local wide=extra and extra~=""
-              local left=wide and 90 or 30
-              frame:SetWidth(wide and 296 or 176)
-              marks(left,left+64)
-              personalText(1,left+20,0,30,a)
-              personalText(2,left+84,0,30,b)
-              local height=26
-              if wide then
-                  local label=personalText(3,10,24,276,extra:sub(2))
-                  height=height+math.max(18,label:GetStringHeight() or 18)
-              elseif own[3] then own[3]:Hide() end
-              frame:SetHeight(height)
-              frame:Show()
+          function init()
+           beam=assert(UIParent.children[1])
+           for _,obj in ipairs(beam.children) do
+            if obj.kind=="Frame" then tag=obj end
+           end
+           for _,obj in ipairs(tag.children) do
+            if obj.kind=="FontString" then if not title then title=obj else yards=obj end end
+           end
+           event("PLAYER_ENTERING_WORLD")
           end
-          local function soloPanel()
-          ''')
-          cut('            hideGrid()\n            local on=active','            local extra=""','''            local on=active(5201)
-          ''')
-          replace('return showSolo("|cff999999-|r"..extra)','return showSolo("|cff999999-|r","|cff999999-|r",extra)')
-          replace('n=tonumber(n) or tonumber(l:match("(%d+)%s*/%s*5"))','n=tonumber(n) or tonumber(l:match("(%d+)%s*/%s*5") or "")')
-          cut('            local base="|TInterface','    local now=GetTime()', '''            showSolo(digit(counts[1]),digit(counts[2]),extra)
-                  end
-          local function tick()
-              if IsInRaid() or not inZone() then
-                  if frame:IsShown() or state.village then reset() end
-                  return
-              end
-              if not IsInGroup() then
-                  if not state.solo then state={config=cfg,solo=true} end
-                  return soloPanel()
-              end
-              if state.solo then state={config=cfg} end
-              if not cfg.partyProgress and not (cfg.announceDone or cfg.announceVillage) then
-                  return soloPanel()
-              end
-          ''')
-          replace('return publish(title..tr("\\nProgreso no disponible","\\nProgress unavailable"))','return soloPanel()')
-          replace('    local records=readQuest(5201,5)','''    local readable,records=pcall(readQuest,5201,5)
-              if not readable then return soloPanel() end''')
-          replace('            local value = C_QuestLog.IsUnitOnQuest(unit, 5201)\n            if plain(value, "boolean") then membership = value end','''            local valid,value = pcall(C_QuestLog.IsUnitOnQuest,unit,5201)
-                      if valid and plain(value, "boolean") then membership = value end''')
-          replace('    render(roster,rows)','    if cfg.partyProgress then render(roster,rows) else soloPanel() end')
-          cut('local function refresh()','T.refreshProgress=refresh','''local function refresh()
-              local ok,err=pcall(tick)
-              if ok then T.progressError=nil;return end
-              T.progressError=err
-              local ready,visible=pcall(function() return not IsInRaid() and inZone() end)
-              if ready and visible then
-                  if pcall(soloPanel) then return end
-                  if pcall(showSolo,digit(nil),digit(nil),"") then return end
-              end
-              frame:Hide()
+          function step(n,dx,dy,dz,cx,cy,dt)
+           dt=dt or 1/60
+           for i=1,n do
+            s.now=s.now+dt
+            s.x=s.x+(dx or 0)/s.w
+            s.y=s.y+(dy or 0)/s.h
+            s.z=s.z+(dz or 0)
+            s.camX=s.camX+(cx or 0);s.camY=s.camY+(cy or 0)
+            driver.scripts.OnUpdate(driver,dt)
+           end
           end
-          ''')
-          replace('C_Timer.NewTicker(.5,refresh)','''T.progressTicker=C_Timer.NewTicker(.5,refresh)
-          refresh()''')
+          function description()
+           return string.format("beam=%s (%.1f,%.1f), tag=%s %s, anchor=(%.1f,%.1f), scans=%d (combat %d, denied %d), messages=%s",
+            tostring(beam:IsVisible()),beam.x or -1,beam.y or -1,tostring(title.text),tostring(yards.text),s.camX,s.camY,s.pins,s.battlePins,s.denied,table.concat(s.trace," / "))
+          end
+          function expect(ok,what)
+           if not ok then error(what.." | "..description(),0) end
+          end
+          function start()
+           step(45)
+           expect(beam:IsVisible() and yards.text=="110 yd" and title.text:match("1/9"),"Initial sample")
+          end
+          function finish()
+           s.noMap=nil;s.mapOld=nil;s.mapError=nil;s.blockQuest=nil;s.lockTrack=nil;s.noZ=nil;s.lockPin=nil;s.lockWp=nil;s.noNav=nil;s.zSecret=nil
+           local pins=s.pins
+           combat(false)
+           step(45)
+           expect(beam:IsVisible() and s.tracking and s.wp,"Resume on combat exit")
+           expect(#s.trace==0,"Unexpected warning on exit")
+           expect(s.pins>pins,"Height read not resumed after combat")
+          end
 
-          # Keep the roster state on render fallback. Refresh immediately after changes.
-          replace('local events=CreateFrame("Frame")','local refresh\nlocal events=CreateFrame("Frame")')
-          replace('if event~="QUEST_TURNED_IN" or id==5201 then reset() end','if event~="QUEST_TURNED_IN" or id==5201 then reset();refresh() end')
-          replace('local function refresh()','refresh=function()')
-          for start,end in [('local function digit(n)\n','local function reset()'),('local function soloPanel()\n','local function tick()')]:
-           a=s.index(start)+len(start)
-           b=s.index(end,a)
-           s=s[:a]+''.join(line[8:] if line.startswith(' '*8) else line for line in s[a:b].splitlines(True))+s[b:]
+           end
+           setfenv(setup,scope)()
+           setfenv(assert(loadfile(file)),scope)("RASPUI_TigerGang",{})
+           scope.init()
+           setfenv(fn,scope)()
+           log("PASS "..name)
+          end
+          run("Camera movement, player movement, 3s in combat",function()
+          start()
+          combat(true)
+          step(180,-.1,0,0,.5,0)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1,"camera movement")
+          expect(yards.text=="92 yd","distance")
+          finish()
+          end)
+          run("Height changes at a fixed map location with Z",function()
+          start()
+          combat(true)
+          local y=beam.y
+          step(120,0,0,.05)
+          expect(beam:IsVisible() and math.abs(y-beam.y)>30,"vertical movement")
+          finish()
+          end)
+          run("Enter combat mid-scan",function()
+          start()
+          for i=1,90 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture must start mid-scan")
+          combat(true)
+          step(90,-.1,0,0,.5,0)
+          expect(beam:IsVisible() and math.abs(beam.x-1005)<1 and yards.text=="101 yd","mid-scan combat")
+          finish()
+          end)
+          run("Exit combat mid-move",function()
+          start()
+          combat(true)
+          step(150,-.1,0,0,.25,0)
+          combat(false)
+          step(120,-.1,0,0,.25,0)
+          expect(beam:IsVisible() and math.abs(beam.x-1027.5)<2,"exit mid-move")
+          expect(tonumber(yards.text:match("%d+"))<=84,"distance on exit")
+          expect(#s.trace==0,"warnings")
+          end)
+          run("Cross route point in combat",function()
+          start()
+          combat(true)
+          step(120,-.9)
+          expect(beam:IsVisible() and title.text:match("2/9") and s.wp and math.abs(s.wp.position.x-.611817360)<.00001,"waypoint transition")
+          finish()
+          end)
+          run("Secret Z, pins denied, moving camera",function()
+          start()
+          s.zSecret=true;s.lockPin=true
+          combat(true)
+          step(150,-.1,0,0,.6)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="95 yd","secret Z")
+          expect(#s.trace==0,"warnings while in combat")
+          finish()
+          end)
+          run("Missing Z and denied map pins, camera movement",function()
+          s.noZ=true;start();s.lockPin=true;combat(true)
+          step(180,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","fallback in combat")
+          expect(#s.trace==0,"warnings while in combat")
+          finish()
+          end)
+          run("Combat from login, no preloaded waypoint",function()
+          combat(true);step(180,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","combat at login")
+          finish()
+          end)
+          run("Combat and return on the outbound route",function()
+          s.ready=false;s.x=.499428511-110/s.w;s.y=.098422468;s.z=763.05
+          step(45)
+          expect(beam:IsVisible() and title.text:match("Winterfall") and title.text:match("1/9"),"outbound")
+          combat(true);step(180,.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","outbound movement")
+          finish()
+          end)
+          run("Offscreen, dead and return",function()
+          start();combat(true)
+          s.clamp=true;step(15);expect(not beam:IsVisible(),"offscreen")
+          s.clamp=false;s.dead=true;step(15);expect(not beam:IsVisible(),"dead")
+          s.dead=false;step(20);expect(beam:IsVisible(),"revive")
+          finish()
+          end)
+          run("Zone change while fighting",function()
+          start();combat(true)
+          s.zone=1446;step(75)
+          expect(not beam:IsVisible() and not s.wp,"outside Winterspring")
+          end)
+          run("Keep custom waypoint",function()
+          start();combat(true)
+          local custom=UiMapPoint.CreateFromCoordinates(1452,.3,.2)
+          s.wp=custom;step(120)
+          expect(not beam:IsVisible() and s.wp==custom,"foreign waypoint")
+          end)
+          run("No Z at first point, altitude changes, pins available",function()
+          s.noZ=true;start();combat(true)
+          local y=beam.y
+          s.speed=5
+          step(180,-.05,0,.04)
+          expect(beam:IsVisible() and y-beam.y>30,"height stale")
+          finish()
+          end)
+          run("Z available after missing initial height data",function()
+          s.noZ=true;start();s.noZ=false;combat(true)
+          local y=beam.y
+          step(180,-.05,0,.04)
+          expect(beam:IsVisible() and y-beam.y>30,"height remains stale with restored Z")
+          finish()
+          end)
+          run("Restricted quests while player moves",function()
+          start();s.blockQuest=true;combat(true)
+          step(180,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","restricted quest")
+          finish()
+          end)
+          run("Loss of map coordinates, UnitPosition available",function()
+          start();s.noMap=true;combat(true)
+          step(180,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","missing coordinates")
+          finish()
+          end)
+          run("Stale map coordinates, UnitPosition available",function()
+          start();s.mapOld=C_Map.GetPlayerMapPosition();combat(true)
+          step(180,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1050)<1 and yards.text=="92 yd","stale coordinates")
+          finish()
+          end)
+          run("Enter combat mid-scan with temporary tracking block",function()
+          start()
+          for i=1,90 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture must start mid-scan")
+          s.lockTrack=true;combat(true)
+          step(60,-.1,0,0,.5)
+          s.lockTrack=false;step(60,-.1,0,0,.5)
+          expect(beam:IsVisible() and math.abs(beam.x-1020)<1 and yards.text=="98 yd","recovery after tracking block")
+          finish()
+          end)
+          run("Exit combat after crossing while waypoint writes locked",function()
+          start()
+          s.lockWp=true;combat(true)
+          step(120,-.9)
+          s.lockWp=false;combat(false);step(80)
+          expect(beam:IsVisible() and title.text:match("2/9"),"new waypoint after leaving combat")
+          expect(#s.trace==0,"warnings after locked waypoint")
+          end)
+          run("External user waypoint while measuring",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
 
-          EDIT
+          local p=UiMapPoint.CreateFromCoordinates(1452,.72,.28)
+          s.wp=p;s.pin=nil;s.kind=nil;s.tracking=true
+          step(90)
+          expect(s.wp==p and s.tracking and not beam:IsVisible(),"new user waypoint hijacked")
+          combat(false);step(90)
+          expect(s.wp==p and s.tracking and not beam:IsVisible(),"new user waypoint hijacked after combat")
+          expect(#s.trace==0,"warnings")
+          end)
+          run("External map pin while measuring",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.pin=999;s.kind=3;s.tracking=false
+          step(90)
+          expect(s.pin==999 and not s.tracking and not beam:IsVisible(),"new POI tracking lost")
+          combat(false);step(90)
+          expect(s.pin==999 and not s.tracking and not beam:IsVisible(),"new POI tracking lost after combat")
+          end)
+          run("Manual waypoint within 1.5 yards of own",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          local p=UiMapPoint.CreateFromCoordinates(1452,.639500737+1.5/s.w,.340008974)
+          s.wp=p;s.pin=nil;s.kind=nil;s.tracking=true
+          step(120,-.9)
+          expect(s.wp==p and s.tracking and not beam:IsVisible(),"nearby manual user waypoint overwritten")
+          end)
+          run("Reference 2 fails",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.lockPin=true
+          step(90,-.1,0,0,.2)
+          expect(not s.pin and s.tracking and beam:IsVisible(),"stuck on reference 1")
+          finish()
+          end)
+          run("Reference distance unknown",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          C_Navigation.GetDistance=function() return nil end
+          step(90,-.1,0,0,.2)
+          expect(not s.pin and s.tracking and beam:IsVisible(),"stuck without reference distance")
+          expect(#s.trace==0,"warnings")
+          end)
+          run("Reference throws error",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          C_Navigation.GetDistance=function() error("unknown") end
+          step(90,-.1,0,0,.2)
+          expect(not s.pin and s.tracking and beam:IsVisible(),"reference error")
+          expect(#s.trace==0,"warnings")
+          end)
+          run("Direct Z comes back during reference scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.noZ=false
+          step(90,-.1,0,.1,.2)
+          expect(not s.pin and s.tracking and beam:IsVisible() and beam.y<500,"wrong projected height")
+          finish()
+          end)
+          run("Change zone during reference scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.zone=1446
+          step(30)
+          expect(not s.pin and not s.wp and not beam:IsVisible(),"reference not cleared on leaving zone")
+          end)
+          run("No XY but map available during scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.noUnit=true
+          step(90,-.1,0,0,.2)
+          expect(not s.pin and s.tracking and beam:IsVisible(),"missing XY")
+          s.noUnit=false;finish()
+          end)
+          run("Route change during reference scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.x=.639500737+5/s.w
+          step(90)
+          expect(s.wp and math.abs(s.wp.position.x-.611817360)<.00001 and title.text:match("2/9") and beam:IsVisible(),"did not advance")
+          finish()
+          end)
+          run("Regeneration during reference scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          finish()
+          end)
+          run("Death during reference scan",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.dead=true
+          step(15)
+          expect(not beam:IsVisible() and not s.pin,"beam not hidden or reference left up")
+          s.dead=false;step(100)
+          expect(beam:IsVisible(),"beam not resumed")
+          finish()
+          end)
+          run("Longer player motion without Z",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.speed=5
+          step(180,-.09,0,.04,.3)
+          expect(beam:IsVisible() and beam.y<510 and math.abs(beam.x-s.camX)<3,"stale height")
+          finish()
+          end)
+          run("Failed user tracking restoration while exiting combat",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.lockTrack=true
+          step(20)
+          s.lockTrack=false
+          finish()
+          end)
+          run("Continuous Z without unit position after combat",function()
+          s.noZ=true;start();combat(true)
+          for i=1,120 do step(1);if s.pin then break end end
+          expect(s.pin,"fixture")
+
+          s.noUnit=true
+          step(90,-.1,0,0,.2)
+          combat(false);step(120,-.1,0,0,.2)
+          expect(#s.trace==0,"repeated error after combat")
+          end)
+          LUA
+          lua5.1 paneltest.lua Progress.lua esES
+          lua5.1 paneltest.lua Progress.lua enUS
+          lua5.1 beamtest.lua TurnIn.lua
           python3 - <<'PY'
-          import zipfile,re,subprocess,hashlib
-          for mod in ['RASPUI_TigerGang','RASPUI']:
-              file=mod+'.zip'
-              with zipfile.ZipFile('src/'+file) as z:
+          from pathlib import Path
+          import re,subprocess,zipfile
+          for mod in ("RASPUI_TigerGang","RASPUI"):
+              archive=mod+".zip"
+              with zipfile.ZipFile("src/"+archive) as z:
                   assert z.testzip() is None
-                  before={k:z.read(k) for k in z.namelist()}
+                  before={i:z.read(i) for i in z.namelist()}
               after=before.copy()
-              toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.47',before[toc])
+              toc=mod+"/"+mod+".toc"
+              after[toc],n=re.subn(rb"(?m)^## Version: 2\.0\.47(?=\r?$)",b"## Version: 2.0.48",before[toc])
               assert n==1
-              if mod=='RASPUI_TigerGang':
-                  k=mod+'/Progress.lua'
-                  assert hashlib.sha256(before[k]).hexdigest()=='d495d466522aa85ac57d3f5e7df9ee6d177e37cfd76afdf2a7f8da78e131e776'
-                  assert hashlib.sha256(before[mod+'/TurnIn.lua']).hexdigest()=='fdb94843dde586683c962aa13c93cada877a0e4fb0670187ab4ad6b641af4c79'
-                  assert all(mod+'/'+icon+'.tga' in before for icon in ('Bolt','Paw'))
-                  exec(compile(open('editpanel.py').read(),'editpanel.py','exec'))
-
-                  after[k]=s.encode()
-                  assert hashlib.sha256(after[k]).hexdigest()=='38a227e023f93de9fece8750e7c00ee01e9382a10d7b9d7a4699aaed78e7bbbf'
-                  assert {name for name in before if after[name]!=before[name]}=={k,toc}
-                  Path('Progress.lua').write_bytes(after[k])
-                  subprocess.run(['lua5.1','paneltest.lua','Progress.lua'],check=True)
-              for k,v in after.items():
-                  if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
-              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
-                  for k,v in after.items(): z.writestr(k,v)
-              with zipfile.ZipFile(file) as z:
+              changes={toc}
+              if mod=="RASPUI_TigerGang":
+                  for f in ("Progress.lua","TurnIn.lua"):
+                      path=mod+"/"+f
+                      after[path]=Path(f).read_bytes()
+                      changes.add(path)
+                  key=mod+"/TurnIn.lua"
+                  def points(s):
+                      return s.split(b"local inbound={",1)[1].split(b"local hud=",1)[0]
+                  assert points(before[key])==points(after[key]) and points(after[key]).count(b"{0.")==18
+              assert {k for k in before if before[k]!=after[k]}==changes
+              for k,data in after.items():
+                  if k.endswith(".lua"): subprocess.run(["luac5.1","-p","-"],input=data,check=True)
+              with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as z:
+                  for k,data in after.items(): z.writestr(k,data)
+              with zipfile.ZipFile(archive) as z:
                   assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+              print("PASS",archive,sorted(changes))
           PY
-      - name: Publicar para el Updater y comparar descargas
+      - name: Publicar para el Updater y verificar ambas descargas
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          tag=addon-v2.0.47
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.47" --notes "El rayo y la huella se dibujan independientemente de la fuente en Winterspring. Si los datos de grupo no están disponibles o la lista está desactivada, se muestra el progreso personal. Se conserva la guía 3D de la 2.0.46. Núcleo solo versión."
+          set -euo pipefail
+          tag=addon-v2.0.48
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.48" --notes "El panel muestra nombre y apellido. Un clic izquierdo sobre el nombre comparte los dos contadores solo en el grupo, sin desplegar otra fila. El haz de Rivern actualiza posición y desnivel en combate según las lecturas disponibles. Se conservan los 18 puntos. Verificado en simulación Lua 5.1, pendiente de prueba en WoW Forever. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
-          for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
-
+          for n in RASPUI RASPUI_TigerGang; do
+            cmp "$n.zip" "checked/$n.zip"
+            unzip -tq "checked/$n.zip"
+            unzip -p "checked/$n.zip" "$n/$n.toc" | grep -F '## Version: 2.0.48'
+          done
