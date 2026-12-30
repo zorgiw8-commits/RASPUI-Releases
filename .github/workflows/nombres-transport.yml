@@ -1,0 +1,29 @@
+name: Comprobar serialización de identidad
+on:
+  push:
+    paths: ['.github/workflows/nombres-transport.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          gh release download addon-v2.0.49 -p RASPUI.zip
+          gh release download addon-v2.0.49 -p RASPUI_TigerGang.zip
+          gh release download addon-v2.0.34 -p RASPUI_Rutas.zip
+          gh release download addon-v2.0.0-beta1.23 -p RASPUI_Alterac.zip
+          gh release download addon-v2.0.0-beta1.21 -p RASPUI_Mail.zip
+          gh release download addon-v2.0.0-beta1.15 -p RASPUI_BiS.zip
+          for f in *.zip; do unzip -qo "$f"; done
+          head -141 RASPUI_Rutas/Winterfall.lua
+          head -54 RASPUI_Mail/Mail/Core.lua
+          sed -n '29,65p' RASPUI_Alterac/Alterac.lua
+          sed -n '150,183p' RASPUI/Data.lua
+          sed -n '46,85p' RASPUI_TigerGang/EkoArrow.lua
+          grep -nE 'name|Name|realm|[.]who' RASPUI_TigerGang/{Progress,CraySync}.lua | head -55
+          grep -H Version */*.toc
