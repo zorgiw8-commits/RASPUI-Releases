@@ -1,0 +1,261 @@
+name: Rutas 1.87 marcador del recurso activo
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas187.yml']
+permissions:
+  contents: write
+jobs:
+  rutas:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Preparar y probar el marcador
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.73 -p RASPUI_Rutas.zip
+          gh release download addon-v2.0.0-beta1.86 -p RASPUI_GPS.zip
+          unzip -q RASPUI_Rutas.zip
+          rm RASPUI_Rutas.zip
+          unzip -jq RASPUI_GPS.zip '*/Ring.tga' '*/Ray.tga' -d RASPUI_Rutas
+          cd RASPUI_Rutas
+          cat > ResourceBeam.lua <<'LUA'
+          local folder,N=...
+          if N.conflict then return end
+          local M,S,V=C_Map,C_SuperTrack,C_Navigation
+          local frame=CreateFrame("Frame",nil,UIParent)
+          frame:SetSize(1,1)
+          frame:EnableMouse(false)
+          frame:SetFrameStrata("HIGH")
+          frame:Hide()
+          local function art(file,w,h,y)
+           local t=frame:CreateTexture(nil,"ARTWORK")
+           t:SetTexture("Interface\\AddOns\\"..folder.."\\"..file..".tga")
+           t:SetSize(w,h)
+           t:SetPoint("CENTER",frame,"CENTER",0,y)
+           t:SetBlendMode("ADD")
+           return t
+          end
+          art("Ring",88,26,0)
+          art("Ray",72,190,95):SetVertexColor(1,.72,.28,.46)
+          art("Ray",40,190,95)
+          local core=frame:CreateTexture(nil,"OVERLAY")
+          core:SetSize(3,190)
+          core:SetPoint("BOTTOM",frame,"CENTER")
+          core:SetColorTexture(1,.83,.34,.92)
+          local tag=CreateFrame("Frame",nil,frame)
+          tag:SetClampedToScreen(true)
+          tag:SetSize(210,42)
+          tag:EnableMouse(false)
+          local bg=tag:CreateTexture(nil,"BACKGROUND")
+          bg:SetAllPoints()
+          bg:SetColorTexture(.056,.061,.071,.94)
+          local edge=tag:CreateTexture(nil,"BORDER")
+          edge:SetPoint("TOPLEFT")
+          edge:SetPoint("TOPRIGHT")
+          edge:SetHeight(1)
+          edge:SetColorTexture(.93,.67,.39,1)
+          local function label(y,size)
+           local t=tag:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+           t:SetPoint("TOP",0,y)
+           local w=RASPUIShared and RASPUIShared.widgets
+           if w and w.font then pcall(w.font,t,size) end
+           return t
+          end
+          local name=label(-5,14)
+          local yards=label(-23,12)
+          yards:SetTextColor(.93,.67,.39)
+          local herb,mine,owned,active
+          local function sample(old,f,id,x,y,d,title)
+           if not id or not x or not y or not d or not title or x<0 or y<0 or x>100 or y>100 then return end
+           x,y=x/100,y/100
+           if not old or old.id~=id or old.x~=x or old.y~=y or old.title~=title then
+            old={f=f,id=id,x=x,y=y,title=title}
+           end
+           old.time=GetTime()
+           old.d=d
+           old.arrived=d<=3 or (old.arrived and d<=5)
+           return old
+          end
+          function N.HerbBeam(f,id,q,d,title)
+           herb=sample(herb,f,id,q[1],q[2],d,title)
+          end
+          function N.OreBeam(f,x,y,d,skip)
+           if skip then mine=nil return end
+           local c=N.Core
+           local z=c.ActiveZone()
+           local title=z=="badlands" and "Mithril" or (c.IsCopperZone(z) and "Copper" or "Rich Thorium")
+           mine=sample(mine,f,M.GetBestMapForUnit("player"),x,y,d,title)
+          end
+          function N.StopOreBeam(f)
+           if mine and mine.f==f then mine=nil end
+          end
+          local function matches(p,t)
+           if not p or not t or p.uiMapID~=t.id or not p.position then return false end
+           local x,y=p.position.x,p.position.y
+           if not x or not y then x,y=p.position:GetXY() end
+           return x and y and math.abs(x-t.x)<.0005 and math.abs(y-t.y)<.0005
+          end
+          local function release()
+           frame:Hide()
+           active=nil
+           if not owned then return end
+           if not matches(M.GetUserWaypoint(),owned) then owned=nil return end
+           if InCombatLockdown() then return end
+           M.ClearUserWaypoint()
+           owned.placed=nil
+           owned=nil
+          end
+          local function live(t)
+           return t and t.f:IsVisible() and GetTime()-t.time<1.6
+          end
+          local function tick()
+           local t=live(herb) and herb or (live(mine) and mine)
+           if not t or t.d>100 or t.arrived or M.GetBestMapForUnit("player")~=t.id then release() return end
+           if active~=t then release() end
+           local p=M.GetUserWaypoint()
+           if owned and not matches(p,owned) then owned=nil frame:Hide() end
+           if not owned then
+            if p or InCombatLockdown() or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(t.id)) then return end
+            if t.placed and GetTime()-t.placed<1 then return end
+            t.placed=GetTime()
+            M.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(t.id,t.x,t.y))
+            if not matches(M.GetUserWaypoint(),t) then return end
+            active,owned=t,t
+            t.nextTry=0
+            name:SetText(t.title)
+            tag:SetWidth(math.max(132,(name:GetStringWidth() or 0)+28))
+           end
+           if owned~=t then frame:Hide() return end
+           if not S.IsSuperTrackingUserWaypoint() then
+            frame:Hide()
+            if not InCombatLockdown() and GetTime()>=t.nextTry then
+             t.nextTry=GetTime()+.4
+             S.SetSuperTrackedUserWaypoint(true)
+            end
+            return
+           end
+           local nav=V.GetFrame()
+           if not nav or (V.WasClampedToScreen and V.WasClampedToScreen()) then frame:Hide() return end
+           local x,y=nav:GetCenter()
+           if not x or not y or (x==0 and y==0) then frame:Hide() return end
+           local scale=nav:GetEffectiveScale()/UIParent:GetEffectiveScale()
+           x,y=x*scale,y*scale
+           frame:ClearAllPoints()
+           frame:SetPoint("CENTER",UIParent,"BOTTOMLEFT",x,y)
+           tag:ClearAllPoints()
+           if UIParent:GetHeight()-y<238 then tag:SetPoint("TOP",frame,"CENTER",0,-16)
+           else tag:SetPoint("BOTTOM",frame,"CENTER",0,190) end
+           yards:SetText(math.floor(t.d+.5).." yd")
+           frame:Show()
+          end
+          local driver=CreateFrame("Frame")
+          local elapsed=0
+          driver:SetScript("OnUpdate",function(_,dt)
+           if not herb and not mine and not owned then return end
+           elapsed=elapsed+dt
+           if elapsed<.035 then return end
+           elapsed=0
+           if not pcall(tick) then frame:Hide() end
+          end)
+          driver:RegisterEvent("PLAYER_LOGOUT")
+          driver:RegisterEvent("PLAYER_LEAVING_WORLD")
+          driver:SetScript("OnEvent",function() herb,mine=nil,nil pcall(release) end)
+          LUA
+          python3 - <<'PY'
+          from pathlib import Path
+          def edit(file,a,b):
+           p=Path(file+'.lua')
+           s=p.read_text()
+           assert s.count(a)==1,(file,a)
+           p.write_text(s.replace(a,b))
+          a='hud:Show();arrow:SetRotation(angle);arrow:SetVertexColor(.93,.67,.39)'
+          edit('Herbs',a,a+'\n pcall(NS.HerbBeam,hud,map().id,route[idx],d,herbs[kind])')
+          edit('Interface','function Skin.NavTravel(frame,arrow,dial,detail,mode,distance,x,y)','function Skin.NavTravel(frame,arrow,dial,detail,mode,distance,x,y,skipBeam)\n  pcall(NS.OreBeam,frame,x,y,distance,skipBeam)')
+          for method in ['NavWait','NavCombat']:
+           a='function Skin.'+method+'(frame,arrow,dial,detail,mode)'
+           edit('Interface',a,a+'\n  NS.StopOreBeam(frame)')
+          def skip(file,coords,condition):
+           a='Skin.NavTravel(frame,arrow,dial,detail,mode,'+coords+')'
+           edit(file,a,a[:-1]+','+condition+')')
+          skip('Navigation','distance,waypoint.x,waypoint.y','target.returning or target.preposition or (target.corridor and #ActiveRefs(target.check)==0)')
+          skip('UngoroNavigation','d,q.x,q.y','current.kind=="start" or q.climb')
+          a='Skin.NavTravel(frame,arrow,dial,detail,mode,d,p.x,p.y)'
+          p=Path('AzNavigation.lua')
+          s=p.read_text()
+          assert s.count(a)==2
+          p.write_text(s.replace(a,a[:-1]+',current.kind=="via" or current.kind=="orange_wall")',1))
+          p=Path('RASPUI_Rutas.toc')
+          s=p.read_text()
+          assert 'beta1.73' in s
+          p.write_text(s.replace('beta1.73','beta1.87').replace('Interface.lua','ResourceBeam.lua\nInterface.lua'))
+          
+          PY
+          cat > ../test.lua <<'TEST'
+          local frames,labels={},{}
+          local function obj()
+           local o={visible=true}
+           function o:CreateTexture()return obj()end
+           function o:CreateFontString()local f=obj() labels[#labels+1]=f return f end
+           function o:SetText(t)self.text=t end
+           function o:GetStringWidth()return 100 end
+           function o:Hide()self.visible=false end
+           function o:Show()self.visible=true end
+           function o:IsVisible()return self.visible end
+           function o:SetScript(k,fn)self[k]=fn end
+           function o:GetEffectiveScale()return 1 end
+           function o:GetCenter()return 500,400 end
+           function o:GetHeight()return 1080 end
+           return setmetatable(o,{__index=function()return function()end end})
+          end
+          function CreateFrame()local o=obj() frames[#frames+1]=o return o end
+          UIParent=obj()
+          local tm,pin,tracked,combat=10,nil,false,false
+          function GetTime()return tm end
+          function InCombatLockdown()return combat end
+          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={x=x,y=y}}end}
+          C_Map={GetBestMapForUnit=function()return 1 end,GetUserWaypoint=function()return pin end,SetUserWaypoint=function(p)pin=p end,ClearUserWaypoint=function()pin=nil tracked=false end}
+          C_SuperTrack={IsSuperTrackingUserWaypoint=function()return tracked end,SetSuperTrackedUserWaypoint=function()tracked=true end}
+          C_Navigation={GetFrame=obj,WasClampedToScreen=function()return false end}
+          local N={Core={ActiveZone=function()return 'badlands' end,IsCopperZone=function()return false end}}
+          assert(loadfile("ResourceBeam.lua"))("RASPUI_Rutas",N)
+          local b,h,m=frames[1],obj(),obj()
+          local function tick()
+           for i=1,2 do tm=tm+.05 frames[3]:OnUpdate(.05) end
+          end
+          local function herb(d,x)
+           N.HerbBeam(h,1,{x or 50,40},d,"Dreamfoil")
+           tick()
+          end
+          herb(101) assert(not b.visible and not pin)
+          herb(100) assert(b.visible and pin.position.x==.5 and labels[1].text=="Dreamfoil" and labels[2].text=="100 yd")
+          herb(3) assert(not b.visible and not pin)
+          herb(4) assert(not b.visible)
+          herb(6) assert(b.visible)
+          herb(20,65) assert(b.visible and pin.position.x==.65)
+          herb(101) assert(not b.visible and not pin)
+          h:Hide()
+          N.OreBeam(m,15,20,60,false) tick() assert(b.visible and labels[1].text=="Mithril")
+          N.OreBeam(m,25,40,50,true) tick() assert(not b.visible and not pin)
+          local external=UiMapPoint.CreateFromCoordinates(1,.8,.2)
+          pin=external
+          N.OreBeam(m,25,40,55,false) tick() assert(pin==external and not b.visible)
+          pin=nil tick() assert(b.visible)
+          m:Hide() tick() assert(not b.visible and not pin)
+          print("PASS single node, 101/100/3/4/6 yards, change, professions, transit, manual GPS, stop")
+          TEST
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          for f in ResourceBeam.lua Interface.lua Navigation.lua AzNavigation.lua UngoroNavigation.lua Herbs.lua; do luac5.1 -p "$f"; done
+          lua5.1 ../test.lua
+          cd ..
+          zip -qr RASPUI_Rutas.zip RASPUI_Rutas
+          unzip -tq RASPUI_Rutas.zip
+      - name: Publicar y comparar
+        run: |
+          set -eu
+          tag=addon-v2.0.0-beta1.87
+          gh release create "$tag" RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "Rutas 1.87 · Haz del recurso activo" --notes "Un haz para el objetivo de minería o herboristería, con recurso posible y distancia. Se oculta a más de 100 yd y al llegar a 3 yd. Prioridad al destino manual. Verificado en simulación."
+          gh release download "$tag" -p RASPUI_Rutas.zip -D checked
+          cmp RASPUI_Rutas.zip checked/RASPUI_Rutas.zip
