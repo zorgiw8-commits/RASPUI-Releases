@@ -1,0 +1,312 @@
+name: Updater 1.4.38 y Fog
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fog2031.yml']
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+          
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          python packages/beta1.36/updater.py updater
+          if($LASTEXITCODE){throw 'Mining'}
+          python packages/beta1.38/rename.py updater
+          if($LASTEXITCODE){throw 'Rename'}
+          python packages/beta1.44/updater.py
+          if($LASTEXITCODE){throw 'Gather'}
+          python packages/beta1.46/updater.py
+          if($LASTEXITCODE){throw 'Crusader'}
+          python packages/updater-1.4.30/tray.py
+          if($LASTEXITCODE){throw 'Tray'}
+          python packages/updater-1.4.31/catalog.py
+          if($LASTEXITCODE){throw 'Pagination'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.32'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          python packages/updater-1.4.32/portable.py
+          if($LASTEXITCODE){throw 'Portable patch'}
+          python packages/vuelos170/patch.py
+          if($LASTEXITCODE){throw 'Vuelos'}
+          python packages/gps173/patchnav.py
+          if($LASTEXITCODE){throw 'GPS'}
+          @'
+          from pathlib import Path
+          for name in ['setup1424.nsi','smoke1424.ps1','v1423/RASPUI-Updater.ps1','TrayTest.ps1','v1423/Engine/releases.cjs']:
+              p=Path(name)
+              s=p.read_bytes().replace(b'1.4.36',b'1.4.38')
+              if name.endswith('.cjs'):
+                  old=b'if(pieces.RASPUI && Object.keys(pieces).length>1){'
+                  assert s.count(old)==1
+                  s=s.replace(old,b"if((pieces.RASPUI && Object.keys(pieces).length>1) || (tag.startsWith('addon-v') && pieces.RASPUI_GPS && Object.keys(pieces).length===1)){")
+                  s=s.replace(b'if(addon){',b'if(addon && !addon.pieces.RASPUI)addon=null; if(addon){',1)
+                  assert b'!addon.pieces.RASPUI)addon=null' in s
+              if name.endswith('.ps1'):
+                  s=s.replace(b'Count -ne 19',b'Count -ne 20 -or !$script:rows.RASPUI_Fog').replace(b'Top -ne -168',b'Top -ne -196')
+              if name.endswith('Updater.ps1'):
+                  assert b" GPS='GPS|" in s
+                  s=s.replace(b" GPS='GPS|",b" Fog='Fog|Niebla normal o reducida'\n GPS='GPS|")
+                  s=s.replace(b'$catalog=[ordered]@{',b"$ruiRowIcons['Fog']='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'\n$catalog=[ordered]@{")
+              p.write_bytes(s)
+          import json
+          p=Path('v1423/Engine/modules.json')
+          d=json.loads(p.read_text())
+          d['RASPUI_Fog']='Fog'
+          p.write_text(json.dumps(d))
+          '@ | python -
+          if($LASTEXITCODE){throw 'GPS catalog'}
+          $url='https://nodejs.org/dist/latest-v24.x'
+          $manifest=(Invoke-WebRequest "$url/SHASUMS256.txt" -UseBasicParsing).Content
+          if($manifest -is [byte[]]){$manifest=[Text.Encoding]::UTF8.GetString($manifest)}
+          if($manifest -notmatch '(?m)^([a-f0-9]{64})\s+(node-v24\.\d+\.\d+-win-x64\.zip)\s*$'){throw 'Node manifest'}
+          $hash=$Matches[1];$zip=$Matches[2]
+          Invoke-WebRequest "$url/$zip" -OutFile node.zip -UseBasicParsing
+          if((Get-FileHash node.zip).Hash -ne $hash){throw 'Node SHA256'}
+          7z e -y -oportable node.zip "$($zip.Substring(0,$zip.Length-4))/node.exe" "$($zip.Substring(0,$zip.Length-4))/LICENSE" | Out-Null
+          if($LASTEXITCODE){throw 'Node extract'}
+          $sig=Get-AuthenticodeSignature portable/node.exe
+          if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation'){throw "Node signature $($sig.Status) $($sig.SignerCertificate.Subject)"}
+          Copy-Item portable/node.exe v1423/Engine/node.exe
+          Copy-Item portable/LICENSE v1423/Engine/NODE-LICENSE.txt
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.38.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
+          if($LASTEXITCODE){throw 'Catalog name'}
+          Add-Type -AssemblyName System.Drawing
+          $icons=Get-Content -Raw packages/gps173/icons.json | ConvertFrom-Json
+          $src=Get-Content -Raw verify/RASPUI-Updater.ps1
+          $seen=@{}
+          foreach($key in 'Rutas','Gather','Crusader','Vuelos','GPS'){
+            $data=$icons.$key
+            if(!$src.Contains("`$ruiRowIcons['$key']='$data'") -or $seen.ContainsKey($data)){throw "Icon $key"}
+            $seen[$data]=$true
+            $ms=[IO.MemoryStream]::new([Convert]::FromBase64String($data))
+            $bmp=[Drawing.Bitmap]::new($ms)
+            if($bmp.Width -ne 56 -or $bmp.Height -ne 56){throw $key}
+            $bmp.Dispose()
+            $ms.Dispose()
+          }
+          Write-Host "PASS five distinct icons"
+          Copy-Item TrayTest.ps1 verify/TrayTest.ps1
+          powershell.exe -NoProfile -STA -File ./verify/TrayTest.ps1
+          if($LASTEXITCODE){throw 'Tray test'}
+          & ./smoke1424.ps1
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Fog!=='Fog')throw Error('GPS')"
+          if($LASTEXITCODE){throw "Catalog install"}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.38
+          path: |
+            RASPUI_Updater_Setup_v1.4.38.exe
+            *.png
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: RASPUI-1.4.38
+      - name: Verificar Fog y distribuir
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          exe=RASPUI_Updater_Setup_v1.4.38.exe
+          7z x -y -overify "$exe" 'Engine/*' >/dev/null
+          mkdir -p RASPUI_Fog fixture/Interface/AddOns
+          cat > RASPUI_Fog/Fog.lua <<'LUA'
+          local addon=...
+          local S=RASPUIShared
+          local W=S.widgets
+          local C=C_CVar or {}
+          local get,set,info=C.GetCVar or GetCVar,C.SetCVar or SetCVar,C.GetCVarInfo or GetCVarInfo
+          local keys={"volumeFog","volumeFogLevel"}
+          local db,panel,status,normal,reduced
+          local function secret(v) return issecretvalue and issecretvalue(v) end
+          local function read(k)
+              local ok,v=pcall(get,k)
+              if not ok or secret(v) or not tonumber(v) then return end
+              if not info then return tonumber(v),nil,false end
+              local good,_,default,_,_,locked,secure,ro=pcall(info,k)
+              if not good or secret(default) or secret(locked) or secret(secure) or secret(ro) then
+                  return tonumber(v),nil,false
+              end
+              return tonumber(v),tonumber(default),not (locked or secure or ro)
+          end
+          local function quality(v)
+              return type(v)=="number" and v>=1 and v<=4 and v%1==0 and v
+          end
+          local function target(i,low,current,default)
+              if low then return 0 end
+              if i==1 then return 1 end
+              return quality(current) or quality(db.quality) or quality(default) or 3
+          end
+          local function draw(message)
+              if not panel then return end
+              local n,z=0,0
+              for _,k in ipairs(keys) do
+                  local v,_,allowed=read(k)
+                  if allowed then n=n+1 if v==0 then z=z+1 end end
+              end
+              normal.caption:SetText(n>0 and z==0 and "|cff57dbcbNormal|r" or "Normal")
+              reduced.caption:SetText(n>0 and n==z and "|cff57dbcbReducida|r" or "Reducida")
+              status:SetText(message or (n==0 and "El cliente bloquea ambos ajustes." or
+                  n==1 and "Solo hay un ajuste disponible." or "Puede quedar algo de niebla."))
+          end
+          local function apply(low)
+              if InCombatLockdown() then draw("Cambia la niebla fuera de combate.") return end
+              local count,fail=0,false
+              local previous=read(keys[2])
+              if low and quality(previous) then db.quality=previous end
+              for i,k in ipairs(keys) do
+                  local v,default,allowed=read(k)
+                  if allowed then
+                      local wanted=target(i,low,v,default)
+                      count=count+1
+                      if v~=wanted then
+                          local ok,result=pcall(set,k,tostring(wanted))
+                          if not ok or result==false or read(k)~=wanted then fail=true end
+                      end
+                  end
+              end
+              if count>0 and not fail then db.low=low end
+              draw(fail and "El cliente rechazó parte del cambio." or nil)
+          end
+          function S.openFog()
+              if not panel then
+                  panel=S.window("RASPUIFogOptions","Fog",390,175)
+                  W.text(panel,18,61,340,"Niebla volumétrica",15,true)
+                  normal=W.button(panel,18,89,170,"Normal",function() apply(false) end)
+                  reduced=W.button(panel,202,89,170,"Reducida",function() apply(true) end)
+                  status=W.text(panel,18,130,356,"",13)
+              end
+              draw()
+              panel:Show()
+          end
+          local events=CreateFrame("Frame")
+          events:RegisterEvent("ADDON_LOADED")
+          events:SetScript("OnEvent",function(self,event,name)
+              if event=="ADDON_LOADED" then
+                  if name~=addon then return end
+                  self:UnregisterEvent(event)
+                  if type(RASPUIFogDB)~="table" then RASPUIFogDB={} end
+                  db=RASPUIFogDB
+                  if S.cfg.active.Fog==nil then S.cfg.active.Fog=true S.live.Fog=true end
+                  table.insert(S.modules,{"Fog","Fog","Niebla normal o reducida","",nil,nil,"Spell_Frost_MistOfFrost"})
+                  if S.enabled("Fog") and db.low==true then self:RegisterEvent("PLAYER_LOGIN") end
+              else
+                  self:UnregisterEvent(event)
+                  if InCombatLockdown() then self:RegisterEvent("PLAYER_REGEN_ENABLED") else apply(true) end
+              end
+          end)
+          LUA
+          cat > RASPUI_Fog/RASPUI_Fog.toc <<'TOC'
+          ## Interface: 16001, 16002
+          ## Title: RASPUI - Fog
+          ## Notes: Niebla normal o reducida con ajustes nativos
+          ## IconTexture: Interface\Icons\Spell_Frost_MistOfFrost
+          ## Dependencies: RASPUI
+          ## SavedVariables: RASPUIFogDB
+          ## Version: 2.0.31
+          Fog.lua
+          TOC
+          cat > fogtest.lua <<'TEST'
+          local values,locked,clicks,writes,combat={volumeFog=1,volumeFogLevel=4},{},{},0,false
+          local e={}
+          function e:RegisterEvent(k) self[k]=true end
+          function e:UnregisterEvent(k) self[k]=nil end
+          function e:SetScript(_,fn) self.call=fn end
+          function CreateFrame() return e end
+          function GetCVar(k) return tostring(values[k]) end
+          function GetCVarInfo(k) return GetCVar(k),"2",false,false,locked[k],false,false end
+          function SetCVar(k,v) assert(not combat and not locked[k] and values[k]) writes=writes+1 values[k]=tonumber(v) end
+          function InCombatLockdown() return combat end
+          local o={SetText=function() end,Show=function() end}
+          local S={widgets={button=function(_,_,_,_,s,fn) clicks[s]=fn return {caption=o} end,text=function() return o end},window=function()return o end,modules={},cfg={active={}},live={},enabled=function()return true end}
+          RASPUIShared=S
+          local function login()
+           dofilex=assert(loadfile("RASPUI_Fog/Fog.lua"))
+           dofilex("RASPUI_Fog")
+           e:call("ADDON_LOADED","RASPUI_Fog")
+           if e.PLAYER_LOGIN then e:call("PLAYER_LOGIN") end
+           S.openFog()
+          end
+          login() assert(writes==0)
+          clicks.Reducida() assert(values.volumeFog==0 and values.volumeFogLevel==0 and writes==2)
+          clicks.Reducida() assert(writes==2)
+          combat=true clicks.Normal() assert(writes==2)
+          combat=false clicks.Normal() assert(values.volumeFogLevel==4 and values.volumeFog==1)
+          locked.volumeFog=true clicks.Reducida() assert(values.volumeFog==1 and values.volumeFogLevel==0)
+          values.volumeFogLevel=2 combat=true login() assert(e.PLAYER_REGEN_ENABLED and values.volumeFogLevel==2)
+          combat=false e:call("PLAYER_REGEN_ENABLED") assert(values.volumeFogLevel==0)
+          locked.volumeFogLevel=true clicks.Normal() assert(values.volumeFogLevel==0)
+          print("PASS")
+          TEST
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y lua5.1 >/dev/null
+          lua5.1 fogtest.lua
+          gh release download addon-v2.0.30 -p RASPUI.zip -D prior
+          unzip -q prior/RASPUI.zip
+          grep -q 'S.modules=entries' RASPUI/Hub.lua
+          sed -i 's/^## Version:.*/## Version: 2.0.31/' RASPUI/RASPUI.toc
+          for n in RASPUI RASPUI_Fog; do zip -qr "$n.zip" "$n"; unzip -tq "$n.zip"; done
+          gh release create addon-v2.0.31 RASPUI.zip RASPUI_Fog.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Fog 2.0.31" --notes "Fog opcional. Normal y Reducida usan los controles nativos disponibles. Sin eliminación experimental. Puede quedar niebla."
+          gh release download addon-v2.0.31 -p RASPUI_Fog.zip -p RASPUI.zip -D checked
+          for n in RASPUI RASPUI_Fog;do cmp "$n.zip" "checked/$n.zip"; unzip -q "$n.zip" -d fixture/Interface/AddOns; done
+          sed -i 's/2.0.31/2.0.30/g' fixture/Interface/AddOns/RASPUI_Fog/RASPUI_Fog.toc
+          node <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),assert=require('assert'),path=require('path')
+          ;(async()=>{
+            const dir=path.resolve('fixture/Interface/AddOns')
+            for(let i=0;i<10;i++){
+              const c=(await rel.check()).addon
+              if(c.pieces.RASPUI_Fog?.version==='v2.0.31'){
+                await rel.autoUpdate(c,dir,console.log)
+                assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
+                return
+              }
+              await new Promise(r=>setTimeout(r,7000))
+            }
+            throw Error('Fog catalog')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          JS
+          diff -qr RASPUI_Fog fixture/Interface/AddOns/RASPUI_Fog
+          gh release create updater-v1.4.38 "$exe" --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.38" --notes "Añade Fog al catálogo con icono independiente."
+          gh release download updater-v1.4.38 -p "$exe" -D checked
+          cmp "$exe" "checked/$exe"
