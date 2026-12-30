@@ -1,4 +1,4 @@
-name: TigerGang 2.0.43 reloj activo de ronda
+name: TigerGang 2.0.44 contadores individuales
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.42
+          test "$tag" = addon-v2.0.43
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.42
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.42; fi
+            v=2.0.43
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.43; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,16 +44,122 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.43',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.44',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
+                  k=mod+'/Progress.lua'
+                  s=before[k].decode()
+                  stats=re.search(r'local stats=(RASPU\w+QuestStarts)',s).group(1)
+                  a=s.index('local function soloPanel()')
+                  b=s.index('local function tick()',a)
+                  solo=s[a:b]
+                  assert solo.count('publish(')==2
+                  solo=solo.replace('publish(','showSolo(')
+                  solo=solo[:solo.index('    local start=(')]+solo[solo.index('    local base='):]
+                  solo=solo.replace('if a~=nil then return a end','if a then return true end').replace('if i then return i>0 end','if i and i>0 then return true end;return a')
+                  solo=solo.replace('text:SetFont(font or S.bold,18,"OUTLINE")','if not text:SetFont(font or S.bold,18,"OUTLINE") and STANDARD_TEXT_FONT then text:SetFont(STANDARD_TEXT_FONT,18,"OUTLINE") end')
+                  s=s[:a]+"""local function showSolo(value)
+                      if not state.soloPoints and frame.GetNumPoints then
+                          state.soloPoints={}
+                          for i=1,(frame:GetNumPoints() or 0) do state.soloPoints[i]={frame:GetPoint(i)} end
+                      end
+                      frame:ClearAllPoints()
+                      local bar=T.soloRepAnchor
+                      if bar and bar:IsShown() then frame:SetPoint("TOP",bar,"TOP",0,-64)
+                      else frame:SetPoint("TOP",UIParent,"TOP",0,-110) end
+                      text:SetText(value)
+                      text:Show()
+                      frame:SetHeight(math.max(26,(text:GetStringHeight() or 18)+12))
+                      frame:Show()
+                  end
+                  """+solo+s[b:]
+                  old='not IsInGroup() and not IsInRaid() and cfg.partyProgress and T.inWinter()'
+                  assert s.count(old)==1
+                  s=s.replace(old,'not IsInGroup() and not IsInRaid() and T.inWinter()')
+                  assert 'if state.solo then text:SetFont' in s
+                  s=s.replace('if state.solo then text:SetFont','''if state.solo then
+                          if state.soloPoints and #state.soloPoints>0 then
+                              frame:ClearAllPoints()
+                              for _,p in ipairs(state.soloPoints) do frame:SetPoint(unpack(p)) end
+                          end
+                          text:SetFont''')
+                  after[k]=s.encode()
+                  test=r"""local cfg={partyProgress=false,announceVillage=true,announceDone=true}
+                  local winter,group,raid,on,done,giants=true,false,false,true,false,false
+                  local T={cfg=cfg,inWinter=function()return winter end,say=function()error(RASPUIShared.tigerGang.progressError)end,className=function(_,n)return "|cffffff00"..n.."|r" end}
+                  RASPUIShared={tigerGang=T,locale="esES"}
+                  DBNAME={[5201]=900,best=80}
+                  function GetServerTime()return 1000 end
+                  GetTime=GetServerTime
+                  function IsInGroup()return group end
+                  function IsInRaid()return raid end
+                  function UnitName()return "Test" end
+                  local shown,txt=false,""
+                  local f=setmetatable({Hide=function()shown=false end,Show=function()shown=true end,IsShown=function()return shown end,SetText=function(_,s)txt=s end,GetStringHeight=function()return 40 end},{__index=function()return function()end end})
+                  local cells={}
+                  f.CreateFontString=function()
+                   local v=setmetatable({GetStringHeight=f.GetStringHeight,SetText=function(v,s)v.value=s;if v==cells[1] then txt=s end end,SetPoint=function(t,_,_,_,x,y)t.x=x;t.y=y end},{__index=function()return function()end end})
+                   cells[#cells+1]=v;return v
+                  end
+                  local buttons={}
+                  function CreateFrame(kind)
+                   if kind~="Button" then return f end
+                   local b=setmetatable({SetScript=function(t,k,v)t[k]=v end},getmetatable(f))
+                   buttons[#buttons+1]=b;return b
+                  end
+                  C_Timer={NewTicker=function(_,fn)T.run=fn end}
+                  C_QuestLog={IsOnQuest=function(id)if id==5201 then return on end return giants end,IsComplete=function()return done end,GetQuestObjectives=function()return {{text="Shaman 2/5"},{text="Ursa 4/5"}} end}
+                  local function loadPanel()
+                  """ .replace('DBNAME',stats)+s+"""
+                  end
+                  loadPanel()
+                  T.run();assert(shown and txt:find("|cffffffff2|r",1,true) and txt:find("|cffffae004|r",1,true)  and not txt:find("/5"))
+                  done=true;T.run();assert(txt:find("|cff55ff555|r",1,true))
+                  on=false;done=false;T.run();assert(txt:find("|cff999999-|r",1,true))
+                  cfg.partyProgress=true;group=true;T.run();assert(shown and txt:find("Progreso no disponible"))
+                  function GetNumSubgroupMembers()return 1 end
+                  function UnitGUID(u)return u end
+                  function UnitFullName(u)return u,"" end
+                  function UnitIsConnected()return true end
+                  cfg.announceDone=false;cfg.announceVillage=false
+                  Enum={TooltipDataLineType={QuestPlayer=1,QuestObjective=2}}
+                  C_TooltipInfo={GetQuestPartyProgress=function(q)
+                   if q~=5201 then return {lines={}} end
+                   local lines={}
+                   for _,u in ipairs({"player","party1"}) do
+                    table.insert(lines,{type=1,guid=u,leftText=u})
+                    table.insert(lines,{type=2,leftText="Winterfall Shaman",numFulfilled=3,numRequired=5})
+                    table.insert(lines,{type=2,leftText="Winterfall Ursa",numFulfilled=0,numRequired=5})
+                   end
+                   return {lines=lines}
+                  end}
+                  T.run()
+                  assert(cells[4].value=="|cffffff00player|r" and cells[7].value=="|cffffff00party1|r")
+                  assert(cells[2].x==cells[5].x and cells[3].x==cells[6].x)
+                  assert(cells[5].value=="|cffffff003|r" and cells[6].value=="|cffffffff0|r")
+                  for i=1,2 do
+                   buttons[i]:OnClick();T.run();assert(cells[10].value:find("Chamanes") and cells[10].value:find("Ursas"))
+                  end
+                  buttons[2]:OnClick()
+                  C_QuestLog.IsUnitOnQuest=function(u)return u=="player" end
+                  C_TooltipInfo.GetQuestPartyProgress=function()return {lines={}} end
+                  T.run();assert(cells[8].value=="|cff999999-|r" and cells[5].value:find("?",1,true))
+                  raid=true;T.run();assert(not shown)
+                  group=false;raid=false;T.run();assert(shown)
+                  winter=false;T.run();assert(not shown)
+                  winter=true;on=true;cfg.partyProgress=false;T.run()
+                  assert(shown and txt:find("Bolt.tga",1,true) and txt:find("Paw.tga",1,true))
+                  group=true;T.run();assert(not shown)
+                  group=false;T.run();assert(shown)
+                  print("PASS solo, group transition, raid, zone and toggle")
+                  """
+                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
                   k=mod+'/Reputation.lua'
                   s=before[k].decode()
                   db=re.search(r'local starts=(RASPU\w+QuestStarts)',s).group(1)
-                  old='local current=type(start)=="number" and C_QuestLog.IsOnQuest(5201) and GetServerTime()-start'
-                  assert s.count(old)==1
-                  s=s.replace(old,'''local active=(elapsed or 0)+(started and math.max(0,GetTime()-started) or 0)
-                      local current=type(start)=="number" and start>=0 and start<=active and C_QuestLog.IsOnQuest(5201) and active-start''')
+                  marker='local baseline,savedN'
+                  assert s.count(marker)==1
+                  s=s.replace(marker,'T.soloRepAnchor=f\n'+marker)
                   after[k]=s.encode()
                   test=r"""C_QuestLog={IsOnQuest=function(id)return id==5201 end}
                   local tick
@@ -103,7 +209,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.43
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.43" --notes "Tiger Gang: Round usa el mismo tiempo activo que el récord y muestra minutos y segundos. Núcleo solo versión."
+          tag=addon-v2.0.44
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.44" --notes "Tiger Gang: rayo y huella bajo los tiempos en solitario, independientes del ajuste de grupo. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
