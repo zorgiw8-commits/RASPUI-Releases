@@ -1,4 +1,4 @@
-name: TigerGang 2.0.44 contadores individuales
+name: TigerGang 2.0.45 posición compartida
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.43
+          test "$tag" = addon-v2.0.44
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.43
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.43; fi
+            v=2.0.44
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.44; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,45 +44,19 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.44',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.45',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
                   k=mod+'/Progress.lua'
                   s=before[k].decode()
                   stats=re.search(r'local stats=(RASPU\w+QuestStarts)',s).group(1)
-                  a=s.index('local function soloPanel()')
-                  b=s.index('local function tick()',a)
-                  solo=s[a:b]
-                  assert solo.count('publish(')==2
-                  solo=solo.replace('publish(','showSolo(')
-                  solo=solo[:solo.index('    local start=(')]+solo[solo.index('    local base='):]
-                  solo=solo.replace('if a~=nil then return a end','if a then return true end').replace('if i then return i>0 end','if i and i>0 then return true end;return a')
-                  solo=solo.replace('text:SetFont(font or S.bold,18,"OUTLINE")','if not text:SetFont(font or S.bold,18,"OUTLINE") and STANDARD_TEXT_FONT then text:SetFont(STANDARD_TEXT_FONT,18,"OUTLINE") end')
-                  s=s[:a]+"""local function showSolo(value)
-                      if not state.soloPoints and frame.GetNumPoints then
-                          state.soloPoints={}
-                          for i=1,(frame:GetNumPoints() or 0) do state.soloPoints[i]={frame:GetPoint(i)} end
-                      end
-                      frame:ClearAllPoints()
-                      local bar=T.soloRepAnchor
-                      if bar and bar:IsShown() then frame:SetPoint("TOP",bar,"TOP",0,-64)
-                      else frame:SetPoint("TOP",UIParent,"TOP",0,-110) end
-                      text:SetText(value)
-                      text:Show()
-                      frame:SetHeight(math.max(26,(text:GetStringHeight() or 18)+12))
-                      frame:Show()
-                  end
-                  """+solo+s[b:]
-                  old='not IsInGroup() and not IsInRaid() and cfg.partyProgress and T.inWinter()'
-                  assert s.count(old)==1
-                  s=s.replace(old,'not IsInGroup() and not IsInRaid() and T.inWinter()')
-                  assert 'if state.solo then text:SetFont' in s
-                  s=s.replace('if state.solo then text:SetFont','''if state.solo then
-                          if state.soloPoints and #state.soloPoints>0 then
-                              frame:ClearAllPoints()
-                              for _,p in ipairs(state.soloPoints) do frame:SetPoint(unpack(p)) end
-                          end
-                          text:SetFont''')
+                  a=s.index('    if not state.soloPoints')
+                  b=s.index('    text:SetText(value)',a)
+                  s=s[:a]+s[b:]
+                  a=s.index('if state.solo then\n')
+                  b=s.index('text:SetFont(S.bold,14',a)
+                  s=s[:a]+'if state.solo then '+s[b:]
+                  assert 'soloPoints' not in s and 'soloRepAnchor' not in s
                   after[k]=s.encode()
                   test=r"""local cfg={partyProgress=false,announceVillage=true,announceDone=true}
                   local winter,group,raid,on,done,giants=true,false,false,true,false,false
@@ -96,6 +70,9 @@ jobs:
                   function UnitName()return "Test" end
                   local shown,txt=false,""
                   local f=setmetatable({Hide=function()shown=false end,Show=function()shown=true end,IsShown=function()return shown end,SetText=function(_,s)txt=s end,GetStringHeight=function()return 40 end},{__index=function()return function()end end})
+                  local moves=0
+                  function f:ClearAllPoints()moves=moves+1 end
+                  function f:SetPoint()moves=moves+1 end
                   local cells={}
                   f.CreateFontString=function()
                    local v=setmetatable({GetStringHeight=f.GetStringHeight,SetText=function(v,s)v.value=s;if v==cells[1] then txt=s end end,SetPoint=function(t,_,_,_,x,y)t.x=x;t.y=y end},{__index=function()return function()end end})
@@ -145,7 +122,8 @@ jobs:
                   C_TooltipInfo.GetQuestPartyProgress=function()return {lines={}} end
                   T.run();assert(cells[8].value=="|cff999999-|r" and cells[5].value:find("?",1,true))
                   raid=true;T.run();assert(not shown)
-                  group=false;raid=false;T.run();assert(shown)
+                  local beforeSolo=moves
+                  group=false;raid=false;T.run();assert(shown and moves==beforeSolo)
                   winter=false;T.run();assert(not shown)
                   winter=true;on=true;cfg.partyProgress=false;T.run()
                   assert(shown and txt:find("Bolt.tga",1,true) and txt:find("Paw.tga",1,true))
@@ -157,9 +135,8 @@ jobs:
                   k=mod+'/Reputation.lua'
                   s=before[k].decode()
                   db=re.search(r'local starts=(RASPU\w+QuestStarts)',s).group(1)
-                  marker='local baseline,savedN'
-                  assert s.count(marker)==1
-                  s=s.replace(marker,'T.soloRepAnchor=f\n'+marker)
+                  assert 'T.soloRepAnchor=f' in s
+                  s=s.replace('T.soloRepAnchor=f','')
                   after[k]=s.encode()
                   test=r"""C_QuestLog={IsOnQuest=function(id)return id==5201 end}
                   local tick
@@ -209,7 +186,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.44
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.44" --notes "Tiger Gang: rayo y huella bajo los tiempos en solitario, independientes del ajuste de grupo. Núcleo solo versión."
+          tag=addon-v2.0.45
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.45" --notes "Tiger Gang: el rayo y la huella en solitario conservan la posición del panel de grupo. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
