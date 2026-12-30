@@ -1,0 +1,95 @@
+name: Gather 2.0.35 puntos fucsia
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gather2035.yml']
+permissions: {}
+jobs:
+  gather:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar versiones de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          for n in RASPUI_Gather RASPUI; do
+            tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
+            echo "$n $tag"
+            gh release download "$tag" -p "$n.zip" -D src
+          done
+          echo 'c51fc7914088182ce538fc633f4e838a0e100ffefa55f16a2e92aab930513454  src/RASPUI.zip' | sha256sum -c
+      - name: Actualizar los puntos del minimapa y verificar los ZIP
+        run: |
+          set -eu
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          python3 - <<'PY'
+          import zipfile,re,subprocess
+          for mod in ['RASPUI_Gather','RASPUI']:
+              file=mod+'.zip'
+              with zipfile.ZipFile('src/'+file) as z:
+                  assert z.testzip() is None
+                  before={k:z.read(k) for k in z.namelist()}
+              after=before.copy()
+              toc=mod+'/'+mod+'.toc'
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.35',before[toc])
+              assert n==1
+              if mod=='RASPUI_Gather':
+                  k=mod+'/Pins.lua'
+                  s=before[k].decode()
+                  h=re.findall(r'local function draw\(pool,parent,n,x,y,[^\n]+',s)
+                  assert len(h)==1,h
+                  dot=""" if pool==mini then
+            local dot=pool[n]
+            if not dot then
+             dot=parent:CreateTexture(nil,"BACKGROUND",nil,-8)
+             if dot.SetMouseClickEnabled then dot:SetMouseClickEnabled(false) end
+             if dot.SetMouseMotionEnabled then dot:SetMouseMotionEnabled(false) end
+             dot:SetColorTexture(1,0,1,.85)
+             pool[n]=dot
+            end
+            local px=1/(parent.GetEffectiveScale and parent:GetEffectiveScale() or 1)
+            dot:SetSize(2*px,2*px)
+            dot:ClearAllPoints()
+            dot:SetPoint("CENTER",parent,"CENTER",x,y)
+            dot:Show()
+            return
+           end
+          """
+                  after[k]=s.replace(h[0],h[0]+'\n'+dot).encode()
+                  test="""local mini={}
+          local count=0
+          local parent={GetEffectiveScale=function()return .8 end,CreateTexture=function(_,_,layer)
+           assert(layer=="BACKGROUND")
+           count=count+1
+           return {SetColorTexture=function(_,r,g,b,a)assert(r==1 and g==0 and b==1 and a==.85)end,
+           SetSize=function(_,w,h)assert(w==2.5 and h==w)end,ClearAllPoints=function()end,
+           SetPoint=function(t,_,_,_,x,y)t.x=x end,Show=function(t)t.shown=true end}
+          end}
+          """+h[0]+'\n'+dot+"""error("icon")
+          end
+          for i=1,2 do draw(mini,parent,1,i,0,18,4201,i==1);assert(mini[1].shown and mini[1].x==i and count==1) end
+          """
+                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
+              for k,v in after.items():
+                  if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.35
+          gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.35" --notes "Gather muestra solo puntos fucsia de 2 px en el minimapa, sin iconos, aros ni brillo. Mapa grande sin cambios. Núcleo solo versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_Gather.zip -D checked
+          for n in RASPUI RASPUI_Gather; do cmp "$n.zip" "checked/$n.zip"; done
