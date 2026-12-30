@@ -1,0 +1,28 @@
+name: Revisar objetivo de Rutas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutasnodes186.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comprobar la brújula y las versiones publicadas
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release list -L 50 --json tagName --jq '.[].tagName' | head -25
+          gh release download addon-v2.0.0-beta1.73 -p RASPUI_Rutas.zip
+          unzip -q RASPUI_Rutas.zip
+          cd RASPUI_Rutas
+          sed -n '1,100p;295,321p;537,570p' Herbs.lua
+          head -c 900 HerbData.lua
+          echo
+          head -25 Interface.lua
+          grep -nE 'NavTravel|targetLabel|targetX|:SetRotation|uiMapID|GetBestMap|[Mm]apID' *Navigation.lua Interface.lua
+          grep -nEi 'Thorium|Mithril|Hierro|mineral|Truesilver|Silver Vein' Core.lua Gathering.lua RouteData.lua |cut -c1-155|head -45
+          grep -nE 'hud:Hide|hud:Set|plant|[Mm]ap[Ii][Dd]' Herbs.lua|cut -c1-185
