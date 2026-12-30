@@ -1,0 +1,212 @@
+name: gather201
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/gather201.yml"]
+permissions:
+  contents: write
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/Interface/AddOns prior
+          gh release download addon-v2.0.0 -p RASPUI_Gather.zip -D prior
+          gh release download addon-v2.0.0 -p RASPUI.zip -D prior
+          for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RASPUI_Gather/Pins.lua')
+          s=p.read_text()
+          a=s.index('local previous,canvas')
+          b=s.index('local diameters=',a)
+          s=s[:a]+'''-- World textures must sit above the canvas' tile frames.
+          local previous,canvas,layer
+          local function clearWorld()
+           trim(world,0)
+           if layer then layer:Hide() end
+           previous=nil
+          end
+          local function updateMap()
+           local w=WorldMapFrame
+           if not w or not w:IsVisible() or not (herb or mine) then clearWorld();return end
+           local scroll=w.ScrollContainer
+           local parent=(w.GetCanvas and w:GetCanvas()) or
+            (scroll and ((scroll.GetCanvas and scroll:GetCanvas()) or scroll.Child))
+           local id=(w.GetMapID and w:GetMapID()) or w.mapID
+           if not parent or not id then clearWorld();return end
+           local width,height=parent:GetSize()
+           if width<=0 or height<=0 then clearWorld();return end
+           if canvas~=parent then
+            clearWorld()
+            canvas=parent
+            if not layer then
+             layer=CreateFrame("Frame",nil,parent)
+             layer:EnableMouse(false)
+             if layer.EnableMouseWheel then layer:EnableMouseWheel(false) end
+            else
+             layer:ClearAllPoints()
+             layer:SetParent(parent)
+            end
+            layer:SetAllPoints(parent)
+           end
+           local level=parent:GetFrameLevel()+12
+           if layer:GetFrameLevel()~=level then layer:SetFrameLevel(level) end
+           layer:Show()
+           local scale=(w.GetCanvasScale and w:GetCanvasScale()) or
+            (scroll and scroll.GetCanvasScale and scroll:GetCanvasScale()) or parent:GetScale() or 1
+           local key=table.concat({id,width,height,scale,revision,herb and 1 or 0,mine and 1 or 0},":")
+           if previous==key then return end
+           local n=0
+           for _,p in ipairs(points(aliases[id] or id)) do
+            if visible(p.c) then
+             n=n+1;draw(world,layer,n,width*p.x,-height*p.y,13/math.max(.1,scale),p.c,false)
+            end
+           end
+           trim(world,n);previous=key
+          end
+          ''' +s[b:]
+          p.write_text(s)
+          PY
+          sed -i 's/^## Version:.*/## Version: 2.0.1/' RASPUI_Gather/RASPUI_Gather.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.1/' RASPUI/RASPUI.toc
+          for n in RASPUI RASPUI_Gather; do
+           grep -F '## Version: 2.0.1' "$n/$n.toc"
+           zip -qr "$n.zip" "$n"
+           unzip -tq "$n.zip"
+          done
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y lua5.1 >/dev/null
+          for f in RASPUI_Gather/*.lua;do luac5.1 -p "$f";done
+          cat > test201.lua <<'LUA'
+          local frames,packets={},{}
+          local function noop() end
+          local function surface()
+           local p={textures={},IsVisible=function()return true end,GetSize=function()return 1000,700 end,GetWidth=function()return 160 end,GetHeight=function()return 160 end,GetZoom=function()return 0 end}
+           function p:CreateTexture()
+            local t={SetPoint=noop,ClearAllPoints=noop,SetSize=noop,SetVertexColor=noop,Show=function(s)s.show=true end,Hide=function(s)s.show=false end,SetTexture=function(s,id)s.id=id end}
+            table.insert(self.textures,t);return t
+           end
+           function p:count()
+            local n=0
+            for _,t in ipairs(self.textures) do if t.show then n=n+1 end end
+            return n
+           end
+           return p
+          end
+          local layer
+          function CreateFrame(_,_,parent)
+           if parent then
+            layer=surface()
+            layer.EnableMouse=function(_,enabled)assert(not enabled)end
+            layer.SetAllPoints=function(s,p)s.anchor=p end
+            layer.SetFrameLevel=function(s,n)s.level=n end
+            layer.GetFrameLevel=function(s)return s.level or 0 end
+            layer.Show=function(s)s.visible=true end
+            layer.Hide=function(s)s.visible=false end
+            layer.SetParent=noop;layer.ClearAllPoints=noop
+            return layer
+           end
+           local f={RegisterEvent=noop,SetScript=function(s,k,v)s[k]=v end}
+           table.insert(frames,f);return f
+          end
+          local zone=9999
+          local guild="Test"
+          function GetGuildInfo() return guild end
+          function GetRealmName() return "Test" end
+          function UnitName()return "Test" end
+          function GetServerTime()return 10000 end
+          function GetTime()return 100 end
+          C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,ch)assert(ch=="GUILD");if m:sub(1,2)=="L " then packets[#packets+1]=m end end}
+          local mode=182
+          function GetProfessions()return 1 end
+          function GetProfessionInfo()return "test",nil,nil,nil,nil,nil,mode end
+          local qty=0
+          C_Item={GetItemIconByID=function(i)return i end,GetItemCount=function()return qty end}
+          C_Map={GetBestMapForUnit=function()return zone end,GetMapWorldSize=function()return 4000,3000 end,GetPlayerMapPosition=function()return {GetXY=function()return .5,.5 end} end}
+          function GetNumLootItems()return 1 end
+          function GetLootSlotLink()return "item:2447" end
+          function GetLootSlotInfo()return nil,nil,1 end
+          function GetLootSourceInfo()return "GameObject-0-1-2-3-1618-ABC",1 end
+          C_Timer={After=function(t,f)f()end}
+          SlashCmdList={}
+          local function start(db)
+           RaspuGatherDB=db
+           frames={}
+           Minimap=surface(); WorldMapFrame=surface()
+           WorldMapFrame.GetFrameLevel=function()return 4 end;WorldMapFrame.GetScale=function()return 1 end;WorldMapFrame.GetCanvas=function(s)return s end
+           WorldMapFrame.GetMapID=function()return zone end
+           local N={}
+           for _,f in ipairs({"HerbData","Resources","Atlas","GuildHerbs","Herbs","Pins"}) do
+            assert(loadfile("RASPUI_Gather/"..f..".lua"))("RASPUI_Gather",N)
+           end
+           assert(#N.HerbData.plants==30)
+           local n=0
+           for _,s in pairs(N.Atlas) do for i=1,#s,12 do
+            local code=tonumber(s:sub(i+8,i+11));assert(N.Ore[code] or N.Herb[code]);n=n+1
+           end end
+           assert(n==32655)
+           for i=2,3 do frames[i]:OnEvent("PLAYER_LOGIN") end
+           return N
+          end
+          local function tick()frames[3]:OnUpdate(1.1)end
+          start()
+          frames[2]:OnEvent("LOOT_READY");qty=1;frames[2]:OnEvent("LOOT_CLOSED")
+          frames[1]:OnUpdate(1);assert(#packets==1)
+          local N=start()
+          local function receive()frames[1]:OnEvent("CHAT_MSG_ADDON","RGHerbLive1",packets[1],"GUILD","Test");tick()end
+          receive();receive()
+          assert(layer:count()==1 and Minimap:count()==1)
+          assert(layer.textures[1].id==2447 and Minimap.textures[1].id:find("Ring"))
+          start(RaspuGatherDB);tick();assert(layer:count()==1)
+          guild="Other";tick();assert(layer:count()==0)
+          zone=1452;tick();assert(layer:count()>0)
+          mode=186;tick();assert(layer:count()>0)
+          mode=0;tick();assert(layer:count()==0 and Minimap:count()==0)
+          print("PASS: standalone, 32655 nodes, loot, guild transfer, duplicate, reload, isolation, profession filters")
+          mode=186;zone=1452;tick()
+          assert(layer:count()==290 and layer.anchor==WorldMapFrame and layer.level>5)
+          WorldMapFrame.IsVisible=function()return false end
+          tick();assert(not layer.visible)
+          WorldMapFrame.IsVisible=function()return true end
+          WorldMapFrame.GetCanvas=nil
+          local child=surface()
+          child.GetFrameLevel=function()return 12 end
+          WorldMapFrame.ScrollContainer={Child=child,GetCanvasScale=function()return 2 end}
+          zone=83;tick()
+          assert(layer.visible and layer:count()==290 and layer.anchor==child and layer.level>13)
+          zone=1453;tick();assert(layer:count()==0)
+          zone=1452;tick();assert(layer:count()==290)
+          print("PASS Winterspring 290, zoom, level, reopen, map switch, alternate canvas")
+          LUA
+          lua5.1 test201.lua
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),assert=require('assert'),path=require('path')
+          ;(async()=>{
+           const dir=path.resolve('fixture/Interface/AddOns')
+           for(let i=0;i<8;i++){
+           const c=(await rel.check()).addon
+           console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_Gather.version)
+           if(c.pieces.RASPUI_Gather.version==='v2.0.1'&&c.pieces.RASPUI.version==='v2.0.1'){
+           await rel.autoUpdate(c,dir,console.log)
+           assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
+           console.log("PASS Updater")
+           return
+           }
+           await new Promise(r=>setTimeout(r,8000))
+           }
+           throw Error('catalog')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          EOF
+          gh release create addon-v2.0.1 RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.1" --notes "Gather coloca los iconos en una capa propia sobre el mapa grande. Comprobados en simulación los 290 puntos de minería de Winterspring, el zoom y los cambios de zona. Sin cambios en minimapa, sincronización ni código del núcleo."
+          node check.cjs
+          for n in RASPUI RASPUI_Gather;do diff -qr "$n" "fixture/Interface/AddOns/$n";done
