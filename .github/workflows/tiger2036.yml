@@ -1,0 +1,127 @@
+name: TigerGang 2.0.36 marcador estable
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tiger2036.yml']
+permissions: {}
+jobs:
+  tiger:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar versiones de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          for n in RASPUI_TigerGang RASPUI; do
+            tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
+            echo "$n $tag"
+            gh release download "$tag" -p "$n.zip" -D src
+          done
+          test "$tag" = addon-v2.0.35
+          for n in RASPUI RASPUI_TigerGang; do
+            v=2.0.35
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.30; fi
+            digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
+            echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
+          done
+      - name: Actualizar la altura de la guía y verificar los ZIP
+        run: |
+          set -eu
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          python3 - <<'PY'
+          import zipfile,re,subprocess
+          for mod in ['RASPUI_TigerGang','RASPUI']:
+              file=mod+'.zip'
+              with zipfile.ZipFile('src/'+file) as z:
+                  assert z.testzip() is None
+                  before={k:z.read(k) for k in z.namelist()}
+              after=before.copy()
+              toc=mod+'/'+mod+'.toc'
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.36',before[toc])
+              assert n==1
+              if mod=='RASPUI_TigerGang':
+                  k=mod+'/TurnIn.lua'
+                  s=before[k].decode()
+                  a=s.index('-- Kalimdor height references')
+                  b=s.index('local function playerZ()',a)
+                  s=s[:a]+s[b:]
+                  a=s.index('local function measureZ(')
+                  b=s.index('local function drawBeam',a)
+                  s=s[:a]+"""local function measureZ(t,now,dt)
+                   if t~=owned or not matches(M.GetUserWaypoint(),t) then return false end
+                   if not S.IsSuperTrackingUserWaypoint() then return false end
+                   if UnitIsDeadOrGhost("player") or t.d>300 or not live(t) then
+                    frame:Hide();return true
+                   end
+                   local ok,z=pcall(playerZ)
+                   local rise
+                   if ok and z then
+                    rise=t.targetZ-z
+                    t.goal=rise
+                    t.originZ=z
+                    t.anchorX,t.anchorY=t.dx,t.dy
+                   else
+                    rise=combatRise(t) or 0
+                   end
+                   if not t.rise or not t.fix or now-t.fix>1.5 then t.rise=rise
+                   else t.rise=t.rise+(rise-t.rise)*(1-math.exp(-dt*12)) end
+                   t.fix=now
+                   return false
+                  end
+                  
+                  """+s[b:]
+                  a=s.index('  if scan then',s.index('local function combatBeam'))
+                  b=s.index('  t.lastProjection=nil',a)
+                  s=s[:a]+s[b:]
+                  s=''.join(l for l in s.splitlines(True) if 'pcall(restoreZ)' not in l)
+                  s=s.replace('if not good then interruptZ();return end','if not good then frame:Hide();return end')
+                  assert 'SetSuperTrackedMapPin' not in s and 'interruptZ(' not in s and 'restoreZ' not in s
+                  test="""local owned={targetZ=750,d=50,dx=50,dy=0,w=1000,h=1000,x=.5,y=.5,previous={.4,.5,710}}
+                  local z=730
+                  local function UnitPosition()return 1,2,z end
+                  local M={GetUserWaypoint=function()return owned end}
+                  local S={IsSuperTrackingUserWaypoint=function()return true end}
+                  local function matches(a,b)return a==b end
+                  local function UnitIsDeadOrGhost()return false end
+                  local function live()return true end
+                  local frame={Hide=function(f)f.hidden=true end}
+                  """+s[s.index('local function playerZ()'):s.index('local function drawBeam')]+"""
+                  local t=owned
+                  for i=1,600 do assert(not measureZ(t,i/60,1/60));assert(t.rise==20) end
+                  z=740
+                  for i=601,720 do measureZ(t,i/60,1/60) end
+                  assert(math.abs(t.rise-10)<.01)
+                  z=nil
+                  t.dx=25
+                  for i=721,840 do measureZ(t,i/60,1/60) end
+                  assert(math.abs(t.rise-5)<.01)
+                  t.d=301
+                  assert(measureZ(t,15,.01) and frame.hidden)
+                  assert(not measureZ({},15,.01))
+                  print('PASS 840 frames')
+                  """
+                  after[k]=s.encode()
+                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
+              for k,v in after.items():
+                  if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.36
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.36" --notes "Tiger Gang mantiene el destino durante el cálculo de altura. Si WoW no facilita la altura, se estima por tramo como en combate. Pendiente de comprobación visual en el juego. Núcleo solo versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
+          for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
