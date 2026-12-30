@@ -1,0 +1,29 @@
+name: Revisar nombres en módulos públicos
+on:
+  push:
+    paths: ['.github/workflows/nombres-uso.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          head -4 versions
+          grep -m1 'Setup.*exe' versions || true
+          awk '{for(i=3;i<=NF;i++) if($i~/^RASPUI(_[a-zA-Z0-9]+)?\.zip$/&&!seen[$i]++) print $2,$i}' versions | while read tag file; do
+            case "$file" in RASPUI_Wintersaber*|RASPUI_Mining*|RASPUI_Brujula*) continue;; esac
+            gh release download "$tag" -p "$file"
+            unzip -qo "$file"
+          done
+          cat RASPUI/RASPUI.toc RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -n '274,322p' RASPUI_Crusader/Crusader.lua
+          sed -n '40,92p;585,619p' RASPUI_Mail/Mail/Core.lua
+          sed -n '213,233p' RASPUI_Roster/Roster/Roster.lua
+          sed -n '194,232p' RASPUI_TigerGang/EkoArrow.lua
+          grep -rEn --include='*.lua' 'Unit(Full)?Name|GetUnitName|[.:]who\b|[.:]chars\b|strsplit\(.?-|:match\(.?\^\[\^[- %]|\.author\b|\bAmbiguate' RASPUI* | cut -c1-245 || true
