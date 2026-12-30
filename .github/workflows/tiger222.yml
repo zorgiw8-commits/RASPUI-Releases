@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.22 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.22 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.23 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.23 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > TurnIn.lua <<'BEAM'
           local folder,N=...
@@ -862,7 +862,27 @@ jobs:
           end
           local function message(s) print("|cff57dbcbTiger Gang|r · "..s) end
           local function record()
-           if recording or trial or owned or M.GetUserWaypoint() or (S.GetSuperTrackedQuestID() or 0)>0 or select(2,S.GetSuperTrackedMapPin()) or (S.GetSuperTrackedContent and S.GetSuperTrackedContent()~=nil) or (S.GetSuperTrackedVignette and S.GetSuperTrackedVignette()) then message("Detén la ruta y deja libre el seguimiento.");return end
+           if recording then return end
+           if trial then message("Pulsa Detener para salir de la ruta manual.");return end
+           if InCombatLockdown() then message("Espera a salir de combate.");return end
+           local pin=M.GetUserWaypoint()
+           local user=pin and S.IsSuperTrackingUserWaypoint()
+           local quest=S.GetSuperTrackedQuestID() or 0
+           local prevKind,prevID=S.GetSuperTrackedMapPin()
+           if not user and quest<=0 and not prevID then
+            if S.GetSuperTrackedVignette and S.GetSuperTrackedVignette() then message("Hay un evento del mapa en seguimiento.");return end
+            if S.GetSuperTrackedContent and S.GetSuperTrackedContent()~=nil then message("Hay un objetivo especial en seguimiento.");return end
+           end
+           local function resume()
+            if user then
+             local p=M.GetUserWaypoint()
+             if p and p.uiMapID==pin.uiMapID and p.position.x==pin.position.x and p.position.y==pin.position.y then
+              S.SetSuperTrackedUserWaypoint(true);return
+             end
+            elseif quest>0 then S.SetSuperTrackedQuestID(quest);return
+            elseif prevKind and prevID then S.SetSuperTrackedMapPin(prevKind,prevID);return end
+            S.ClearSuperTrackedMapPin()
+           end
            local id=M.GetBestMapForUnit("player")
            if id~=1452 and id~=83 then message("Entra en Winterspring.");return end
            local db,list=database()
@@ -875,7 +895,7 @@ jobs:
             if r and k then
              local ok=pcall(function()
               local t,n=S.GetSuperTrackedMapPin()
-              if t==k and n==r[2] then S.ClearSuperTrackedMapPin() end
+              if t==k and n==r[2] then resume() end
              end)
              if not ok then message("Revisa el seguimiento de mapa.") end
             end
@@ -913,6 +933,7 @@ jobs:
             C_Timer.After(.12,function() if not pcall(step) then finish("Lectura interrumpida.") end end)
            end
            recording=true
+           if owned then frame:Hide() end
            if not pcall(step) then finish("Medición no disponible.") end
           end
           function nextPoint(list,i)
@@ -925,6 +946,7 @@ jobs:
           local function follow(list)
            if not list or not list[1] then message("Ruta vacía.");return end
            if M.GetBestMapForUnit("player")~=list[1].id then message("Entra en el mapa de la ruta.");return end
+           if not trial and owned then release() end
            if trial or M.GetUserWaypoint() or (S.GetSuperTrackedQuestID() or 0)>0 or select(2,S.GetSuperTrackedMapPin()) then message("Deja libre el seguimiento.");return end
            nextPoint(list,1)
           end
@@ -1032,10 +1054,10 @@ jobs:
           cp TurnIn.lua RASPUI_TigerGang/
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.23/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.23/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.24/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.24/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.23' "$n/$n.toc"
+           grep -F '## Version: 2.0.24' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -1428,6 +1450,30 @@ jobs:
           db.rivernLeg="ida"
           assert(not importLeg(db,other) and #first==2 and #db.receivedReturn==1)
           print("PASS separate routes, legacy and cross-import")
+          function InCombatLockdown()return false end
+          local pin={uiMapID=1452,position={x=.5,y=.1}}
+          M.GetUserWaypoint=function()return pin end
+          S.IsSuperTrackingUserWaypoint=function()return true end
+          local restored
+          S.SetSuperTrackedUserWaypoint=function(v)restored=v;k,n=nil,nil end
+          frame.Hide=function()end
+          owned=pin
+          V.GetDistance=function()return ({[559]=2971.42,[49]=1433.56,[1247]=1293.58})[n] end
+          db.rivernLeg="vuelta"
+          record()
+          assert(restored and #back==1 and M.GetUserWaypoint()==pin)
+          M.GetUserWaypoint=function()end
+          owned=nil
+          S.GetSuperTrackedQuestID=function()return 5201 end
+          S.SetSuperTrackedQuestID=function(q)restored=q;k,n=nil,nil end
+          record()
+          assert(restored==5201 and #back==1)
+          S.GetSuperTrackedQuestID=function()return 0 end
+          k,n=2,991
+          record();assert(k==2 and n==991)
+          C_Timer.After=function(t,cb)k,n=1,888;cb()end
+          record();assert(n==888 and #back==1)
+          print("PASS waypoint, quest, map pin, changed focus")
           CHECK
           lua5.1 check.lua
           gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
@@ -1439,7 +1485,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.23'&&c.pieces.RASPUI.version==='v2.0.23'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.24'&&c.pieces.RASPUI.version==='v2.0.24'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -1450,8 +1496,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.23 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.23" --notes "Tiger Gang · /rivern: Ida y Vuelta independientes con contadores, seguimiento e importación separados. Los puntos anteriores se conservan como Ida. Sin recorridos pregrabados."
-          gh release download addon-v2.0.23 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.24 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.24" --notes "Tiger Gang · /rivern: guardar puntos con la flecha automática activa. Recupera el seguimiento de mapa o misión al terminar la lectura."
+          gh release download addon-v2.0.24 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
