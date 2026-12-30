@@ -1,0 +1,74 @@
+name: RASPUI 1.91 catálogo de Rutas y Farmeo
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/catalog191.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - name: Preparar paquetes compatibles con el catálogo
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          mkdir -p expected fixture/Interface/AddOns
+          python3 - <<'PY'
+          import zipfile as z, subprocess as sp, pathlib as p, re
+          for name,old,prior in [('RASPUI',74,74),('RASPUI_Rutas',90,73),('RASPUI_Farm',88,15)]:
+              def get(v):
+                  a=name+'.zip'
+                  sp.run(['gh','release','download','addon-v2.0.0-beta1.'+str(v),'-p',a,'-D',str(v)],check=True)
+                  return z.ZipFile(str(v)+'/'+a)
+              with get(old) as src,z.ZipFile(name+'.zip','w',z.ZIP_DEFLATED) as out:
+                  assert src.testzip() is None
+                  if name=='RASPUI': src.extractall('fixture/Interface/AddOns')
+                  toc=name+'/'+name+'.toc'
+                  assert toc in src.namelist()
+                  for f in src.namelist():
+                      b=src.read(f)
+                      if f==toc:
+                          b,n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.0-beta1.91',b)
+                          assert n==1
+                      out.writestr(f,b)
+              with z.ZipFile(name+'.zip') as check:
+                  assert check.testzip() is None
+                  check.extractall('expected')
+              if prior!=old:
+                  with get(prior) as original: original.extractall('fixture/Interface/AddOns')
+          PY
+          grep -F 'yards:SetTextColor(r,g,b)' expected/RASPUI_Rutas/ResourceBeam.lua
+          grep -F 'GetAuctionAgeByItemID' expected/RASPUI_Farm/Farm/RaspuFarm.lua
+          cat > check.cjs <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),fs=require('fs'),path=require('path'),assert=require('assert');
+          (async()=>{
+            const dir=path.resolve('fixture/Interface/AddOns'), ids=['RASPUI','RASPUI_Rutas','RASPUI_Farm'];
+            const toc=id=>fs.readFileSync(dir+'/'+id+'/'+id+'.toc','utf8').match(/^## Version:.*$/m)?.[0];
+            console.log('ANTES',ids.map(toc));
+            let cat;
+            for(let i=0;i<5;i++){
+              cat=(await rel.check()).addon;
+              console.log('CATALOGO',ids.map(id=>cat.pieces[id]?.version));
+              if(ids.every(id=>cat.pieces[id]?.version==='v2.0.0-beta1.91'))break;
+              await new Promise(r=>setTimeout(r,10000));
+            }
+            assert(ids.every(id=>cat.pieces[id]?.version==='v2.0.0-beta1.91'));
+            await rel.autoUpdate(cat,dir,console.log);
+            console.log('DESPUES',ids.map(toc));
+            assert(ids.every(id=>toc(id).endsWith('beta1.91')));
+            assert.deepStrictEqual(await rel.autoUpdate(cat,dir,console.log),{});
+            console.log('PASS actualización sin repeticiones');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+          gh release create addon-v2.0.0-beta1.91 RASPUI.zip RASPUI_Rutas.zip RASPUI_Farm.zip --target "$GITHUB_SHA" --prerelease --title "RASPUI 1.91 · Rutas y Farmeo" --notes "Publicación conjunta compatible con Updater 1.4.37. Rutas incluye el haz, ancho automático, borde y distancia turquesa. Farmeo incluye el asesor de ventas. Núcleo sin cambios funcionales."
+      - name: Probar catálogo público y actualización automática
+        run: |
+          set -eu
+          node check.cjs
+          for m in RASPUI RASPUI_Rutas RASPUI_Farm; do diff -qr expected/$m fixture/Interface/AddOns/$m; done
