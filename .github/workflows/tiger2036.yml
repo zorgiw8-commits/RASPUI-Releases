@@ -1,4 +1,4 @@
-name: TigerGang 2.0.39 progreso en solitario
+name: TigerGang 2.0.40 contadores de Winterfall
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.38
+          test "$tag" = addon-v2.0.39
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.38
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.36; fi
+            v=2.0.39
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.39; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,68 +44,172 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.39',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.40',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
                   k=mod+'/Progress.lua'
                   s=before[k].decode()
-                  marker='local function tick()'
-                  assert s.count(marker)==1 and 'not IsInGroup()' in s
+                  import struct
+                  def bolt(x,y):
+                      pts=[(14,1),(26,1),(17,13),(27,13),(7,31),(12,18),(5,18)]
+                      return sum((b>y)!=(d>y) and x<(c-a)*(y-b)/(d-b)+a for (a,b),(c,d) in zip(pts,pts[1:]+pts[:1]))%2
+                  def paw(x,y):
+                      return any(((x-a)/w)**2+((y-b)/h)**2<1 for a,b,w,h in [(4.5,13,3,4.6),(11.7,7,3.3,5),(20.3,7,3.3,5),(27.5,13,3,4.6),(16,21,7,7),(11,25,5.6,4.6),(21,25,5.6,4.6)])
+                  for name,fn,rgb in [('Bolt',bolt,(29,229,212)),('Paw',paw,(255,183,31))]:
+                      data=bytearray(struct.pack('<BBB9xHHBB',0,0,2,64,64,32,8))
+                      for j in reversed(range(64)):
+                          for i in range(64):
+                              a=sum(fn((i+u)/2,(j+v)/2) for u in (.25,.75) for v in (.25,.75))
+                              data.extend((*rgb[::-1],a*255//4))
+                      assert len(data)==16402 and 500<sum(v>0 for v in data[21::4])<2500
+                      after[mod+'/'+name+'.tga']=bytes(data)
+                  with zipfile.ZipFile('src/RASPUI.zip') as core:
+                      fonts=[f for f in core.namelist()+list(before) if 'oswald' in f.lower() and f.lower().endswith('.ttf')]
+                  print('Oswald',fonts)
+                  font=next((f for f in fonts if 'medium' in f.lower()),fonts[0] if fonts else None)
                   stats=re.search(r'local stats=(RASPU\w+QuestStarts)',s).group(1)
-                  solo=r"""local function soloPanel()
-                      local log=C_QuestLog or {}
-                      local function read(fn,...)
-                          if not fn then return end
-                          local ok,v=pcall(fn,...)
-                          if ok and not (issecretvalue and issecretvalue(v)) then return v end
-                      end
-                      local function active(id)
-                          local a=read(log.IsOnQuest,id)
-                          if a~=nil then return a end
-                          local i=read(log.GetLogIndexForQuestID,id)
-                          if i then return i>0 end
-                      end
-                      local rows={}
-                      local function quest(id,title,on)
-                          rows[#rows+1]="|cff57dbcb"..title.."|r"
-                          if on==false then rows[#rows+1]=tr("Sin misión","Not on quest");return end
-                          if read(log.IsComplete,id) then rows[#rows+1]=tr("|cff55ff55Listo|r","|cff55ff55Ready|r");return end
-                          local start=#rows
-                          local list=read(log.GetQuestObjectives,id)
-                          local index=read(log.GetLogIndexForQuestID,id)
-                          for i=1,2 do
-                              local line=read(function()
-                                  local o=list and list[i]
-                                  return o and o.text
-                              end)
-                              if (not line or line=="") and index and index>0 then line=read(GetQuestLogLeaderBoard,i,index) end
-                              if type(line)=="string" and line~="" then rows[#rows+1]=line end
-                          end
-                          if #rows==start then rows[#rows+1]=tr("Sin datos","No data") end
-                      end
+                  a=s.index('    local rows={}',s.index('local function soloPanel()'))
+                  b=s.index('local function tick()',a)
+                  compact=r"""    hideGrid()
                       local on=active(5201)
-                      quest(5201,"Winterfall Intrusion",on)
-                      if active(5981) then quest(5981,"Rampaging Giants",true) end
-                      local stats=DBNAME or {}
-                      local times={}
-                      local function stamp(sec) return ("%02d:%02d"):format(math.floor(sec/60),sec%60) end
-                      if on and type(stats[5201])=="number" then times[#times+1]=tr("Vuelta ","Run ")..stamp(math.max(0,GetServerTime()-stats[5201])) end
-                      if type(stats.best)=="number" then times[#times+1]=tr("Récord ","Best ")..stamp(stats.best) end
-                      if #times>0 then rows[#rows+1]="|cff88ddff"..table.concat(times,"  ·  ").."|r" end
-                      publish(table.concat(rows,"\n"))
-                  end
-                  local function tick()
-                      if not IsInGroup() and not IsInRaid() and cfg.partyProgress and T.inWinter() then
-                          if not state.solo then state={config=cfg,solo=true} end
-                          return soloPanel()
+                      local font=FONTFILE
+                      if not font and LibStub then
+                          local media=LibStub("LibSharedMedia-3.0",true)
+                          if media then font=media:Fetch("font","Oswald",true) end
                       end
-                      if state.solo then reset() end
+                      if not state.styled then
+                          text:SetFont(font or S.bold,18,"OUTLINE")
+                          frame:SetWidth(176)
+                          text:SetWidth(152)
+                          text:SetJustifyH("CENTER")
+                          state.styled=true
+                      end
+                      local extra=""
+                      if active(5981) then
+                          local objectives=read(log.GetQuestObjectives,5981)
+                          for i=1,2 do
+                              local line=read(function()return objectives[i].text end)
+                              if type(line)=="string" then extra=extra.."\n"..line end
+                          end
+                      end
+                      if on==false then return publish(tr("Sin misión","Not on quest")..extra) end
+                      local counts={}
+                      if read(log.IsComplete,5201) then counts={5,5}
+                      else
+                          local list=read(log.GetQuestObjectives,5201)
+                          local idx=read(log.GetLogIndexForQuestID,5201)
+                          for i=1,2 do
+                              local line=read(function()return list[i].text end)
+                              local n=read(function()return list[i].numFulfilled end)
+                              if (not line or line=="") and idx and idx>0 then line=read(GetQuestLogLeaderBoard,i,idx) end
+                              if type(line)=="string" then
+                                  local l=line:lower()
+                                  local key=(l:find("shaman") or l:find("cham")) and 1 or (l:find("ursa") or l:find("oso")) and 2
+                                  n=tonumber(n) or tonumber(l:match("(%d+)%s*/%s*5"))
+                                  if key and n and n>=0 and n<=5 then counts[key]=n end
+                              end
+                          end
+                      end
+                      local start=(DBNAME or {})[5201]
+                      local timer="--:--"
+                      if type(start)=="number" then
+                          local d=math.max(0,GetServerTime()-start)
+                          timer=("%02d:%02d"):format(math.floor(d/60),d%60)
+                      end
+                      local base="|TInterface\\AddOns\\RASPUI_TigerGang\\"
+                      publish(base.."Bolt.tga:18:18|t "..digit(counts[1]).."   "..base.."Paw.tga:18:18|t "..digit(counts[2]).."    "..timer..extra)
+                  end
                   """
-                  s=s.replace(marker,solo.replace('DBNAME',stats))
+                  s=s[:a]+compact.replace("DBNAME",stats).replace("FONTFILE",'"Interface\\\\'+font.replace('/','\\\\')+'"' if font else 'nil')+s[b:]
+                  s=s.replace('if state.solo then reset() end','if state.solo then text:SetFont(S.bold,14,"OUTLINE");text:SetJustifyH("LEFT");frame:SetWidth(296);text:SetWidth(272);reset() end')
+                  assert 'frame:SetWidth(296);' in s
+                  grid=r"""local function digit(n)
+                      if type(n)~="number" then return "|cffaaaaaa?|r" end
+                      local c=n==5 and "55ff55" or n==4 and "ffae00" or n==3 and "ffff00" or "ffffff"
+                      return "|cff"..c..n.."|r"
+                  end
+                  local cols={}
+                  local function hideGrid()
+                      for _,v in ipairs(cols) do v:Hide() end
+                      text:Show()
+                  end
+                  local function render(list,extra)
+                      if not cfg.partyProgress then frame:Hide();return end
+                      text:Hide()
+                      local font=FONTFILE
+                      if not font and LibStub then
+                          local m=LibStub("LibSharedMedia-3.0",true)
+                          if m then font=m:Fetch("font","Oswald",true) end
+                      end
+                      local used=0
+                      local function cell(x,y,w,str,left)
+                          used=used+1
+                          local v=cols[used]
+                          if not v then
+                              v=frame:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+                              v:SetFont(font or S.bold,16,"OUTLINE")
+                              v:SetWordWrap(false)
+                              cols[used]=v
+                          end
+                          v:ClearAllPoints()
+                          v:SetPoint("TOPLEFT",frame,"TOPLEFT",x,-y)
+                          v:SetWidth(w)
+                          v:SetHeight(22)
+                          v:SetJustifyH(left and "LEFT" or "CENTER")
+                          v:SetText(str)
+                          v:Show()
+                      end
+                      local base="|TInterface\\AddOns\\RASPUI_TigerGang\\"
+                      cell(137,0,34,base.."Bolt.tga:18:18|t")
+                      cell(171,0,34,base.."Paw.tga:18:18|t")
+                      local y=22
+                      for _,r in ipairs(list) do
+                          cell(4,y,130,r[1],true)
+                          if r[4] then cell(137,y,68,r[4])
+                          else
+                              cell(137,y,34,digit(r[2]))
+                              cell(171,y,34,digit(r[3]))
+                          end
+                          y=y+21
+                      end
+                      for _,v in ipairs(extra) do cell(4,y,284,v,true);y=y+22 end
+                      for i=used+1,#cols do cols[i]:Hide() end
+                      frame:SetWidth(#extra>0 and 296 or 210)
+                      frame:SetHeight(y+3)
+                      frame:Show()
+                  end
+                  """
+                  s=s.replace('local function publish(s)',grid.replace("FONTFILE",'"Interface\\\\'+font.replace('/','\\\\')+'"' if font else 'nil')+'local function publish(s)\n    hideGrid()')
+                  s=s.replace('local records=readQuest(5201,5)','local roster={}\n    local records=readQuest(5201,5)')
+                  i=s.index('        if offline then',s.index('local roster={}'))
+                  j=s.index('    if villageEnabled and stats',i)
+                  s=s[:i]+"""        local item={className(unit,name)}
+                          roster[#roster+1]=item
+                          if offline then item[4]=tr("Descon.","Offline")
+                          elseif notOnQuest then item[4]=tr("Sin misión","No quest")
+                          else
+                              local shaman,ursa
+                              if online and record then
+                                  shaman,ursa=record.counts.shaman,record.counts.ursa
+                                  if record.complete then shaman,ursa=5,5 end
+                              end
+                              item[2],item[3]=shaman,ursa
+                              if membership==true or hasProgress then participants=participants+1 end
+                              if (shaman and shaman<5) or (ursa and ursa<5) then confirmedIncomplete=true end
+                              everyone=everyone and shaman==5 and ursa==5
+                          end
+                      end
+                  """+s[j:]
+                  i=s.index('    if everyone and participants>0 then')
+                  j=s.index('    local ok,giants=',i)
+                  s=s[:i]+'    rows={}\n'+s[j:]
+                  i=s.index('    local times={}',s.index('    local ok,giants='))
+                  j=s.index('local events=CreateFrame',i)
+                  s=s[:i]+'    render(roster,rows)\nend\n'+s[j:]
                   after[k]=s.encode()
                   test=r"""local cfg={partyProgress=true,announceVillage=true,announceDone=true}
                   local winter,group,raid,on,done,giants=true,false,false,true,false,false
-                  local T={cfg=cfg,inWinter=function()return winter end,say=error}
+                  local T={cfg=cfg,inWinter=function()return winter end,say=function()error(RASPUIShared.tigerGang.progressError)end,className=function(_,n)return "|cffffff00"..n.."|r" end}
                   RASPUIShared={tigerGang=T,locale="esES"}
                   DBNAME={[5201]=900,best=80}
                   function GetServerTime()return 1000 end
@@ -115,7 +219,11 @@ jobs:
                   function UnitName()return "Test" end
                   local shown,txt=false,""
                   local f=setmetatable({Hide=function()shown=false end,Show=function()shown=true end,IsShown=function()return shown end,SetText=function(_,s)txt=s end,GetStringHeight=function()return 40 end},{__index=function()return function()end end})
-                  f.CreateFontString=function()return f end
+                  local cells={}
+                  f.CreateFontString=function()
+                   local v=setmetatable({GetStringHeight=f.GetStringHeight,SetText=function(v,s)v.value=s;if v==cells[1] then txt=s end end,SetPoint=function(t,_,_,_,x,y)t.x=x;t.y=y end},{__index=function()return function()end end})
+                   cells[#cells+1]=v;return v
+                  end
                   function CreateFrame()return f end
                   C_Timer={NewTicker=function(_,fn)T.run=fn end}
                   C_QuestLog={IsOnQuest=function(id)if id==5201 then return on end return giants end,IsComplete=function()return done end,GetQuestObjectives=function()return {{text="Shaman 2/5"},{text="Ursa 4/5"}} end}
@@ -123,10 +231,30 @@ jobs:
                   """ .replace('DBNAME',stats)+s+"""
                   end
                   loadPanel()
-                  T.run();assert(shown and txt:find("2/5") and txt:find("4/5") and txt:find("01:40") and txt:find("01:20"))
-                  done=true;T.run();assert(txt:find("Listo"))
-                  on=false;done=false;giants=true;T.run();assert(txt:find("Sin misión") and txt:find("Rampaging Giants"))
+                  T.run();assert(shown and txt:find("|cffffffff2|r",1,true) and txt:find("|cffffae004|r",1,true) and txt:find("01:40") and not txt:find("/5"))
+                  done=true;T.run();assert(txt:find("|cff55ff555|r",1,true))
+                  on=false;done=false;T.run();assert(txt:find("Sin misión"))
                   group=true;T.run();assert(shown and txt:find("Progreso no disponible"))
+                  function GetNumSubgroupMembers()return 1 end
+                  function UnitGUID(u)return u end
+                  function UnitFullName(u)return u,"" end
+                  function UnitIsConnected()return true end
+                  cfg.announceDone=false;cfg.announceVillage=false
+                  Enum={TooltipDataLineType={QuestPlayer=1,QuestObjective=2}}
+                  C_TooltipInfo={GetQuestPartyProgress=function(q)
+                   if q~=5201 then return {lines={}} end
+                   local lines={}
+                   for _,u in ipairs({"player","party1"}) do
+                    table.insert(lines,{type=1,guid=u,leftText=u})
+                    table.insert(lines,{type=2,leftText="Winterfall Shaman",numFulfilled=3,numRequired=5})
+                    table.insert(lines,{type=2,leftText="Winterfall Ursa",numFulfilled=0,numRequired=5})
+                   end
+                   return {lines=lines}
+                  end}
+                  T.run()
+                  assert(cells[4].value=="|cffffff00player|r" and cells[7].value=="|cffffff00party1|r")
+                  assert(cells[2].x==cells[5].x and cells[3].x==cells[6].x)
+                  assert(cells[5].value=="|cffffff003|r" and cells[6].value=="|cffffffff0|r")
                   raid=true;T.run();assert(not shown)
                   group=false;raid=false;T.run();assert(shown)
                   winter=false;T.run();assert(not shown)
@@ -146,7 +274,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.39
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.39" --notes "Tiger Gang muestra el progreso personal en solitario en Winterspring, con objetivos, vuelta y récord cuando estén disponibles. Respeta la opción de progreso, sin avisos de grupo en solitario. Núcleo solo versión."
+          tag=addon-v2.0.40
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.40" --notes "Tiger Gang: rayo y huella con cantidades y cronómetro en solitario. En grupo, nombres en color de clase y contadores por columnas. Del 0 al 2 blanco, 3 amarillo, 4 ámbar y 5 verde. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
