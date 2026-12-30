@@ -1,0 +1,342 @@
+name: tiger204
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/tiger204.yml"]
+permissions:
+  contents: write
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/Interface/AddOns prior
+          tag=$(gh api 'repos/{owner}/{repo}/releases?per_page=100' --jq '[.[]| select(.draft==false and any(.assets[]; .name=="RASPUI_TigerGang.zip"))][0].tag_name')
+          echo "Tiger Gang $tag"
+          gh release download "$tag" -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.0-beta1.91 -p RASPUI_Rutas.zip
+          gh release download addon-v2.0.3 -p RASPUI.zip -D prior
+          for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("RASPUI_TigerGang/Reputation.lua")
+          s=p.read_text()
+          a=s.index("local ranks=")
+          b=s.index("local base=",a)
+          s=s[:a]+'local ranks={[4]="Neutral",[5]="Friendly",[6]="Honored",[7]="Revered",[8]="Exalted"}\n'+s[b:]
+          s=s.replace('f:SetSize(266,23)','f:SetSize(266,23)\nf:SetClampRectInsets(0,0,17,-74)').replace('UIParent,"TOP",0,-2','UIParent,"TOP",0,-19')
+          s=s.replace('local function place()', 'local dragged=false\nlocal function place()').replace('if IsShiftKeyDown() then f:StartMoving()', 'dragged=true; if IsShiftKeyDown() then f:StartMoving()')
+          a=s.index('local function update(')
+          b=s.index('    if event=="QUEST_TURNED_IN" and quests[id] then pending',a)
+          s=s[:a]+'''for i=5,8 do
+              local x=math.min(264,1+264*base[i]/42000)
+              local mark=f:CreateTexture(nil,"OVERLAY",nil,-1)
+              mark:SetSize(2,21)
+              mark:SetPoint("TOP",f,"TOPLEFT",x,-1)
+              mark:SetColorTexture(1,.77,.28,1)
+              local text=label(0,11)
+              text:ClearAllPoints()
+              text:SetPoint("BOTTOM",f,"TOPLEFT",math.max(22,math.min(244,x)),1)
+              text:SetText(ranks[i])
+          end
+          local armed,away=false,false
+          local function activeQuest()
+              if not C_QuestLog then return false end
+              for q in pairs(quests) do
+                  if C_QuestLog.IsOnQuest and C_QuestLog.IsOnQuest(q) then return true end
+                  if not C_QuestLog.IsOnQuest and C_QuestLog.GetLogIndexForQuestID and (C_QuestLog.GetLogIndexForQuestID(q) or 0)>0 then return true end
+              end
+              return false
+          end
+          local function update(_,event,id,second)
+              local now=GetTime()
+              if not elapsed then elapsed,n,gained,measured=0,0,0,0 end
+              if started then elapsed=elapsed+math.max(0,now-started) end
+              started=nil
+              if event=="PLAYER_LEAVING_WORLD" then away=true end
+              if event=="PLAYER_ENTERING_WORLD" then away=false end
+              if event=="QUEST_ACCEPTED" or event=="QUEST_TURNED_IN" or event=="QUEST_REMOVED" then track(event,id,second) end
+              inside=not away and T.inWinter()
+              if not inside then last,delta,pending=nil,nil,nil; f:Hide();return end
+              local accepting=event=="QUEST_ACCEPTED" and (quests[id] or quests[second])
+              if not UnitIsAFK("player") and (accepting or activeQuest()) then started=now end
+          '''+s[b:]
+          s=s.replace('{"PLAYER_ENTERING_WORLD",','{"PLAYER_LEAVING_WORLD","QUEST_LOG_UPDATE","PLAYER_ENTERING_WORLD",')
+          s=s.replace('local clock=GetServerTime or time','local clock=function() return elapsed end\n    if not T.activeClock then for q in pairs(quests) do starts[q]=nil end;T.activeClock=true end')
+          s=s.replace('local sec=math.max(0,clock()-start)','local sec=math.max(0,math.floor(clock()-start))')
+          s=s.replace('if r<8 and n>0 then','if r<8 and n>0 and measured>0 then')
+          s+="""
+          f:SetScript("OnMouseDown",function(_,button)
+              dragged=false
+              armed=button=="LeftButton" and not IsShiftKeyDown()
+          end)
+          f:SetScript("OnMouseUp",function(_,button)
+              local click=armed and not dragged and button=="LeftButton" and not IsShiftKeyDown()
+              armed=false
+              if not click or not f:IsMouseOver() or not T.inWinter() then return end
+              local ok,r,total=pcall(read)
+              if not ok or not r then return end
+              local msg=ranks[r].." "..number(total).." · "
+              if total>=42000 then
+                  msg=msg..tr("0 misiones","0 quests").." · 0 h 00 min"
+              elseif n and n>0 and gained>0 then
+                  local remaining=42000-total
+                  local mins=math.ceil(remaining*measured/gained/60)
+                  msg=msg.."~"..math.ceil(remaining*n/gained)..tr(" misiones hasta Exalted"," quests to Exalted").." · "
+                  msg=msg..(mins>0 and string.format("~%d h %02d min",math.floor(mins/60),mins%60) or tr("Tiempo pendiente","Time pending"))
+              else
+                  msg=msg..tr("Estimación pendiente de una entrega","Estimate pending a turn-in")
+              end
+              local send=(C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+              if IsInGroup() and send then send(msg,"PARTY") else print(msg) end
+          end)
+          """
+          assert "local armed" in s and "mark:SetSize" in s and 'dragged=true' in s
+          p.write_text(s)
+          PY
+          cat > TurnIn.lua <<'BEAM'
+          local folder,N=...
+          local T=RASPUIShared and RASPUIShared.tigerGang
+          if not T or not C_QuestLog or not C_QuestLog.IsComplete then return end
+          local M,S,V=C_Map,C_SuperTrack,C_Navigation
+          local frame=CreateFrame("Frame",nil,UIParent)
+          frame:SetSize(1,1)
+          frame:EnableMouse(false)
+          frame:SetFrameStrata("HIGH")
+          frame:Hide()
+          local function art(file,w,h,y)
+           local t=frame:CreateTexture(nil,"ARTWORK")
+           t:SetTexture("Interface\\AddOns\\"..folder.."\\"..file..".tga")
+           t:SetSize(w,h)
+           t:SetPoint("CENTER",frame,"CENTER",0,y)
+           t:SetBlendMode("ADD")
+           return t
+          end
+          art("Ring",88,26,0)
+          art("Ray",72,190,95):SetVertexColor(1,.72,.28,.46)
+          art("Ray",40,190,95)
+          local core=frame:CreateTexture(nil,"OVERLAY")
+          core:SetSize(3,190)
+          core:SetPoint("BOTTOM",frame,"CENTER")
+          core:SetColorTexture(1,.83,.34,.92)
+          local tag=CreateFrame("Frame",nil,frame)
+          tag:SetClampedToScreen(true)
+          tag:SetSize(210,42)
+          tag:EnableMouse(false)
+          local bg=tag:CreateTexture(nil,"BACKGROUND")
+          bg:SetAllPoints()
+          bg:SetColorTexture(.056,.061,.071,.94)
+          local edge=tag:CreateTexture(nil,"BORDER")
+          edge:SetPoint("TOPLEFT")
+          edge:SetPoint("TOPRIGHT")
+          edge:SetHeight(1)
+          edge:SetColorTexture(87/255,219/255,203/255,1)
+          local function label(y,size)
+           local t=tag:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+           t:SetPoint("TOP",0,y)
+           local w=RASPUIShared and RASPUIShared.widgets
+           if w and w.font then pcall(w.font,t,size) end
+           return t
+          end
+          local name=label(-5,14)
+          local yards=label(-23,12)
+          yards:SetTextColor(87/255,219/255,203/255)
+          name:SetTextColor(1,1,1)
+          local herb,owned,active
+          local function sample(old,f,id,x,y,d,title)
+           if not id or not x or not y or not d or not title or x<0 or y<0 or x>100 or y>100 then return end
+           x,y=x/100,y/100
+           if not old or old.id~=id or old.x~=x or old.y~=y or old.title~=title then
+            old={f=f,id=id,x=x,y=y,title=title}
+           end
+           old.time=GetTime()
+           old.d=d
+           old.arrived=d<=3 or (old.arrived and d<=5)
+           return old
+          end
+          local function detect()
+           if not T.inWinter() then return end
+           local log=C_QuestLog
+           local complete=false
+           for _,id in ipairs({4970,5201,5981}) do
+            local on=log.IsOnQuest and log.IsOnQuest(id) or (log.GetLogIndexForQuestID and (log.GetLogIndexForQuestID(id) or 0)>0)
+            if on and log.IsComplete(id) then complete=true;break end
+           end
+           if not complete then return end
+           local id=M.GetBestMapForUnit("player")
+           if id~=1452 and id~=83 then return end
+           local pos=M.GetPlayerMapPosition(id,"player")
+           if not pos then return end
+           local x,y=pos:GetXY()
+           local w,h=M.GetMapWorldSize(id)
+           if not w or w<=0 or not h or h<=0 then return end
+           local d=math.sqrt(((x-.499)*w)^2+((y-.098)*h)^2)
+           return sample(herb,UIParent,id,49.9,9.8,d,"Rivern Frostwind")
+          end
+          local function matches(p,t)
+           if not p or not t or p.uiMapID~=t.id or not p.position then return false end
+           local x,y=p.position.x,p.position.y
+           if not x or not y then x,y=p.position:GetXY() end
+           return x and y and math.abs(x-t.x)<.0005 and math.abs(y-t.y)<.0005
+          end
+          local function release()
+           frame:Hide()
+           active=nil
+           if not owned then return end
+           if not matches(M.GetUserWaypoint(),owned) then owned=nil return end
+           if InCombatLockdown() then return end
+           M.ClearUserWaypoint()
+           owned.placed=nil
+           owned=nil
+          end
+          local function live(t)
+           return t and t.f:IsVisible() and GetTime()-t.time<1.6
+          end
+          local function tick()
+           local t=live(herb) and herb
+           if not t or t.d>100 or M.GetBestMapForUnit("player")~=t.id then release() return end
+           if active~=t then release() end
+           local p=M.GetUserWaypoint()
+           if owned and not matches(p,owned) then owned=nil frame:Hide() end
+           if not owned then
+            if p or InCombatLockdown() or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(t.id)) then return end
+            if t.placed and GetTime()-t.placed<1 then return end
+            t.placed=GetTime()
+            M.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(t.id,t.x,t.y))
+            if not matches(M.GetUserWaypoint(),t) then return end
+            active,owned=t,t
+            t.nextTry=0
+            name:SetText(t.title)
+            tag:SetWidth(math.max(132,(name:GetStringWidth() or 0)+28))
+           end
+           if owned~=t then frame:Hide() return end
+           if not S.IsSuperTrackingUserWaypoint() then
+            frame:Hide()
+            if not InCombatLockdown() and GetTime()>=t.nextTry then
+             t.nextTry=GetTime()+.4
+             S.SetSuperTrackedUserWaypoint(true)
+            end
+            return
+           end
+           local nav=V.GetFrame()
+           if not nav or (V.WasClampedToScreen and V.WasClampedToScreen()) then frame:Hide() return end
+           local x,y=nav:GetCenter()
+           if not x or not y or (x==0 and y==0) then frame:Hide() return end
+           local scale=nav:GetEffectiveScale()/UIParent:GetEffectiveScale()
+           x,y=x*scale,y*scale
+           frame:ClearAllPoints()
+           frame:SetPoint("CENTER",UIParent,"BOTTOMLEFT",x,y)
+           tag:ClearAllPoints()
+           if UIParent:GetHeight()-y<238 then tag:SetPoint("TOP",frame,"CENTER",0,-16)
+           else tag:SetPoint("BOTTOM",frame,"CENTER",0,190) end
+           yards:SetText(math.floor(t.d+.5).." yd")
+           frame:Show()
+          end
+          local driver=CreateFrame("Frame")
+          local elapsed=0
+          driver:SetScript("OnUpdate",function(_,dt)
+           local now=GetTime()
+           if not driver.checkAt or now>=driver.checkAt then
+            driver.checkAt=now+.25
+            local ok,value=pcall(detect)
+            herb=ok and value or nil
+           end
+           if not herb and not owned then return end
+           elapsed=elapsed+dt
+           if elapsed<.035 then return end
+           elapsed=0
+           if not pcall(tick) then frame:Hide() end
+          end)
+          driver:RegisterEvent("PLAYER_LOGOUT")
+          driver:RegisterEvent("PLAYER_LEAVING_WORLD")
+          driver:SetScript("OnEvent",function() herb=nil pcall(release) end)
+          BEAM
+          cp TurnIn.lua RASPUI_TigerGang/
+          unzip -jq RASPUI_Rutas.zip '*/Ring.tga' '*/Ray.tga' -d RASPUI_TigerGang
+          printf '\nTurnIn.lua\n' >> RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.4/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.4/' RASPUI/RASPUI.toc
+          for n in RASPUI RASPUI_TigerGang; do
+           grep -F '## Version: 2.0.4' "$n/$n.toc"
+           zip -qr "$n.zip" "$n"
+           unzip -tq "$n.zip"
+          done
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y lua5.1 >/dev/null
+          for f in RASPUI_TigerGang/*.lua;do luac5.1 -p "$f";done
+          cat > test201.lua <<'LUA'
+          local t,here,afk,rep,shift,quest=0,true,false,6200,false,true
+          local frames,chat={},{}
+          local methods={SetScript=function(s,k,f)s.scripts[k]=f end,IsMouseOver=function()return true end,IsVisible=function()return true end,GetCenter=function()return 100,100 end,GetEffectiveScale=function()return 1 end,GetHeight=function()return 900 end,GetStringWidth=function()return 96 end,Show=function(s)s.visible=true end,Hide=function(s)s.visible=false end}
+          local function obj() return setmetatable({scripts={}},{__index=function(_,k)return methods[k] or function()end end}) end
+          methods.CreateTexture=obj;methods.CreateFontString=obj
+          UIParent=obj()
+          function CreateFrame()local f=obj();frames[#frames+1]=f;return f end
+          RASPUIShared={locale="esES",tigerGang={cfg={},inWinter=function()return here end,say=function()end}}
+          function GetTime()return t end
+          function UnitIsAFK()return afk end
+          function IsShiftKeyDown()return shift end
+          function IsInGroup()return true end
+          function SendChatMessage(m,c)assert(c=="PARTY");chat[#chat+1]=m end
+          C_Reputation={GetFactionDataByID=function() return {reaction=rep>=42000 and 8 or 5,currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep} end}
+          local done=false
+          C_QuestLog={IsOnQuest=function(id)return quest and id==5201 end,IsComplete=function(id)return done and id==5201 end}
+          dofile("RASPUI_TigerGang/Reputation.lua")
+          local f=frames[1]
+          local function fire(e,id)f.scripts.OnEvent(f,e,id)end
+          local function click()f.scripts.OnMouseDown(f,"LeftButton");f.scripts.OnMouseUp(f,"LeftButton")end
+          fire("PLAYER_ENTERING_WORLD");fire("QUEST_ACCEPTED",5201)
+          t=15;here=false;fire("ZONE_CHANGED_NEW_AREA")
+          t=915;here=true;fire("ZONE_CHANGED_NEW_AREA")
+          t=930;afk=true;fire("PLAYER_FLAGS_CHANGED")
+          t=1930;afk=false;fire("PLAYER_FLAGS_CHANGED")
+          t=1960;rep=6300;fire("UPDATE_FACTION");fire("QUEST_TURNED_IN",5201)
+          click();print(chat[1]);assert(chat[1]:find("Friendly 6.300") and chat[1]:find("357") and chat[1]:find("5 h 57 min"))
+          shift=true;click();shift=false;assert(#chat==1)
+          rep=42000;fire("UPDATE_FACTION");click();assert(chat[2]:find("Exalted") and chat[2]:find("0 h 00 min"))
+          local pin
+          C_Map={GetBestMapForUnit=function()return 1452 end,GetPlayerMapPosition=function()return {GetXY=function()return .49,.098 end}end,GetMapWorldSize=function()return 7000,4600 end,SetUserWaypoint=function(p)pin=p end,GetUserWaypoint=function()return pin end,ClearUserWaypoint=function()pin=nil end}
+          C_SuperTrack={IsSuperTrackingUserWaypoint=function()return true end}
+          C_Navigation={GetFrame=function()return UIParent end}
+          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={x=x,y=y}} end}
+          function InCombatLockdown()return false end
+          assert(loadfile("TurnIn.lua"))("RASPUI_TigerGang",{})
+          local driver=frames[#frames];driver.checkAt=0
+          local function tick()t=t+1;driver.scripts.OnUpdate(driver,1)end
+          tick();assert(not pin)
+          done=true;tick();assert(pin and frames[2].visible)
+          quest=false;tick();assert(not pin and not frames[2].visible)
+          local other={uiMapID=1};pin=other;quest=true;tick();assert(pin==other and not frames[2].visible)
+          print("PASS active minutes, party, shift, exalted, turn-in and waypoint ownership")
+          LUA
+          lua5.1 test201.lua
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),assert=require('assert'),path=require('path')
+          ;(async()=>{
+           const dir=path.resolve('fixture/Interface/AddOns')
+           for(let i=0;i<8;i++){
+           const c=(await rel.check()).addon
+           console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.4'&&c.pieces.RASPUI.version==='v2.0.4'){
+           await rel.autoUpdate(c,dir,console.log)
+           assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
+           console.log("PASS Updater")
+           return
+           }
+           await new Promise(r=>setTimeout(r,8000))
+           }
+           throw Error('catalog')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          EOF
+          gh release create addon-v2.0.4 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.4" --notes "Reputación con marcas doradas hasta Exalted. Clic izquierdo para compartir rango, puntos, misiones y horas de farmeo en party. Mayús para mover. Haz de Rivern a menos de 100 yardas con misión completada y sin otro destino marcado. Pruebas simuladas."
+          node check.cjs
+          for n in RASPUI RASPUI_TigerGang;do diff -qr "$n" "fixture/Interface/AddOns/$n";done
