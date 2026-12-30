@@ -1,4 +1,4 @@
-name: TigerGang 2.0.46 altura original de Rivern
+name: TigerGang 2.0.47 iconos de progreso
 on:
   push:
     branches: [main]
@@ -21,23 +21,325 @@ jobs:
           gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
           for n in RASPUI_TigerGang RASPUI; do
             tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
-            test "$tag" = addon-v2.0.45
+            test "$tag" = addon-v2.0.46
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.45
+          test "$tag" = addon-v2.0.46
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.45
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.45; fi
+            v=2.0.46
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.46; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
-          gh release download addon-v2.0.30 -p RASPUI_TigerGang.zip -D original
-          echo "31094726b4dc71d1cebcfd098afb645a76d0136a7fa13e1bc840a42522d66feb  original/RASPUI_TigerGang.zip" | sha256sum -c
-      - name: Recuperar la medición 3D original y verificar los ZIP
+      - name: Comprobar el rayo y la huella en solitario y en grupo
         run: |
           set -eu
           sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          cat > paneltest.lua <<'LUA'
+          -- Lua 5.1, or texlua paneltest.lua fixed/Progress.lua
+          local target=assert(arg[1],"Pass path to Progress.lua")
+          local widgets={}
+          local methods={}
+          for key in ("SetFrameLevel SetFrameStrata SetClampedToScreen SetMovable EnableMouse RegisterForDrag SetJustifyH SetJustifyV SetSpacing SetWordWrap SetNonSpaceWrap SetHighlightTexture LockHighlight UnlockHighlight SetTextColor SetVertexColor SetTexCoord SetShadowColor SetShadowOffset SetDrawLayer SetAllPoints SetFontObject"):gmatch("%S+") do methods[key]=function()end end
+          local function new(kind,parent)
+           local o=setmetatable({kind=kind,parent=parent,show=true,alpha=1,scripts={},events={},width=0,height=0},{__index=methods})
+           widgets[#widgets+1]=o
+           return o
+          end
+          function methods:Show()self.show=true end
+          function methods:Hide()self.show=false end
+          function methods:SetShown(v)self.show=v end
+          function methods:IsShown()return self.show end
+          function methods:IsVisible()return self.show and self.alpha>0 and (not self.parent or self.parent:IsVisible()) end
+          function methods:SetAlpha(v)self.alpha=v end
+          function methods:SetWidth(v)self.width=v end
+          function methods:SetHeight(v)self.height=v end
+          function methods:SetSize(w,h)self.width=w;self.height=h end
+          function methods:GetWidth()return self.width end
+          function methods:GetHeight()return self.height end
+          function methods:GetCenter()return 960,540 end
+          function methods:SetScript(k,fn)self.scripts[k]=fn end
+          function methods:RegisterEvent(k)self.events[k]=true end
+          function methods:SetPoint(...)self.point={...} end
+          function methods:ClearAllPoints()self.point=nil end
+          function methods:CreateTexture()return new("Texture",self) end
+          function methods:CreateFontString()return new("FontString",self) end
+          function methods:SetTexture(s)self.image=s;return true end
+          function methods:SetText(s)self.text=tostring(s or "") end
+          function methods:GetText()return self.text end
+          function methods:GetStringHeight()return 19 end
+          function methods:GetStringWidth()return 48 end
+          function methods:SetFont(s,sz)
+           if not s or s:find("Interface\\RASPUI",1,true) then return false end
+           self.font=s
+           return true
+          end
+          UIParent=new("Frame")
+          UIParent:SetSize(1920,1080)
+          function CreateFrame(kind,n,p)return new(kind,p) end
+          local group,raid,q,complete,map,zone=false,false,true,false,1452,false
+          local cfg={partyProgress=true,announceVillage=false,announceDone=false}
+          local messages={}
+          local T={cfg=cfg,inWinter=function()return zone end,say=function(s)messages[#messages+1]=s end,className=function(_,s)return "|cffffff00"..s.."|r" end}
+          STANDARD_TEXT_FONT="Fonts\\FRIZQT__.TTF"
+          RASPUIShared={tigerGang=T,locale="esES",font="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_400Regular.ttf",bold="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_700Bold.ttf"}
+          RASPUITigerGangQuestStarts={}
+          function IsInGroup()return group end
+          function IsInRaid()return raid end
+          function GetNumSubgroupMembers()return group and 1 or 0 end
+          function UnitGUID(u)return u end
+          function UnitName(u)return u=="player" and "PlayerTest" or "PartyTest" end
+          function UnitFullName(u)return UnitName(u),"" end
+          function UnitIsConnected(u)return true end
+          function GetTime()return 1200 end
+          GetServerTime=GetTime
+          function issecretvalue(v)return false end
+          function GetRealZoneText()return "" end
+          function InCombatLockdown()return false end
+          C_Map={GetBestMapForUnit=function()return map end,GetMapInfo=function(id)return {parentMapID=0,name=""} end}
+          C_Timer={NewTicker=function(_,fn)T.run=fn;return {} end,After=function(_,fn)fn()end}
+          C_QuestLog={
+           IsOnQuest=function(id)return id==5201 and q end,
+           IsUnitOnQuest=function(_,id)return id==5201 and q end,
+           GetLogIndexForQuestID=function(id)if q and id==5201 then return 1 end end,
+           IsComplete=function(id)return id==5201 and complete end,
+           GetQuestObjectives=function(id)if id==5201 then return {{text="Winterfall Shaman 2/5",numFulfilled=2},{text="Winterfall Ursa 4/5",numFulfilled=4}} end end}
+          Enum={TooltipDataLineType={QuestPlayer=1,QuestObjective=2}}
+          local function api(id)
+           local lines={}
+           if id==5201 then
+            for _,u in ipairs({"player","party1"}) do
+             lines[#lines+1]={type=1,guid=u,leftText=UnitName(u)}
+             lines[#lines+1]={type=2,leftText="Winterfall Shaman",numFulfilled=u=="player" and 2 or 3,numRequired=5}
+             lines[#lines+1]={type=2,leftText="Winterfall Ursa",numFulfilled=u=="player" and 4 or 0,numRequired=5}
+            end
+           end
+           return {lines=lines}
+          end
+          C_TooltipInfo={GetQuestPartyProgress=api}
+          assert(loadfile(target))("RASPUI_TigerGang",{})
+          local checks=0
+          local function visible(label,mode)
+           local update=assert(T.refreshProgress or T.run)
+           update()
+           local regions={}
+           for _,v in ipairs(widgets) do
+            if v:IsVisible() and (v.image or v.text) then
+             regions[#regions+1]=tostring(v.image or v.text)
+            end
+           end
+           local raw=table.concat(regions," "):gsub("/","\\")
+           local function requireUI(b,reason)
+            assert(b,label.." "..reason.." visible=["..raw.."] error="..tostring(T.progressError))
+           end
+           local function has(s)return raw:find(s,1,true) end
+           if mode=="hidden" then
+            requireUI(raw:match("^%s*$"),"unexpected render")
+           elseif mode=="dash" then
+            requireUI(has("|cff999999-|r"),"missing grey dash")
+           else
+            for _,icon in ipairs({"Bolt","Paw"}) do
+             requireUI(has("Interface\\AddOns\\RASPUI_TigerGang\\"..icon),"missing "..icon)
+            end
+            if mode=="done" then requireUI(has("|cff55ff555|r"),"wrong completed status")
+            else
+             requireUI(has("|cffffffff2|r") and has("|cffffae004|r"),"wrong own counts")
+             if mode=="roster" then
+              requireUI(has("PlayerTest") and has("PartyTest") and has("|cffffff003|r") and has("|cffffffff0|r"),"wrong party rows")
+             elseif mode=="solo" then requireUI(not has("PartyTest"),"stale teammate") end
+            end
+           end
+           checks=checks+1
+           print("PASS "..label)
+          end
+          visible("1452 despite T.inWinter=false","solo")
+          map=83;zone=true;visible("83 solo","solo")
+          q=false;visible("no quest","dash")
+          q=true;complete=true;visible("completed","done")
+          complete=false;group=true;cfg.partyProgress=false;visible("party toggle off","solo")
+          cfg.partyProgress=true;visible("party roster","roster")
+          C_TooltipInfo=nil;visible("party API absent","personal")
+          C_TooltipInfo={GetQuestPartyProgress=function()error("simulated failure")end};visible("party API throws","personal")
+          C_TooltipInfo.GetQuestPartyProgress=api;visible("party recovered","roster")
+          group=false;visible("back to solo","solo")
+          group=true;visible("back to party","roster")
+          raid=true;visible("raid","hidden")
+          raid=false;map=1;zone=false;visible("outside Winterspring grouped","hidden")
+          group=false;visible("outside Winterspring solo","hidden")
+          map=1452;visible("re-enter 1452 solo","solo")
+          group=true;visible("1452 party","roster")
+          print("PASS "..checks.." panel checks")
+          local clicked=false
+          for _,v in ipairs(widgets) do
+           if v.kind=='Button' and v:IsVisible() and v.scripts.OnClick then
+            v.scripts.OnClick(v)
+            T.refreshProgress()
+            for _,w in ipairs(widgets) do
+             if w:IsVisible() and (w.text or ''):find("Chamanes") then clicked=true end
+            end
+            break
+           end
+          end
+          assert(clicked,'missing clickable party breakdown')
+          local oldFont=methods.SetFont
+          methods.SetFont=function() error("font unavailable") end
+          group=false
+          visible('party to solo after click','solo')
+          methods.SetFont=oldFont
+          group=true
+          for _,w in ipairs(widgets) do
+           if w.events.GROUP_ROSTER_UPDATE then w.scripts.OnEvent(w,"GROUP_ROSTER_UPDATE") end
+          end
+          visible('roster update','roster')
+          assert(not T.progressError,tostring(T.progressError))
+          print('PASS: party clicks and group roster event')
+          LUA
+          cat > editpanel.py <<'EDIT'
+          from pathlib import Path
+          src=before[k].decode()
+          s=src
+          def replace(a,b):
+           global s
+           assert s.count(a)==1,a
+           s=s.replace(a,b)
+          def cut(a,b,value):
+           global s
+           start=s.index(a);end=s.index(b,start)
+           s=s[:start]+value+s[end:]
+          replace('frame:SetWidth(296)\nframe:SetClampedToScreen(true)','''frame:SetWidth(296)
+          frame:SetHeight(26)
+          frame:SetFrameStrata("HIGH")
+          frame:SetClampedToScreen(true)''')
+          cut('local text=frame:CreateFontString','local function anchor()',r'''local function style(region,size)
+              local function apply(path)
+                  if not path then return false end
+                  local ok,accepted=pcall(region.SetFont,region,path,size,"OUTLINE")
+                  return ok and accepted
+              end
+              if not apply(S.font) and not apply(S.bold) then apply(STANDARD_TEXT_FONT) end
+          end
+          local function marker(file)
+              local icon=frame:CreateTexture(nil,"ARTWORK")
+              icon:SetSize(18,18)
+              icon:SetTexture("Interface\\AddOns\\RASPUI_TigerGang\\"..file..".tga")
+              return icon
+          end
+          local bolt,paw=marker("Bolt"),marker("Paw")
+          local function marks(x1,x2)
+              bolt:ClearAllPoints()
+              bolt:SetPoint("TOPLEFT",frame,"TOPLEFT",x1,-2)
+              paw:ClearAllPoints()
+              paw:SetPoint("TOPLEFT",frame,"TOPLEFT",x2,-2)
+              bolt:Show()
+              paw:Show()
+          end
+          local function inZone()
+              if C_Map and C_Map.GetBestMapForUnit then
+                  local ok,map=pcall(C_Map.GetBestMapForUnit,"player")
+                  if ok and not (issecretvalue and issecretvalue(map)) and (map==1452 or map==83) then return true end
+              end
+              return T.inWinter and T.inWinter()
+          end
+          local function offset(v,default)
+              if type(v)=="number" and v==v and math.abs(v)<10000 then return v end
+              return default
+          end
+          ''')
+          replace('cfg.progressX or 320,cfg.progressY or 75','offset(cfg.progressX,320),offset(cfg.progressY,75)')
+          cut('            text:Show()','            local used=0','''        end
+                  local own={}
+                  local function personalText(i,x,y,w,str)
+                      local region=own[i]
+                      if not region then
+                          region=frame:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+                          style(region,i<=2 and 18 or 14)
+                          own[i]=region
+                      end
+                      region:ClearAllPoints()
+                      region:SetPoint("TOPLEFT",frame,"TOPLEFT",x,-y)
+                      region:SetWidth(w)
+                      region:SetJustifyH("CENTER")
+                      region:SetText(str)
+                      region:Show()
+                      return region
+                  end
+                  local function render(list,extra)
+                      for _,v in ipairs(own) do v:Hide() end
+          ''')
+          replace('v:SetFont(font or S.bold,16,"OUTLINE")','style(v,16)')
+          cut('            local base="|TInterface','            local y=22','''            marks(145,179)
+          ''')
+          cut('        local function publish(s)','local function reset()','')
+          cut('local function showSolo(value)','            local log=C_QuestLog', '''local function showSolo(a,b,extra)
+              hideGrid()
+              local wide=extra and extra~=""
+              local left=wide and 90 or 30
+              frame:SetWidth(wide and 296 or 176)
+              marks(left,left+64)
+              personalText(1,left+20,0,30,a)
+              personalText(2,left+84,0,30,b)
+              local height=26
+              if wide then
+                  local label=personalText(3,10,24,276,extra:sub(2))
+                  height=height+math.max(18,label:GetStringHeight() or 18)
+              elseif own[3] then own[3]:Hide() end
+              frame:SetHeight(height)
+              frame:Show()
+          end
+          local function soloPanel()
+          ''')
+          cut('            hideGrid()\n            local on=active','            local extra=""','''            local on=active(5201)
+          ''')
+          replace('return showSolo("|cff999999-|r"..extra)','return showSolo("|cff999999-|r","|cff999999-|r",extra)')
+          replace('n=tonumber(n) or tonumber(l:match("(%d+)%s*/%s*5"))','n=tonumber(n) or tonumber(l:match("(%d+)%s*/%s*5") or "")')
+          cut('            local base="|TInterface','    local now=GetTime()', '''            showSolo(digit(counts[1]),digit(counts[2]),extra)
+                  end
+          local function tick()
+              if IsInRaid() or not inZone() then
+                  if frame:IsShown() or state.village then reset() end
+                  return
+              end
+              if not IsInGroup() then
+                  if not state.solo then state={config=cfg,solo=true} end
+                  return soloPanel()
+              end
+              if state.solo then state={config=cfg} end
+              if not cfg.partyProgress and not (cfg.announceDone or cfg.announceVillage) then
+                  return soloPanel()
+              end
+          ''')
+          replace('return publish(title..tr("\\nProgreso no disponible","\\nProgress unavailable"))','return soloPanel()')
+          replace('    local records=readQuest(5201,5)','''    local readable,records=pcall(readQuest,5201,5)
+              if not readable then return soloPanel() end''')
+          replace('            local value = C_QuestLog.IsUnitOnQuest(unit, 5201)\n            if plain(value, "boolean") then membership = value end','''            local valid,value = pcall(C_QuestLog.IsUnitOnQuest,unit,5201)
+                      if valid and plain(value, "boolean") then membership = value end''')
+          replace('    render(roster,rows)','    if cfg.partyProgress then render(roster,rows) else soloPanel() end')
+          cut('local function refresh()','T.refreshProgress=refresh','''local function refresh()
+              local ok,err=pcall(tick)
+              if ok then T.progressError=nil;return end
+              T.progressError=err
+              local ready,visible=pcall(function() return not IsInRaid() and inZone() end)
+              if ready and visible then
+                  if pcall(soloPanel) then return end
+                  if pcall(showSolo,digit(nil),digit(nil),"") then return end
+              end
+              frame:Hide()
+          end
+          ''')
+          replace('C_Timer.NewTicker(.5,refresh)','''T.progressTicker=C_Timer.NewTicker(.5,refresh)
+          refresh()''')
+
+          # Keep the roster state on render fallback. Refresh immediately after changes.
+          replace('local events=CreateFrame("Frame")','local refresh\nlocal events=CreateFrame("Frame")')
+          replace('if event~="QUEST_TURNED_IN" or id==5201 then reset() end','if event~="QUEST_TURNED_IN" or id==5201 then reset();refresh() end')
+          replace('local function refresh()','refresh=function()')
+          for start,end in [('local function digit(n)\n','local function reset()'),('local function soloPanel()\n','local function tick()')]:
+           a=s.index(start)+len(start)
+           b=s.index(end,a)
+           s=s[:a]+''.join(line[8:] if line.startswith(' '*8) else line for line in s[a:b].splitlines(True))+s[b:]
+
+          EDIT
           python3 - <<'PY'
           import zipfile,re,subprocess,hashlib
           for mod in ['RASPUI_TigerGang','RASPUI']:
@@ -47,20 +349,20 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.46',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.47',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
-                  k=mod+'/TurnIn.lua'
-                  with zipfile.ZipFile('original/'+file) as old:
-                      assert old.testzip() is None
-                      previous=old.read(k)
-                  print('TurnIn.lua original',hashlib.sha256(previous).hexdigest())
-                  assert hashlib.sha256(previous).hexdigest()=='fdb94843dde586683c962aa13c93cada877a0e4fb0670187ab4ad6b641af4c79'
-                  assert previous.split(b'-- Kalimdor height references')[0]==before[k].split(b'local function playerZ()')[0]
-                  assert b'SetSuperTrackedMapPin' in previous and b'SetSuperTrackedMapPin' not in before[k]
-                  after[k]=previous
-                  assert {p for p in before if before[p]!=after[p]}=={k,toc}
-                  print('PASS: exact 2.0.30 TurnIn.lua, route unchanged, all other Tiger Gang files preserved except TOC')
+                  k=mod+'/Progress.lua'
+                  assert hashlib.sha256(before[k]).hexdigest()=='d495d466522aa85ac57d3f5e7df9ee6d177e37cfd76afdf2a7f8da78e131e776'
+                  assert hashlib.sha256(before[mod+'/TurnIn.lua']).hexdigest()=='fdb94843dde586683c962aa13c93cada877a0e4fb0670187ab4ad6b641af4c79'
+                  assert all(mod+'/'+icon+'.tga' in before for icon in ('Bolt','Paw'))
+                  exec(compile(open('editpanel.py').read(),'editpanel.py','exec'))
+
+                  after[k]=s.encode()
+                  assert hashlib.sha256(after[k]).hexdigest()=='38a227e023f93de9fece8750e7c00ee01e9382a10d7b9d7a4699aaed78e7bbbf'
+                  assert {name for name in before if after[name]!=before[name]}=={k,toc}
+                  Path('Progress.lua').write_bytes(after[k])
+                  subprocess.run(['lua5.1','paneltest.lua','Progress.lua'],check=True)
               for k,v in after.items():
                   if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
               with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
@@ -73,7 +375,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.46
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.46" --notes "Tiger Gang recupera la medición original de altura del haz y del cartel en el camino de Rivern. Se conservan los recorridos y los ajustes de la 2.0.45. El pin del minimapa puede parpadear durante la medición. Núcleo actualizado solo de versión."
+          tag=addon-v2.0.47
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.47" --notes "El rayo y la huella se dibujan independientemente de la fuente en Winterspring. Si los datos de grupo no están disponibles o la lista está desactivada, se muestra el progreso personal. Se conserva la guía 3D de la 2.0.46. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
+
