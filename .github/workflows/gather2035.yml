@@ -1,4 +1,4 @@
-name: Gather 2.0.35 puntos fucsia
+name: Gather 2.0.37 puntos fucsia
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.34
+          test "$tag" = addon-v2.0.36
           for n in RASPUI RASPUI_Gather; do
-            v=2.0.34
-            if [ "$n" = RASPUI_Gather ]; then v=2.0.12; fi
+            v=2.0.36
+            if [ "$n" = RASPUI_Gather ]; then v=2.0.35; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,7 +44,7 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.35',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.37',before[toc])
               assert n==1
               if mod=='RASPUI_Gather':
                   k=mod+'/Pins.lua'
@@ -68,11 +68,15 @@ jobs:
             return
            end
           """
-                  after[k]=s.replace(h[0],h[0]+'\n'+dot).encode()
+                  assert s.count(dot)==1
+                  fixed=dot.replace('"BACKGROUND",nil,-8','"ARTWORK",nil,1')
+                  assert fixed!=dot
+                  after[k]=s.replace(dot,fixed).encode()
+                  dot=fixed
                   test="""local mini={}
           local count=0
-          local parent={GetEffectiveScale=function()return .8 end,CreateTexture=function(_,_,layer)
-           assert(layer=="BACKGROUND")
+          local parent={GetEffectiveScale=function()return .8 end,CreateTexture=function(_,_,layer,_,level)
+           assert(layer=="ARTWORK" and level==1)
            count=count+1
            return {SetColorTexture=function(_,r,g,b,a)assert(r==1 and g==0 and b==1 and a==.85)end,
            SetSize=function(_,w,h)assert(w==2.5 and h==w)end,ClearAllPoints=function()end,
@@ -95,7 +99,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.35
-          gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.35" --notes "Gather muestra solo puntos fucsia de 2 px en el minimapa, sin iconos, aros ni brillo. Mapa grande sin cambios. Núcleo solo versión."
+          tag=addon-v2.0.37
+          gh release create "$tag" RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.37" --notes "Gather recupera la capa visible para los puntos fucsia de 2 px en el minimapa, sin iconos, aros ni brillo. Mapa grande sin cambios. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_Gather.zip -D checked
           for n in RASPUI RASPUI_Gather; do cmp "$n.zip" "checked/$n.zip"; done
