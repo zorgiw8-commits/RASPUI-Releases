@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.23 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.23 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.24 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.24 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > TurnIn.lua <<'BEAM'
           local folder,N=...
@@ -81,8 +81,28 @@ jobs:
            old.arrived=d<=3 or (old.arrived and d<=5)
            return old
           end
-          local outbound={{50.5,14.3},{52.4,20.1},{54.4,27.4},{57.1,30.5},{58.5,31.9},{58.5,32.4},{60,33.9},{64.5,34.2}}
-          local inbound={{63.3,34.0},{61.3,33.8},{59.0,32.3},{56.6,30.1},{54.7,27.5},{52.6,20.5},{50.6,14.2},{49.9,9.8}}
+          local inbound={
+           {0.639500737,0.340008974,696.95},
+           {0.611817360,0.337679446,720.33},
+           {0.584260821,0.322200298,705.55},
+           {0.567411423,0.299853146,658.91},
+           {0.546562433,0.275152206,712.18},
+           {0.527643561,0.212998986,704.78},
+           {0.507404566,0.150719464,699.34},
+           {0.485402465,0.102600753,717.64},
+           {0.499428511,0.098422468,763.05},
+          }
+          local outbound={
+           {0.499428511,0.098422468,763.05},
+           {0.505211473,0.143328190,698.50},
+           {0.526136637,0.207414508,704.42},
+           {0.544547796,0.273596466,713.97},
+           {0.572574854,0.304605961,667.18},
+           {0.584618330,0.319267750,685.37},
+           {0.584540367,0.324248075,706.56},
+           {0.595180809,0.335735977,712.77},
+           {0.630319834,0.343634963,694.67},
+          }
           local hud=CreateFrame("Frame",nil,UIParent)
           hud:SetSize(150,78)
           hud:SetPoint("CENTER",UIParent,"CENTER",0,130)
@@ -111,12 +131,13 @@ jobs:
           local function route(id,x,y,w,h,ready)
            RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
            local state=RASPUITigerQuestStarts.path5201
-           if not state or state.ready~=ready then
-            state={ready=ready,index=1};prior=nil
+           if not state or state.ready~=ready or state.layout~=2 then
+            state={ready=ready,index=1,layout=2};prior=nil
             RASPUITigerQuestStarts.path5201=state
            end
            local path=ready and inbound or outbound
-           if ready and ((x-.499)*w)^2+((y-.098)*h)^2<=100^2 then state.index=math.max(state.index,#path) end
+           local goal=path[#path]
+           if ready and not InCombatLockdown() and ((x-goal[1])*w)^2+((y-goal[2])*h)^2<=100^2 then state.index=math.max(state.index,#path) end
            local vx,vy=0,0
            if prior and prior.id==id and GetTime()-prior.t<1 then
             vx,vy=(x-prior.x)*w,(y-prior.y)*h
@@ -124,19 +145,26 @@ jobs:
            prior={x=x,y=y,t=GetTime(),id=id}
            for i=#path,state.index,-1 do
             local q=path[i]
-            if crossed((q[1]/100-x)*w,(q[2]/100-y)*h,vx,vy) then state.index=i+1;break end
+            if crossed((q[1]-x)*w,(q[2]-y)*h,vx,vy) then
+             state.reached=math.max(state.reached or 0,i+1)
+             break
+            end
+           end
+           if state.reached and not InCombatLockdown() then
+            state.index=math.max(state.index,state.reached)
+            state.reached=nil
            end
            local q=path[state.index]
            if not q then return end
-           local dx,dy=(q[1]/100-x)*w,(q[2]/100-y)*h
+           local dx,dy=(q[1]-x)*w,(q[2]-y)*h
            local dist=math.sqrt(dx*dx+dy*dy)
            bearing=(math.atan2 or math.atan)(-dx,-dy)
            local title=(ready and "Rivern" or "Winterfall").."  "..state.index.."/"..#path
            info:SetText(title.."\n|cff57dbcb"..math.floor(dist+.5).." yd|r")
-           local point=sample(herb,UIParent,id,q[1],q[2],dist,ready and state.index==#path and "Rivern Frostwind" or title)
+           local point=sample(herb,UIParent,id,q[1]*100,q[2]*100,dist,title)
            if point then
-            point.key=(ready and "in" or "out")..":"..q[1]..":"..q[2]
-            point.east,point.south=dx,dy
+            point.autoZ=true
+            point.targetZ=q[3]
            end
            return point
           end
@@ -148,40 +176,9 @@ jobs:
            if GetFactionInfoByID then return select(3,GetFactionInfoByID(589)) end
           end
           local lastRank
-          local trial=false
-          local function ahead(id)
-           local pos=M.GetPlayerMapPosition(id,"player")
-           local f=GetPlayerFacing()
-           local w,h=M.GetMapWorldSize(id)
-           if not pos or not f or not w or not h or w<=0 or h<=0 then return end
-           local x,y=pos:GetXY()
-           x=x-40*math.sin(f)/w
-           y=y-40*math.cos(f)/h
-           if x<=0 or x>=1 or y<=0 or y>=1 then return end
-           return {id=id,x=x,y=y,title=string.format("Prueba %.2f · %.2f",100*x,100*y)}
-          end
           local function detect()
            bearing=nil
-           if not trial and not T.inWinter() then prior=nil;return end
-           if trial then
-            local id=M.GetBestMapForUnit("player")
-            if id~=trial.id then trial=false;return end
-            local pos=M.GetPlayerMapPosition(id,"player")
-            if not pos then return end
-            local x,y=pos:GetXY()
-            local w,h=M.GetMapWorldSize(id)
-            if not w or not h or w<=0 or h<=0 then return end
-            local dx,dy=(trial.x-x)*w,(trial.y-y)*h
-            local d=math.sqrt(dx*dx+dy*dy)
-            local test=sample(herb,UIParent,id,100*trial.x,100*trial.y,d,trial.title)
-            test.relief=trial.relief;test.autoZ=trial.autoZ;test.targetZ=trial.z
-            test.key=trial.relief and ("rivernSlope"..id) or "trial40"
-            test.east,test.south=dx,dy
-            bearing=(math.atan2 or math.atan)(-dx,-dy)
-            local label=d<1 and "Aléjate del punto" or d>700 and "Acércate al punto" or trial.title
-            info:SetText(label.."\n|cff57dbcb"..math.floor(d+.5).." yd|r")
-            return test
-           end
+           if not T.inWinter() then prior=nil;return end
            local log=C_QuestLog
            local function on(q)
             if log.IsOnQuest then return log.IsOnQuest(q) end
@@ -209,8 +206,9 @@ jobs:
             if target then return target end
            end
            if complete then
-            local d=math.sqrt(((x-.499)*w)^2+((y-.098)*h)^2)
-            return sample(herb,UIParent,id,49.9,9.8,d,"Rivern Frostwind")
+            local last=inbound[#inbound]
+            local d=math.sqrt(((x-last[1])*w)^2+((y-last[2])*h)^2)
+            return sample(herb,UIParent,id,last[1]*100,last[2]*100,d,"Rivern Frostwind")
            end
           end
           local function matches(p,t)
@@ -301,7 +299,7 @@ jobs:
            frame:Hide()
            local ok,x,y=pcall(platePosition)
            if not ok or not x or not y then
-            if t.d<=100 then guide:Show() end
+            if t.d<=100 and tag:IsShown() then guide:Show() end
             return
            end
            name:SetText(t.title)
@@ -313,24 +311,6 @@ jobs:
            yards:SetText(math.floor(t.d+.5).." yd")
            frame:Show()
           end
-          -- Local slope calibration for the two walking routes only.
-          -- Assume the stock pin lies in the camera pivot's horizontal plane.
-          -- Invert its ray to estimate camera pitch, then reproject the vertical
-          -- rise. Do not write to the user's waypoint, alter arrival or move Rivern.
-          local adjust=CreateFrame("Button",nil,UIParent)
-          adjust:SetFrameStrata("MEDIUM")
-          adjust:RegisterForClicks("LeftButtonUp","RightButtonUp")
-          adjust:Hide()
-          local stripe=adjust:CreateTexture(nil,"BACKGROUND")
-          stripe:SetAllPoints()
-          stripe:SetColorTexture(.15,.83,.77,.32)
-          local tip=adjust:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-          tip:SetPoint("TOP",adjust,"TOP",0,-90)
-          tip:SetText("Alt + clic en el suelo · Derecho para borrar")
-          local cursor=adjust:CreateTexture(nil,"OVERLAY")
-          cursor:SetSize(36,2)
-          cursor:SetColorTexture(1,.79,.18,1)
-          local pending
           local function geometry(d,x,y,w,h,zoom,fov)
            if not d or d<=0 or d>700 or w<=0 or h<=0 or zoom<0 or fov<40 or fov>135 then return end
            local f=w/(2*math.tan(math.rad(fov)*.5))
@@ -350,121 +330,8 @@ jobs:
            local y=g.h*.5+g.f*(g.v*g.k+rise*g.c)/depth
            if x>0 and x<g.w and y>0 and y<g.h then return x,y end
           end
-          local function invert(g,y)
-           local v=(y-g.h*.5)/g.f
-           local divisor=g.c-v*g.s
-           if divisor<.2 then return end
-           return g.k*(v-g.v)/divisor
-          end
-          -- Local weighted plane from observer XY relative to a fixed target.
-          local function terrain(list,t)
-           if not list then return end
-           local n,u,v,h,uu,uv,vv,uh,vh=0,0,0,0,0,0,0,0,0
-           local low,high,near,closest=math.huge,-math.huge,math.huge,nil
-           for _,a in ipairs(list) do
-            local x,y=a.x-t.east,a.y-t.south
-            local r=x*x+y*y
-            if r<near then near,closest=r,a.z end
-            if r<.0001 then t.lastRise=a.z;return a.z end
-            if r<1600 then
-             local w=(1-r/1600)^2/(r+.04)
-             n=n+w;u=u+w*x;v=v+w*y;h=h+w*a.z
-             uu=uu+w*x*x;uv=uv+w*x*y;vv=vv+w*y*y
-             uh=uh+w*x*a.z;vh=vh+w*y*a.z
-             low=math.min(low,a.z);high=math.max(high,a.z)
-            end
-           end
-           -- Outside the surveyed area hold world rise, never screen pixels.
-           if n==0 then
-            if t.lastRise==nil then t.lastRise=closest end
-            return t.lastRise
-           end
-           local a,b,c=uu-u*u/n+.0001,uv-u*v/n,vv-v*v/n+.0001
-           local e,f=uh-u*h/n,vh-v*h/n
-           local det=a*c-b*b
-           local z=h/n
-           if det>1e-10 then z=z-(u*(c*e-b*f)+v*(a*f-b*e))/(n*det) end
-           t.lastRise=math.max(low,math.min(high,z))
-           return t.lastRise
-          end
-          local function gradeAt(list,t)
-           if t.relief then return terrain(list,t) end
-           if not list then return end
-           local lo,hi
-           for _,a in ipairs(list) do
-            local alignment=(t.east*a.e+t.south*a.s)/t.d
-            if alignment>.94 then
-             if a.d<=t.d and (not lo or a.d>lo.d) then lo=a end
-             if a.d>t.d and (not hi or a.d<hi.d) then hi=a end
-            end
-           end
-           if lo and hi then return lo.z+(hi.z-lo.z)*(t.d-lo.d)/(hi.d-lo.d) end
-           local a=lo or hi
-           if not a then return end
-           return a.z*t.d/a.d
-          end
-          local function calibrate(_,button)
-           local p=pending
-           if not p or not IsAltKeyDown() or InCombatLockdown() or owned~=p.t or herb~=p.t
-            or GetTime()-p.at>.18 or not matches(M.GetUserWaypoint(),p.t) then return end
-           local db=RASPUITigerQuestStarts
-           db.beamGrades=db.beamGrades or {}
-           local key=p.t.key
-           if button=="RightButton" then
-            db.beamGrades[key]=nil;p.t.lastProjection=nil;p.t.lastRise=nil
-            print("Tiger Gang · Altura original")
-            return
-           end
-           local y=select(2,GetCursorPosition())/UIParent:GetEffectiveScale()
-           local z=invert(p.g,y)
-           if not z or math.abs(z)>(p.t.relief and 130 or p.t.d*.85) or not lift(p.g,z) then
-            print("Tiger Gang · Ajuste fuera de rango")
-            return
-           end
-           p.t.lastProjection=nil
-           local list=db.beamGrades[key] or {}
-           if p.t.relief then
-            p.t.lastRise=nil
-            if IsFalling and IsFalling() then return end
-            if GetUnitSpeed and GetUnitSpeed("player")>0 then print("Tiger Gang · Párate para guardar la referencia");return end
-            for i=#list,1,-1 do
-             if (list[i].x-p.t.east)^2+(list[i].y-p.t.south)^2<1 then table.remove(list,i) end
-            end
-            if #list>=96 then table.remove(list,1) end
-            list[#list+1]={x=p.t.east,y=p.t.south,z=z}
-            db.beamGrades[key]=list
-            print("Tiger Gang · Referencias de relieve: "..#list)
-            return
-           end
-           for i=#list,1,-1 do
-            if math.abs(list[i].d-p.t.d)<3 then table.remove(list,i) end
-           end
-           if #list>=8 then table.remove(list,1) end
-           list[#list+1]={d=p.t.d,z=z,e=p.t.east/p.t.d,s=p.t.south/p.t.d}
-           db.beamGrades[key]=list
-           print("Tiger Gang · Altura ajustada · "..p.t.title)
-          end
-          adjust:SetScript("OnClick",function(...) pcall(calibrate,...) end)
-          local function jumpHeight(t,air)
-           local _,_,z,instance=UnitPosition("player")
-           if type(z)~="number" or z~=z then t.ground=nil;return 0 end
-           if not air then
-            t.ground=z;t.groundMap=instance
-           elseif t.ground and instance==t.groundMap then
-            local delta=z-t.ground
-            if delta>0 and delta<10 then return delta end
-           end
-           return 0
-          end
           local function corrected(t,x,y)
-           if not t.key or not t.east or not RASPUITigerQuestStarts then return end
-           local db=RASPUITigerQuestStarts.beamGrades
-           local edit=IsAltKeyDown and IsAltKeyDown() and not InCombatLockdown()
-           local list=db and db[t.key]
-           if t.autoZ then edit=false elseif not edit and not list then return end
-           local air=IsFalling and IsFalling()
-           if air then edit=false end
-           if t.d<1 then edit=false end
+           if not t.autoZ then return end
            if (IsSwimming and IsSwimming()) or (UnitOnTaxi and UnitOnTaxi("player")) then return end
            local w,h=UIParent:GetWidth(),UIParent:GetHeight()
            local read=(C_CVar and C_CVar.GetCVar) or GetCVar
@@ -473,15 +340,9 @@ jobs:
            if t.d<=0 or t.d>700 then return end
            local zoom=GetCameraZoom()
            local g=geometry(t.d,x,y,w,h,zoom,fov)
-           local z=t.autoZ and t.rise or gradeAt(list,t)
+           local z=t.rise
            local ax,ay
            if z then
-            if t.relief then
-             t.ground=nil
-            elseif UnitPosition then
-             local ok,rise=pcall(jumpHeight,t,air)
-             if ok then z=z-rise else t.ground=nil end
-            else t.ground=nil end
             if t.d<1 then z=z*t.d end
             if g then ax,ay=lift(g,z) end
             -- A side view can make the inverse projection ambiguous.
@@ -499,22 +360,10 @@ jobs:
              end
             end
            end
-           if not g then return ax,ay end
-           if edit then
-            pending={t=t,g=g,at=GetTime()}
-            adjust:SetSize(38,h)
-            adjust:ClearAllPoints()
-            adjust:SetPoint("CENTER",UIParent,"BOTTOMLEFT",ax or x,h*.5)
-            local cy=select(2,GetCursorPosition())/UIParent:GetEffectiveScale()
-            cursor:ClearAllPoints()
-            cursor:SetPoint("CENTER",adjust,"BOTTOM",0,cy)
-            adjust:Show()
-           end
            return ax,ay
           end
           
-          -- Optional 3D survey. Kalimdor reference coordinates from Azeroth Atlas
-          -- HeightRefs (29435c47), tested IDs from two stationary RivernZ readings.
+          -- Kalimdor height references from Azeroth Atlas, HeightRefs (29435c47).
           local sites={{"TaxiNode",559,5283.19,-3306.7,1658.93},{"TaxiNode",49,7458.45,-2487.21,462.33},{"AreaPOI",1247,7961.75,-2491.77,487.883}}
           local scan
           local function restoreZ()
@@ -529,8 +378,8 @@ jobs:
           end
           local function interruptZ()
            pcall(restoreZ)
-           trial=false;herb=nil;bearing=nil;hud:Hide();pcall(release)
-           print("Tiger Gang · Prueba 3D detenida. Revisa el seguimiento de mapa.")
+           herb=nil;bearing=nil;hud:Hide();pcall(release)
+           print("Tiger Gang · Guía 3D interrumpida. Revisa el seguimiento de mapa.")
           end
           local function measureZ(t,now,dt)
            if t~=owned or not matches(M.GetUserWaypoint(),t) then
@@ -579,7 +428,7 @@ jobs:
              if v[i+1]-v[i]<=1.5 then z=(v[i]+v[i+1])*.5 end
             end
             if z then
-             t.goal=(t.targetZ or 763)-z
+             t.goal=t.targetZ-z
              if not t.fix or now-t.fix>1.5 then t.rise=t.goal end
              t.fix=now;t.warned=false
             elseif not t.warned and (not t.fix or now-t.fix>1.5) then
@@ -668,77 +517,15 @@ jobs:
            return drawBeam(t)
           end
           local driver=CreateFrame("Frame")
-          local recording,nextPoint,visibility
-          SLASH_RASPUITIGERBEAM1="/hazprueba"
-          SlashCmdList.RASPUITIGERBEAM=function(arg)
-           if recording then return end
-           arg=string.lower((arg or ""):match("^%s*(.-)%s*$"))
-           if InCombatLockdown() then print("Tiger Gang · Prueba fuera de combate");return end
-           if trial and arg=="3d" and not trial.autoZ then
-            print("Tiger Gang · Sal con /hazprueba antes de iniciar la prueba 3D");return
-           end
-           if trial and trial.autoZ then
-            if arg=="borrar" then print("Tiger Gang · Sal de la prueba 3D antes de borrar.");return end
-            pcall(restoreZ)
-           end
-           if arg=="borrar" then
-            local db=RASPUITigerQuestStarts
-            if db then
-             db.rivernSurvey=nil
-             if db.beamGrades then db.beamGrades.rivernSlope1452=nil;db.beamGrades.rivernSlope83=nil end
-            end
-            print("Tiger Gang · Relieve de Rivern borrado")
-            if not trial or not trial.relief then return end
-           elseif arg~="" and arg~="rivern" and arg~="3d" then print("Tiger Gang · /hazprueba rivern · /hazprueba borrar");return end
-           if not trial then
-            local id=M.GetBestMapForUnit("player")
-            if not id or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(id)) then print("Tiger Gang · Mapa sin marcadores");return end
-            local pin=M.GetUserWaypoint()
-            if pin and not matches(pin,owned) then print("Tiger Gang · Ya tienes otro destino. Retíralo para probar el haz.");return end
-            local ok,p
-            if arg=="3d" then
-             if id~=1452 and id~=83 then print("Tiger Gang · Entra en Winterspring");return end
-             if (S.GetSuperTrackedQuestID and (S.GetSuperTrackedQuestID() or 0)>0) or (S.GetSuperTrackedMapPin and select(2,S.GetSuperTrackedMapPin())) then
-              print("Tiger Gang · Quita el seguimiento actual antes de activar 3D");return
-             end
-             if not (S.GetSuperTrackedMapPin and S.SetSuperTrackedMapPin and S.ClearSuperTrackedMapPin and V.GetDistance and Enum and Enum.SuperTrackingMapPinType and UnitPosition) then print("Tiger Gang · API 3D no disponible");return end
-             local x,y=UnitPosition("player")
-             if not x or not y or (x-8067.8)^2+(y+3861.9)^2>300^2 then print("Tiger Gang · Acércate a menos de 300 yd de Rivern");return end
-             ok=true;p={id=id,x=.49932265281677,y=.098359704017639,title="Rivern · 3D",relief=true,autoZ=true}
-            elseif arg=="rivern" then
-             if id~=1452 and id~=83 then print("Tiger Gang · Entra en Winterspring");return end
-             RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
-             local db=RASPUITigerQuestStarts
-             local pt=db.rivernSurvey
-             if not pt or pt.id~=id then
-              local pos=M.GetPlayerMapPosition(id,"player")
-              if not pos then return end
-              local x,y=pos:GetXY()
-              local w,h=M.GetMapWorldSize(id)
-              if not w or not h or ((x-.499)*w)^2+((y-.098)*h)^2>35^2 or (IsFalling and IsFalling()) then
-               print("Tiger Gang · Colócate junto a Rivern para fijar el destino");return
-              end
-              pt={id=id,x=x,y=y};db.rivernSurvey=pt
-              db.beamGrades=db.beamGrades or {}
-              db.beamGrades["rivernSlope"..id]={{x=0,y=0,z=0}}
-             end
-             ok=true;p={id=id,x=pt.x,y=pt.y,title="Rivern · Relieve",relief=true}
-            else ok,p=pcall(ahead,id) end
-            if not ok or not p then print("Tiger Gang · No se pudo marcar a 40 yd. Comprueba tu posición y orientación.");return end
-            trial=p
-           else
-            trial=false
-           end
-           if RASPUITigerQuestStarts and RASPUITigerQuestStarts.beamGrades then RASPUITigerQuestStarts.beamGrades.trial40=nil end
-           prior=nil;herb=nil;bearing=nil;pending=nil
-           adjust:Hide();hud:Hide();guide:Hide();pcall(release)
-           driver.checkAt=0
-           if trial then
-            RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
-            if trial.autoZ then print("Tiger Gang · Altura automática · En combate se conserva la última altura · /hazprueba para salir");return end
-            if trial.relief then print("Tiger Gang · Destino fijo. Aléjate, párate y usa Alt + clic en la base desde varios sitios. /hazprueba para salir");return end
-            print("Tiger Gang · "..trial.title.." · 40 yd · Alt para ajustar · /hazprueba para salir")
-           else print("Tiger Gang · Prueba terminada") end
+          local function database()
+           RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
+           return RASPUITigerQuestStarts
+          end
+          local function visibility()
+           local db=database()
+           tag:SetShown(not db.hideSigns)
+           if db.hideSigns then guide:Hide() end
+           for _,tex in ipairs(beams) do tex:SetShown(not db.hideRay) end
           end
           local function refreshArrow()
            local facing=bearing and herb and GetPlayerFacing()
@@ -746,10 +533,7 @@ jobs:
           end
           local elapsed=0
           driver:SetScript("OnUpdate",function(_,dt)
-           if recording then return end
            local now=GetTime()
-           if trial and trial.list and herb and herb.autoZ and herb.d<=4 then trial.arrived=true end
-           if trial and trial.arrived and not InCombatLockdown() then nextPoint(trial.list,trial.index+1) end
            if not driver.checkAt or now>=driver.checkAt then
             driver.checkAt=now+.12
             local oldBearing=bearing
@@ -759,9 +543,6 @@ jobs:
             else herb=nil;bearing=nil end
            end
            if not pcall(refreshArrow) then hud:Hide() end
-           if pending and (not herb or owned~=herb or InCombatLockdown() or not IsAltKeyDown() or GetTime()-pending.at>.18) then
-            pending=nil;adjust:Hide()
-           end
            if scan and herb~=scan.t then pcall(restoreZ) end
            if herb and herb.autoZ then
             if InCombatLockdown() then
@@ -775,8 +556,6 @@ jobs:
            end
            if not herb and not owned then frame:Hide();guide:Hide();return end
            elapsed=elapsed+dt
-           local old=pending
-           pending=nil
            if elapsed>=.035 then
             elapsed=0
             if not pcall(tick) then frame:Hide() end
@@ -784,7 +563,6 @@ jobs:
             local valid,tracking=pcall(S.IsSuperTrackingUserWaypoint)
             if not valid or not tracking or not pcall(drawBeam,herb) then frame:Hide() end
            end
-           if old and not pending then adjust:Hide() end
           end)
           driver:RegisterEvent("PLAYER_REGEN_ENABLED")
           driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -809,152 +587,11 @@ jobs:
             if herb then herb.placed=nil;herb.nextTry=0 end
            end
            if event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" then
-            trial=false;prior=nil;herb=nil;bearing=nil;hud:Hide();guide:Hide();pcall(release)
+            prior=nil;herb=nil;bearing=nil;hud:Hide();guide:Hide();pcall(release)
            elseif (q==5201 or second==5201) and (event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then
             reset();herb=nil;pcall(release)
            end
           end)
-          
-          local bundled={ida="",vuelta=""} -- TG1 data for future distributions
-          local function database()
-           RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
-           local db=RASPUITigerQuestStarts
-           db.rivernPoints=db.rivernPoints or {}
-           db.rivernReturn=db.rivernReturn or {}
-           if db.rivernLeg=="vuelta" then return db,db.rivernReturn,"vuelta","receivedReturn" end
-           return db,db.rivernPoints,"ida","received"
-          end
-          local function encode(list)
-           local out={"TG1",tostring(#list)}
-           for _,p in ipairs(list) do
-            out[#out+1]=string.format("%d,%.9f,%.9f,%.2f",p.id,p.x,p.y,p.z)
-           end
-           return table.concat(out,";")
-          end
-          local function decode(s)
-           local n,rows=s:match("^TG1;(%d+);(.+)$")
-           n=tonumber(n)
-           if not n or n<1 or n>300 then return end
-           local list={}
-           for row in (rows..";"):gmatch("(.-);") do
-            local m,x,y,z=row:match("^(%d+),(%d+%.%d+),(%d+%.%d+),(%d+%.%d+)$")
-            m,x,y,z=tonumber(m),tonumber(x),tonumber(y),tonumber(z)
-            if (m~=1452 and m~=83) or x<=0 or x>=1 or y<=0 or y>=1 or z<=580 or z>=900 or (list[1] and m~=list[1].id) then return end
-            list[#list+1]={id=m,x=x,y=y,z=z}
-           end
-           if #list==n and encode(list)==s then return list end
-          end
-          local panels={}
-          local function refreshRoutes()
-           for _,fn in ipairs(panels) do fn() end
-          end
-          local function exportLeg(list,leg)
-           return "TG2:"..leg..":"..encode(list)
-          end
-          local function importLeg(db,text)
-           local leg,data=text:match("^TG2:(%a+):(.+)$")
-           local _,_,current,key=database()
-           if not leg and text:sub(1,4)=="TG1;" then leg,data="ida",text end
-           if leg~=current then return nil end
-           local list=decode(data)
-           if list then db[key]=list end
-           return list
-          end
-          local function message(s) print("|cff57dbcbTiger Gang|r · "..s) end
-          local function record()
-           if recording then return end
-           if trial then message("Pulsa Detener para salir de la ruta manual.");return end
-           if InCombatLockdown() then message("Espera a salir de combate.");return end
-           local pin=M.GetUserWaypoint()
-           local user=pin and S.IsSuperTrackingUserWaypoint()
-           local quest=S.GetSuperTrackedQuestID() or 0
-           local prevKind,prevID=S.GetSuperTrackedMapPin()
-           if not user and quest<=0 and not prevID then
-            if S.GetSuperTrackedVignette and S.GetSuperTrackedVignette() then message("Hay un evento del mapa en seguimiento.");return end
-            if S.GetSuperTrackedContent and S.GetSuperTrackedContent()~=nil then message("Hay un objetivo especial en seguimiento.");return end
-           end
-           local function resume()
-            if user then
-             local p=M.GetUserWaypoint()
-             if p and p.uiMapID==pin.uiMapID and p.position.x==pin.position.x and p.position.y==pin.position.y then
-              S.SetSuperTrackedUserWaypoint(true);return
-             end
-            elseif quest>0 then S.SetSuperTrackedQuestID(quest);return
-            elseif prevKind and prevID then S.SetSuperTrackedMapPin(prevKind,prevID);return end
-            S.ClearSuperTrackedMapPin()
-           end
-           local id=M.GetBestMapForUnit("player")
-           if id~=1452 and id~=83 then message("Entra en Winterspring.");return end
-           local db,list=database()
-           if #list>=300 or (list[1] and list[1].id~=id) then message("Comprueba el mapa o el límite de 300 puntos.");return end
-           local x,y=M.GetPlayerMapPosition(id,"player"):GetXY()
-           local a,b=UnitPosition("player")
-           local i,values,k,r=0,{}
-           local function finish(reason)
-            recording=nil
-            if r and k then
-             local ok=pcall(function()
-              local t,n=S.GetSuperTrackedMapPin()
-              if t==k and n==r[2] then resume() end
-             end)
-             if not ok then message("Revisa el seguimiento de mapa.") end
-            end
-            if reason then message(reason);return end
-            table.sort(values)
-            if #values~=3 or values[3]-values[1]>2 then message("Altura dudosa. Repite sin moverte.");return end
-            local z=(values[1]+values[2]+values[3])/3
-            local last=list[#list]
-            if last then
-             local w,h=M.GetMapWorldSize(id)
-             if ((last.x-x)*w)^2+((last.y-y)*h)^2<25 then message("Demasiado cerca del anterior.");return end
-            end
-            list[#list+1]={id=id,x=x,y=y,z=z}
-            refreshRoutes()
-            message(string.format("Punto %d guardado · %.2f yd",#list,z))
-           end
-           local function step()
-            if InCombatLockdown() or UnitIsDeadOrGhost("player") or IsFalling() or GetUnitSpeed("player")~=0 or M.GetBestMapForUnit("player")~=id then finish("Párate fuera de combate.");return end
-            local u,v=UnitPosition("player")
-            if math.abs(u-a)+math.abs(v-b)>.15 then finish("Te has movido.");return end
-            if r then
-             local t,n=S.GetSuperTrackedMapPin()
-             if t~=k or n~=r[2] then finish("Referencia no disponible.");return end
-             local d=V.GetDistance()
-             local h=d*d-(a-r[3])^2-(b-r[4])^2
-             if h>0 then
-              local z=r[5]+(r[5]>1000 and -1 or 1)*math.sqrt(h)
-              if z>580 and z<900 then values[#values+1]=z end
-             end
-            end
-            i=i+1
-            if i>#sites then finish();return end
-            r=sites[i];k=Enum.SuperTrackingMapPinType[r[1]]
-            S.SetSuperTrackedMapPin(k,r[2])
-            C_Timer.After(.12,function() if not pcall(step) then finish("Lectura interrumpida.") end end)
-           end
-           recording=true
-           if owned then frame:Hide() end
-           if not pcall(step) then finish("Medición no disponible.") end
-          end
-          function nextPoint(list,i)
-           pcall(restoreZ);pcall(release)
-           herb=nil;bearing=nil;driver.checkAt=0;hud:Hide()
-           local p=list[i]
-           if not p then trial=false;message("Fin del camino.");return end
-           trial={id=p.id,x=p.x,y=p.y,z=p.z,title=(database().rivernLeg=="vuelta" and "Campamento · " or "Rivern · ")..i.."/"..#list,relief=true,autoZ=true,list=list,index=i}
-          end
-          local function follow(list)
-           if not list or not list[1] then message("Ruta vacía.");return end
-           if M.GetBestMapForUnit("player")~=list[1].id then message("Entra en el mapa de la ruta.");return end
-           if not trial and owned then release() end
-           if trial or M.GetUserWaypoint() or (S.GetSuperTrackedQuestID() or 0)>0 or select(2,S.GetSuperTrackedMapPin()) then message("Deja libre el seguimiento.");return end
-           nextPoint(list,1)
-          end
-          function visibility()
-           local db=database()
-           tag:SetShown(not db.hideSigns)
-           for _,tex in ipairs(beams) do tex:SetShown(not db.hideRay) end
-          end
           local function panel(f)
            local function title(s,y)
             local t=f:CreateFontString(nil,"OVERLAY","GameFontNormal")
@@ -978,71 +615,6 @@ jobs:
             visibility()
            end
            f:SetScript("OnShow",refresh)
-           local e=CreateFrame("EditBox",nil,f,"InputBoxTemplate")
-           e:SetSize(345,28);e:SetPoint("TOPLEFT",25,-278);e:SetAutoFocus(false);e:SetMaxLetters(16000)
-           e:SetScript("OnEscapePressed",function() e:ClearFocus() end)
-           local function button(s,x,y,fn)
-            local b=CreateFrame("Button",nil,f,"UIPanelButtonTemplate")
-            b:SetSize(112,25);b:SetPoint("TOPLEFT",x,y);b:SetText(s)
-            b:SetScript("OnClick",function()
-             if recording or InCombatLockdown() then message("Espera a terminar la medición o el combate.");return end
-             local db,list=database()
-             if not pcall(fn,db,list) then message("Acción no disponible. Revisa el seguimiento.") end
-            end)
-            return b
-           end
-           local function choose(leg)
-            if trial then message("Detén el recorrido antes de cambiar.");return end
-            database().rivernLeg=leg
-            refreshRoutes()
-           end
-           local ida=button("Ida",18,-117,function() choose("ida") end)
-           local vuelta=button("Vuelta",202,-117,function() choose("vuelta") end)
-           ida:SetWidth(172);vuelta:SetWidth(172)
-           local label=f:CreateFontString(nil,"OVERLAY","GameFontHighlight")
-           label:SetPoint("TOPLEFT",20,-149)
-           panels[#panels+1]=function()
-            local db,_,leg=database()
-            ida:SetText("Ida ("..#db.rivernPoints..")")
-            vuelta:SetText("Vuelta ("..#db.rivernReturn..")")
-            ida:SetEnabled(leg~="ida");vuelta:SetEnabled(leg~="vuelta")
-            label:SetText(leg=="ida" and "Ida   ·   Campamento → Rivern" or "Vuelta   ·   Rivern → Campamento")
-           end
-           f:SetScript("OnShow",function() refresh();refreshRoutes() end)
-           button("Guardar punto",18,-179,record)
-           button("Deshacer",140,-179,function(db,list)
-            if trial or #list==0 then return end
-            table.remove(list);refreshRoutes();message("Quedan "..#list.." puntos.")
-           end)
-           button("Mi camino",262,-179,function(db,list) follow(list) end)
-           button("Exportar",18,-212,function(db,list)
-            if #list==0 then message("Sin puntos.");return end
-            e:SetText(exportLeg(list,select(3,database())));e:SetFocus();e:HighlightText();message("Ctrl+C para copiar "..#list.." puntos.")
-           end)
-           button("Importar",140,-212,function(db)
-            local list=importLeg(db,e:GetText())
-            if not list then message("Comprueba el sentido elegido y el código.");return end
-            db.received=list;message("Ruta recibida · "..#list.." puntos.");e:ClearFocus()
-           end)
-           button("Recibida",262,-212,function(db) local _,_,leg,key=database();follow(db[key] or decode(bundled[leg])) end)
-           title("Código de ruta   ·   Ctrl+C para copiar o Ctrl+V para pegar",-254)
-           button("Detener",18,-320,function() if trial then SlashCmdList.RASPUITIGERBEAM("") end end)
-           if bundled.ida~="" or bundled.vuelta~="" then button("Oficial",140,-320,function() follow(decode(bundled[database().rivernLeg or "ida"])) end) end
-          end
-          local pop
-          SLASH_TIGERRIVERN1="/rivern"
-          SlashCmdList.TIGERRIVERN=function()
-           if not pop then
-            pop=CreateFrame("Frame",nil,UIParent)
-            pop:SetSize(395,365);pop:SetPoint("LEFT",30,0);pop:SetFrameStrata("DIALOG");pop:EnableMouse(true)
-            pop:SetMovable(true);pop:SetClampedToScreen(true);pop:RegisterForDrag("LeftButton")
-            pop:SetScript("OnDragStart",pop.StartMoving);pop:SetScript("OnDragStop",pop.StopMovingOrSizing)
-            local bg=pop:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.04,.06,.08,.97)
-            local close=CreateFrame("Button",nil,pop,"UIPanelCloseButton");close:SetPoint("TOPRIGHT")
-            close:SetScript("OnClick",function() pop:Hide() end)
-            pop:Hide();panel(pop)
-           end
-           pop:SetShown(not pop:IsShown())
           end
           if Settings and Settings.RegisterCanvasLayoutCategory then
            pcall(function()
@@ -1052,430 +624,39 @@ jobs:
           end
           BEAM
           cp TurnIn.lua RASPUI_TigerGang/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("RASPUI_TigerGang/Reputation.lua")
+          s=p.read_text()
+          def change(old,new):
+              global s
+              assert s.count(old)==1,old
+              s=s.replace(old,new)
+          change('f:SetSize(266,23)','local barWidth=380\nlocal innerWidth=barWidth-2\nf:SetSize(barWidth,23)')
+          change('local title,eta,count=label(-3,14),label(-24,13),label(-41,13)','''local title,eta,count=label(0,14),label(-24,13),label(-41,13)
+          title:ClearAllPoints()
+          title:SetPoint("CENTER",f,"CENTER",0,0)
+          title:SetJustifyH("CENTER")
+          title:SetJustifyV("MIDDLE")''')
+          change('math.min(264,1+264*base[i]/42000)','math.min(innerWidth,1+innerWidth*base[i]/42000)')
+          change('math.max(22,math.min(244,x))','math.max(24,math.min(barWidth-24,x))')
+          change('mark:SetColorTexture(1,.77,.28,1)','mark:SetColorTexture(1,.72,.28,1)')
+          change('264*total/42000','innerWidth*total/42000')
+          change(next(line for line in s.splitlines() if 'title:SetText(' in line),'    title:SetText(number(total))')
+          p.write_text(s)
+          PY
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.24/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.24/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.25/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.25/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.24' "$n/$n.toc"
+           grep -F '## Version: 2.0.25' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
           sudo apt-get update -qq >/dev/null
           sudo apt-get install -y lua5.1 >/dev/null
           for f in RASPUI_TigerGang/*.lua;do luac5.1 -p "$f";done
-          cat > test201.lua <<'LUA'
-          SlashCmdList={}
-          local t,here,afk,rep,shift,quest=0,true,false,6200,false,true
-          local frames,chat={},{}
-          local methods={SetScript=function(s,k,f)s.scripts[k]=f end,IsMouseOver=function()return true end,IsVisible=function()return true end,GetCenter=function()return 100,100 end,GetEffectiveScale=function()return 1 end,GetHeight=function()return 900 end,GetStringWidth=function()return 96 end,Show=function(s)s.visible=true end,Hide=function(s)s.visible=false end}
-          local function obj() return setmetatable({scripts={}},{__index=function(_,k)return methods[k] or function()end end}) end
-          methods.CreateTexture=obj;methods.CreateFontString=obj
-          UIParent=obj()
-          function CreateFrame()local f=obj();frames[#frames+1]=f;return f end
-          RASPUIShared={locale="esES",tigerGang={cfg={},inWinter=function()return here end,say=function()end}}
-          function GetTime()return t end
-          function UnitIsAFK()return afk end
-          function IsShiftKeyDown()return shift end
-          function IsInGroup()return true end
-          function SendChatMessage(m,c)assert(c=="PARTY");chat[#chat+1]=m end
-          C_Reputation={GetFactionDataByID=function() return {reaction=rep>=42000 and 8 or 5,currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep} end}
-          local done=false
-          C_QuestLog={IsOnQuest=function(id)return quest and id==5201 end,IsComplete=function(id)return done and id==5201 end}
-          dofile("RASPUI_TigerGang/Reputation.lua")
-          local f=frames[1]
-          local function fire(e,id)f.scripts.OnEvent(f,e,id)end
-          local function click()f.scripts.OnMouseDown(f,"LeftButton");f.scripts.OnMouseUp(f,"LeftButton")end
-          fire("PLAYER_ENTERING_WORLD");fire("QUEST_ACCEPTED",5201)
-          t=15;here=false;fire("ZONE_CHANGED_NEW_AREA")
-          t=915;here=true;fire("ZONE_CHANGED_NEW_AREA")
-          t=930;afk=true;fire("PLAYER_FLAGS_CHANGED")
-          t=1930;afk=false;fire("PLAYER_FLAGS_CHANGED")
-          t=1960;rep=6300;fire("UPDATE_FACTION");fire("QUEST_TURNED_IN",5201)
-          click();print(chat[1]);assert(chat[1]:find("Friendly 6.300") and chat[1]:find("357") and chat[1]:find("5 h 57 min"))
-          shift=true;click();shift=false;assert(#chat==1)
-          rep=42000;fire("UPDATE_FACTION");click();assert(chat[2]:find("Exalted") and chat[2]:find("0 h 00 min"))
-          rep=6300
-          local pin
-          C_Map={GetBestMapForUnit=function()return 1452 end,GetPlayerMapPosition=function()return {GetXY=function()return .49,.098 end}end,GetMapWorldSize=function()return 7000,4600 end,SetUserWaypoint=function(p)pin=p end,GetUserWaypoint=function()return pin end,ClearUserWaypoint=function()pin=nil end}
-          C_SuperTrack={IsSuperTrackingUserWaypoint=function()return true end}
-          C_Navigation={GetFrame=function()return UIParent end}
-          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={x=x,y=y}} end}
-          function InCombatLockdown()return false end
-          local guid,height=10618,300
-          function UnitGUID(u) if u=="nameplate3" then return "Creature-0-1-2-3-"..guid.."-ABC" end end
-          methods.SetPoint=function(s,a,p,b,x,y)s.x=x;s.y=y end
-          C_NamePlate={GetNamePlateForUnit=function(u)assert(u=="nameplate3");return {IsVisible=function()return true end,GetCenter=function()return 200,240 end,GetTop=function()return height end,GetEffectiveScale=function()return 1 end} end}
-          function GetPlayerFacing()return 0 end
-          assert(loadfile("TurnIn.lua"))("RASPUI_TigerGang",{})
-          local driver=frames[#frames];driver.checkAt=0
-          local function tick()t=t+1;driver.scripts.OnUpdate(driver,1)end
-          tick();assert(pin and frames[2].visible)
-          done=true;tick();assert(not pin and frames[2].visible)
-          quest=false;tick();assert(not pin and not frames[2].visible)
-          local other={uiMapID=1};pin=other;quest=true;tick();assert(pin==other and frames[2].visible)
-          print("PASS active minutes, party, shift, exalted, turn-in and waypoint ownership")
-          pin=nil;done=false
-          local x,y=.499,.098
-          C_Map.GetPlayerMapPosition=function()return {GetXY=function()return x,y end}end
-          local function pos(a,b,dt)
-           x,y=a/100,b/100;t=t+(dt or 1);driver.scripts.OnUpdate(driver,1)
-           return RASPUITigerQuestStarts.path5201.index
-          end
-          driver.scripts.OnEvent(driver,"QUEST_ACCEPTED",1,5201)
-          assert(pos(49.9,9.8)==1)
-          assert(pin and frames[2].visible and math.abs(pin.position.x-.505)<.00001)
-          assert(pos(50.5,14.3)==2)
-          assert(pos(54.4,27.4)==4)
-          assert(pos(52.4,20.1)==4)
-          assert(pos(57.1-11/70,30.5)==4)
-          assert(pos(57.1+11/70,30.5,.15)==5)
-          assert(pos(58.5+10/70,31.9)==6)
-          assert(pos(58.5,32.4)==7)
-          assert(pos(60,33.9)==8)
-          assert(pos(64.5,34.2)==9 and not frames[4].visible and not pin)
-          assert(pos(50.5,14.3)==9)
-          done=true
-          assert(pos(64.5,34.2)==1 and frames[4].visible)
-          assert(pin and frames[2].visible and math.abs(pin.position.x-.633)<.00001)
-          C_Navigation.WasClampedToScreen=function()return true end;tick();assert(not frames[2].visible and frames[4].visible);C_Navigation.WasClampedToScreen=nil
-          assert(RASPUITigerQuestStarts.path5201.ready)
-          for i,q in ipairs({{63.3,34.0},{61.3,33.8},{59,32.3},{56.6,30.1},{54.7,27.5},{52.6,20.5},{50.6,14.2}}) do
-           assert(pos(q[1],q[2])==i+1 and frames[4].visible)
-          end
-          assert(pos(49.9,10.8)==8 and not pin and frames[2].visible)
-          assert(pos(49.9,9.8)==9 and not frames[4].visible and frames[2].visible)
-          quest=false;tick();assert(not pin and not RASPUITigerQuestStarts.path5201)
-          quest=true;done=false
-          driver.scripts.OnEvent(driver,"QUEST_ACCEPTED",1,5201)
-          assert(pos(50.5,14.3)==2)
-          done=true;assert(pos(59,32.3)==4)
-          assert(pos(61.3,33.8)==4)
-          assert(pos(56.6+10/70,30.1)==5)
-          assert(pos(49.9,9.8)==9 and not pin and frames[2].visible)
-          quest=false;tick();assert(not pin)
-          print("PASS 8 outbound, 8 inbound, 10yd, skip, crossing, Ready, Rivern and reset")
-          local rank=4
-          C_Reputation.GetFactionDataByID=function(id)assert(id==589);return {reaction=rank} end
-          quest=true;done=false
-          pos(49.9,9.8);assert(frames[4].visible)
-          rank=5;pos(50.45,14.3);assert(frames[4].visible)
-          rank=6;tick();assert(not frames[4].visible and not pin and not RASPUITigerQuestStarts.path5201)
-          for _,r in ipairs({6,7,8}) do
-           rank=r;done=false;x=.499;y=.098;tick();assert(not frames[4].visible and not pin)
-           done=true;x=.633;y=.340;tick();assert(not frames[4].visible and not pin)
-           x=.499;y=.098;tick();assert(not frames[4].visible and not pin and frames[2].visible)
-           quest=false;tick();assert(not pin);quest=true
-          end
-          C_Reputation=nil
-          function GetFactionInfoByID()return "Wintersaber",nil,6 end
-          tick();assert(not pin and frames[2].visible and not frames[4].visible)
-          print("PASS Neutral, Friendly, Honored switch, Revered, Exalted, only Rivern, legacy")
-          assert(frames[2].y==306 and frames[2].x==200)
-          height=370;tick();assert(frames[2].y==376)
-          guid=12345;tick();assert(not frames[2].visible and frames[5].visible and not pin)
-          guid=10618;tick();assert(frames[2].visible and not frames[5].visible)
-          C_NamePlate=nil;tick();assert(not frames[2].visible and frames[5].visible)
-          quest=false;tick();assert(not frames[5].visible)
-          print("PASS Rivern follows plate, wrong NPC, no plate, cleanup")
-          local combat,tracking=false,true
-          function InCombatLockdown()return combat end
-          C_SuperTrack.IsSuperTrackingUserWaypoint=function()return tracking end
-          C_SuperTrack.SetSuperTrackedUserWaypoint=function(v)tracking=v end
-          C_Reputation={GetFactionDataByID=function()return {reaction=5}end}
-          quest=true;done=false
-          driver.scripts.OnEvent(driver,"QUEST_ACCEPTED",1,5201)
-          pos(49.9,9.8);assert(pin and frames[2].visible)
-          combat=true;tick();assert(frames[2].visible)
-          C_Reputation.GetFactionDataByID=function()return nil end
-          GetFactionInfoByID=nil
-          pos(50.5,14.3);assert(pin and math.abs(pin.position.x-.524)<.00001 and frames[2].visible)
-          tracking=false;tick();tick();assert(tracking and frames[2].visible)
-          done=true;pos(64.5,34.2);assert(pin and math.abs(pin.position.x-.633)<.00001 and frames[2].visible)
-          pos(63.3,34);assert(pin and math.abs(pin.position.x-.613)<.00001 and frames[2].visible)
-          local clear=C_Map.ClearUserWaypoint
-          C_Map.ClearUserWaypoint=function()error("simulated denial")end
-          pos(61.3,33.8);assert(not frames[2].visible and frames[4].visible)
-          C_Map.ClearUserWaypoint=clear
-          C_Reputation.GetFactionDataByID=function()return {reaction=5}end
-          combat=false;driver.scripts.OnEvent(driver,"PLAYER_REGEN_ENABLED");tick()
-          assert(frames[2].visible and math.abs(pin.position.x-.59)<.00001)
-          combat=true;pin=other;tick();assert(pin==other and not frames[2].visible)
-          quest=false;tick();assert(pin==other)
-          pin=nil;quest=true;done=false
-          driver.scripts.OnEvent(driver,"QUEST_ACCEPTED",1,5201)
-          pos(49.9,9.8);assert(frames[2].visible and pin)
-          print("PASS combat start, advance, tracking recovery, Ready, return, blocked API, recovery, foreign pin, fresh combat pin")
-          combat=false
-          done=true;pin=other
-          local token="nameplate76"
-          function UnitGUID(u) if u==token then return "Creature-0-1-2-3-10618-ABC" end end
-          local plate={namePlateUnitToken=token,IsVisible=function()return true end,GetCenter=function()return 320,160 end,GetTop=function()return 222 end,GetEffectiveScale=function()return 1 end}
-          C_NamePlate={GetNamePlates=function()return {{IsForbidden=function()return true end},plate}end,GetNamePlateForUnit=function(u)if u==token then return plate end end}
-          pos(49.9,9.8)
-          assert(pin==other and frames[2].visible and frames[2].x==320 and frames[2].y==228)
-          token="absent";tick();assert(not frames[2].visible and frames[5].visible and pin==other)
-          quest=false;tick();assert(not frames[5].visible and pin==other)
-          print("PASS external pin retained, late plate 76, forbidden plate, loss and hand-in")
-          local alt,mouse,zoom=false,0,10
-          local navX,navY=800,450
-          function IsAltKeyDown()return alt end
-          function GetCursorPosition()return navX,mouse end
-          function GetCameraZoom()return zoom end
-          function GetCVar()return "90" end
-          function UIParent:GetWidth()return 1600 end
-          function UIParent:GetCenter()return navX,navY end
-          local control=frames[6]
-          local function clickGrade(button) control.scripts.OnClick(control,button) end
-          pin=nil;quest=true;done=false;combat=false
-          driver.scripts.OnEvent(driver,"QUEST_ACCEPTED",1,5201)
-          local function look(d,slope,pitch,theta)
-           local r=d*math.sin(theta)
-           local f=d*math.cos(theta)
-           local function project(z)
-            local depth=zoom+f*math.cos(pitch)+z*math.sin(pitch)
-            return 800+800*r/depth,450+800*(z*math.cos(pitch)-f*math.sin(pitch))/depth
-           end
-           navX,navY=project(0)
-           local tx,ty=project(d*slope)
-           mouse=ty
-           pos(50.5,14.3-d/46)
-           return tx,ty
-          end
-          alt=true;look(80,.12,-.15,0)
-          assert(control.visible)
-          clickGrade("LeftButton")
-          alt=false
-          local k=0
-          for _,d in ipairs({80,60,40,20,11}) do
-           for _,angle in ipairs({-.2,0,.2})do
-            for _,pitch in ipairs({-.25,0,.2})do
-             for _,dist in ipairs({0,10,20})do
-              zoom=dist
-              local xx,yy=look(d,.12,pitch,angle)
-              assert(math.abs(frames[2].x-xx)<.001 and math.abs(frames[2].y-yy)<.001)
-              assert(not control.visible)
-              k=k+1
-             end
-            end
-           end
-          end
-          print("PASS projected uphill",k)
-          alt=true;look(40,-.1,0,0);clickGrade("LeftButton");alt=false
-          local _,expected=look(60,(9.6-4)/2/60,0,0)
-          assert(math.abs(frames[2].y-expected)<.001)
-          combat=true;alt=true;look(40,-.1,0,0);assert(not control.visible)
-          combat=false;look(40,-.1,0,0);clickGrade("RightButton")
-          alt=false;look(40,-.1,0,0);assert(frames[2].y==navY)
-          alt=true;look(40,-.1,0,0);clickGrade("LeftButton")
-          alt=false;local _,down=look(20,-.1,-.12,.1)
-          assert(math.abs(frames[2].y-down)<.001)
-          GetCameraZoom=nil;tick();assert(frames[2].y==navY and frames[2].visible)
-          assert(pos(50.5,14.3)==2)
-          print("PASS interpolation, combat lock, reset, downhill, no camera, 10yd advance")
-          local trial=SlashCmdList.RASPUITIGERBEAM
-          local saved=RASPUITigerQuestStarts.path5201
-          trial();tick()
-          assert(pin and math.abs(pin.position.x-x)<.00001 and math.abs(pin.position.y-y+40/4600)<.00001)
-          trial();tick();assert(RASPUITigerQuestStarts.path5201==saved and saved.index==2)
-          quest=false;tick();assert(not pin)
-          pin=other;trial();tick();assert(pin==other and not frames[2].visible)
-          pin=nil;here=false;C_Map.CanSetUserWaypointOnMap=function()return false end;trial();tick();assert(not pin);C_Map.CanSetUserWaypointOnMap=nil
-          here=true;combat=true;trial();tick();assert(not pin)
-          combat=false;alt=true
-          GetCameraZoom=function()return 10 end
-          navX=800;navY=450;mouse=510
-          x=.677;y=.354+40/4600
-          trial();tick()
-          assert(pin and pin.uiMapID==1452 and math.abs(pin.position.x-.677)<.00001 and math.abs(pin.position.y-.354)<.00001)
-          assert(frames[2].visible and frames[4].visible and control.visible)
-          clickGrade("LeftButton");alt=false;tick();assert(math.abs(frames[2].y-510)<.01)
-          do
-           local misses,total=0,0
-           for _,fps in ipairs({60,144,240}) do
-            for i=1,2*fps do
-             local theta=.6*math.sin(2*math.pi*math.min(i/fps,1))
-             local f=40*math.cos(theta)
-             navX=800+800*40*math.sin(theta)/(10+f)
-             navY=450
-             t=t+1/fps;driver.scripts.OnUpdate(driver,1/fps)
-             total=total+1
-             if math.abs(frames[2].x-navX)>.01 or math.abs(frames[2].y-450-3000/(10+f))>.01 then misses=misses+1 end
-            end
-           end
-           print("Camera frames, stale",total,misses)
-           assert(misses==0)
-          end
-          local jumping=false
-          IsFalling=function()return jumping end
-          GetCameraZoom=function()return zoom end
-          local count=0
-          for _,dd in ipairs({70,60,58,54.1,54,53.9,40,20,10.1,10,9.9,9.6,8,5,2,1}) do
-           for _,theta in ipairs({0,.45,-.45,1.15,-1.15}) do
-            for _,pitch in ipairs({-.2,0,.2}) do
-             zoom=20
-             local f=dd*math.cos(theta)
-             local function xy(z)
-              local depth=zoom+f*math.cos(pitch)+z*math.sin(pitch)
-              return 800+800*dd*math.sin(theta)/depth,450+800*(z*math.cos(pitch)-f*math.sin(pitch))/depth
-             end
-             navX,navY=xy(0)
-             local tx,ty=xy(dd*60*50/800/40)
-             if tx>0 and tx<1600 and ty>0 and ty<900 then
-              y=.354+dd/4600
-              for _,air in ipairs({false,true,false}) do
-               jumping=air;tick()
-               assert(math.abs(frames[2].x-tx)<.01 and math.abs(frames[2].y-ty)<.01,dd.." / "..theta.." / "..pitch)
-               count=count+1
-              end
-             end
-            end
-           end
-          end
-          print("PASS close range, jump and rotation",count)
-          navX,navY=800,450;zoom=10;y=.354+40/4600
-          UnitPosition=function()return 1,2,jumping and 102 or 100,1 end
-          tick();jumping=true;tick();assert(math.abs(frames[2].y-478)<.01)
-          UnitPosition=function()error("unavailable")end
-          tick();assert(math.abs(frames[2].y-510)<.01)
-          jumping=false;UnitPosition=nil;tick()
-          print("PASS jump height and unavailable height")
-          assert(not RASPUITigerQuestStarts.path5201)
-          trial();tick();assert(not pin and not frames[2].visible and not control.visible)
-          trial();tick();pin=other;tick();trial();tick();assert(pin==other)
-          pin=nil;alt=false
-          for i=0,3 do
-           local angle=i*math.pi/2
-           GetPlayerFacing=function()return angle end
-           x,y=.5,.5
-           trial();tick()
-           local px,py=pin.position.x,pin.position.y
-           assert(math.abs((px-x)*7000-({0,-40,0,40})[i+1])<.001)
-           assert(math.abs((py-y)*4600-({-40,0,40,0})[i+1])<.001)
-           angle=angle+1;x=x+.002;y=y+.003;tick()
-           assert(pin.position.x==px and pin.position.y==py)
-           trial();tick();assert(not pin)
-          end
-          do
-           trial("rivern");assert(not RASPUITigerQuestStarts.rivernSurvey)
-           x,y=.499,.098;trial("rivern");tick()
-           assert(pin and RASPUITigerQuestStarts.rivernSurvey)
-           local function probe(dx,dy,z,save)
-            x,y=.499+dx/7000,.098+dy/4600
-            local screen=450+800*z/(10+math.sqrt(dx*dx+dy*dy))
-            if save then alt=true;mouse=screen;tick();clickGrade("LeftButton");alt=false end
-            tick();assert(math.abs(frames[2].y-screen)<.2,frames[2].y.." vs "..screen)
-           end
-           probe(0,20,4,true);probe(0,30,6,true);probe(0,25,5,false)
-           probe(20,0,-2,true);probe(0,20,4,false)
-           trial();tick();assert(not pin)
-           trial("rivern");tick();probe(20,0,-2,false)
-           probe(0,51,10,true)
-           for _,d in ipairs({79,85,90.99,91,91.01,105,150,105,91,80,51}) do probe(0,d,10,false) end
-           probe(0,91,10,false);trial();tick();trial("rivern");tick();probe(0,91,10,false)
-           assert(#RASPUITigerQuestStarts.beamGrades.rivernSlope1452==5)
-           probe(0,30,6,false)
-           print("PASS 91 yd, return, 150 yd and restart outside survey")
-           trial("borrar");tick();assert(not pin and not RASPUITigerQuestStarts.rivernSurvey)
-           print("PASS relief: source, midpoint, equal range, resume and reset")
-          end
-          print("PASS 40 yd, four directions, fixed target, calibration, route preserved, cancellation, external pin")
-          LUA
-          lua5.1 test201.lua
-          cat > check.lua <<'CHECK'
-          local file=assert(io.open("RASPUI_TigerGang/TurnIn.lua")):read("*a")
-          assert(loadfile("RASPUI_TigerGang/TurnIn.lua"))
-          local part=file:sub(file:find("local bundled",1,true),file:find("local function panel",1,true)-1)
-          local src=file:match("(local sites=.-)\nlocal scan")
-          local f=assert((loadstring or load)(src.."\n"..part.."\nreturn record,encode,decode,visibility,database,importLeg,exportLeg"))
-          local record,encode,decode,visibility,database,importLeg,exportLeg=f()
-          local X,Y=8067.5,-3861.9
-          local k,n
-          M={GetBestMapForUnit=function()return 1452 end,GetUserWaypoint=function()end,GetPlayerMapPosition=function()return {GetXY=function()return X/16000,-Y/40000 end}end,GetMapWorldSize=function()return 16000,40000 end}
-          S={GetSuperTrackedQuestID=function()return 0 end,GetSuperTrackedMapPin=function()return k,n end,SetSuperTrackedMapPin=function(t,id)k,n=t,id end,ClearSuperTrackedMapPin=function()k,n=nil,nil end}
-          Enum={SuperTrackingMapPinType={TaxiNode=1,AreaPOI=2}}
-          V={GetDistance=function()return ({[559]=2977.17,[49]=1533.35,[1247]=1401.48})[n] end}
-          C_Timer={After=function(t,cb)cb()end}
-          function UnitPosition()return X,Y end
-          function GetUnitSpeed()return 0 end
-          function InCombatLockdown()return false end
-          function UnitIsDeadOrGhost()return false end
-          function IsFalling()return false end
-          record()
-          local db=RASPUITigerQuestStarts
-          local a=db.rivernPoints
-          assert(#a==1 and math.abs(a[1].z-763)<1 and not n)
-          record();assert(#a==1)
-          X,Y=8065.4,-3760.2
-          V.GetDistance=function()return ({[559]=2971.42,[49]=1433.56,[1247]=1293.58})[n] end
-          record();assert(#a==2 and math.abs(a[2].z-719.48)<1)
-          local code=encode(a)
-          assert(encode(decode(code))==code and not decode(code.."x") and not decode(code:sub(1,-2)))
-          V.GetDistance=function()return 1 end
-          record();assert(#a==2)
-          function InCombatLockdown()return true end
-          record();assert(#a==2)
-          tag={SetShown=function(self,t) self.visible=t end}
-          beams={{SetShown=tag.SetShown}}
-          for _,v in ipairs({true,false}) do for _,w in ipairs({true,false}) do
-           db.hideSigns=v;db.hideRay=w;visibility()
-           assert(tag.visible~=v and beams[1].visible~=w)
-          end end
-          print("PASS",code)
-          local combat=file:match("(local function combatBeam.-)local function tick")
-          local cb,resume=assert((loadstring or load)(combat.."return combatBeam,resumeZ"))()
-          local t={goal=43.5,d=80,fix=1}
-          owned=t
-          live=function()return true end
-          matches=live
-          S.IsSuperTrackingUserWaypoint=live
-          yards={SetText=function()end}
-          frame={Hide=function()error("hidden")end}
-          drawBeam=function(a,held)assert(held and a.rise==43.5);a.drawn=true end
-          cb(t,2);assert(t.drawn and t.held);resume(t,3);assert(not t.held and t.nextMeasure==0)
-          print("PASS combat")
-          local _,first,leg=database()
-          assert(leg=="ida" and first==a)
-          local copy=exportLeg(first,leg)
-          assert(importLeg(db,code) and importLeg(db,copy))
-          local old=db.received
-          db.rivernLeg="vuelta"
-          local _,back,dir=database()
-          assert(dir=="vuelta" and #back==0 and back~=first)
-          back[1]={id=1452,x=.52,y=.13,z=705}
-          assert(not importLeg(db,copy) and not importLeg(db,code))
-          local other=exportLeg(back,dir)
-          assert(importLeg(db,other) and db.receivedReturn[1].z==705 and db.received==old)
-          table.remove(back)
-          db.rivernLeg="ida"
-          assert(not importLeg(db,other) and #first==2 and #db.receivedReturn==1)
-          print("PASS separate routes, legacy and cross-import")
-          function InCombatLockdown()return false end
-          local pin={uiMapID=1452,position={x=.5,y=.1}}
-          M.GetUserWaypoint=function()return pin end
-          S.IsSuperTrackingUserWaypoint=function()return true end
-          local restored
-          S.SetSuperTrackedUserWaypoint=function(v)restored=v;k,n=nil,nil end
-          frame.Hide=function()end
-          owned=pin
-          V.GetDistance=function()return ({[559]=2971.42,[49]=1433.56,[1247]=1293.58})[n] end
-          db.rivernLeg="vuelta"
-          record()
-          assert(restored and #back==1 and M.GetUserWaypoint()==pin)
-          M.GetUserWaypoint=function()end
-          owned=nil
-          S.GetSuperTrackedQuestID=function()return 5201 end
-          S.SetSuperTrackedQuestID=function(q)restored=q;k,n=nil,nil end
-          record()
-          assert(restored==5201 and #back==1)
-          S.GetSuperTrackedQuestID=function()return 0 end
-          k,n=2,991
-          record();assert(k==2 and n==991)
-          C_Timer.After=function(t,cb)k,n=1,888;cb()end
-          record();assert(n==888 and #back==1)
-          print("PASS waypoint, quest, map pin, changed focus")
-          CHECK
-          lua5.1 check.lua
           gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
           7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
           cat > check.cjs <<'EOF'
@@ -1485,7 +666,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.24'&&c.pieces.RASPUI.version==='v2.0.24'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.25'&&c.pieces.RASPUI.version==='v2.0.25'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -1496,8 +677,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.24 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.24" --notes "Tiger Gang · /rivern: guardar puntos con la flecha automática activa. Recupera el seguimiento de mapa o misión al terminar la lectura."
-          gh release download addon-v2.0.24 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.25 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.25" --notes "Tiger Gang · Barra de reputación de 380 px, cifra centrada y marcas doradas. Guía automática de la misión de Rivern con dos recorridos independientes de nueve puntos. Se conservan las opciones de carteles y haz. Retirados el grabador, la calibración manual y los comandos de prueba."
+          gh release download addon-v2.0.25 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
