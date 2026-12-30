@@ -1,0 +1,938 @@
+name: Gather 2.0.39 nombre completo
+on:
+  push:
+    paths: ['.github/workflows/gather2039.yml']
+permissions:
+  contents: read
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-v2.0.38 -p RASPUI_Gather.zip
+          unzip -q RASPUI_Gather.zip && rm RASPUI_Gather.zip
+          grep -F '## Version: 2.0.38' RASPUI_Gather/RASPUI_Gather.toc
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cat > RASPUI_Gather/GuildHerbs.lua <<'END_FILE'
+          -- Respect the RASPUI module switch; older cores and standalone installs remain compatible.
+          local ruiCore=RASPUIShared
+          if ruiCore and ruiCore.live and ruiCore.live.Gather==false then return end
+          local _,N=...
+          local G={}
+          N.GuildHerbs=G
+          local api=C_ChatInfo or _G
+          local prefix="RGHerbLive1"
+          local registered=false
+          local zones={}
+          for _,m in ipairs(N.HerbData.maps) do zones[m.id]=m.plants end
+          local root,key,state,changed,previous
+          local queue,sending,requests={}, {}, {}
+          local timer,heartbeat,dirty,refreshAfter=0,0,false,0
+          local live,latest
+          -- Forever returns given name, family name, realm. Some clients already
+          -- include the family name in the first field.
+          local function part(s)
+           if issecretvalue and issecretvalue(s) then return end
+           if type(s)~="string" or s:find("%c") then return end
+           s=s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+           if s~="" and not s:find("|",1,true) then return s end
+          end
+          local function withoutRealm(s,realm)
+           if s and realm and s:sub(-#realm-1)=="-"..realm then return s:sub(1,-#realm-2) end
+           return s
+          end
+          local home,normalized
+          local function realms()
+           home=home or (GetRealmName and part(GetRealmName()))
+           normalized=normalized or (GetNormalizedRealmName and part(GetNormalizedRealmName()))
+          end
+          local function full(s)
+           if not s then return end
+           realms()
+           s=withoutRealm(withoutRealm(part(s),home),normalized)
+           if s and #s<=60 and s:find(" ",1,true) then return s end
+          end
+          G.fullName=full
+          local function readPlayer(fn)
+           if not fn then return end
+           local ok,first,last,realm=pcall(fn,"player")
+           if not ok then return end
+           first,last,realm=part(first),part(last),part(realm)
+           if not first then return end
+           realms()
+           first=withoutRealm(withoutRealm(withoutRealm(first,realm),home),normalized)
+           if last and (realm or (last~=home and last~=normalized)) and first:sub(-#last-1)~=" "..last then
+            first=first.." "..last
+           end
+           return full(first)
+          end
+          function G.playerName()
+           local ok,name=pcall(readPlayer,UnitFullName)
+           if ok and name then return name end
+           ok,name=pcall(readPlayer,UnitName)
+           if ok then return name end
+          end
+          local function guild()
+           local name,_,_,realm=GetGuildInfo("player")
+           if name then return (realm and realm~="" and realm or GetRealmName()).."/"..name end
+          end
+          local function active() return registered and state and state.on end
+          local function add(msg)
+           if #queue<240 and not sending[msg] then queue[#queue+1]=msg;sending[msg]=true end
+          end
+          local function creditAt(id,i)
+           local names=state.byCharacter and state.byCharacter[id]
+           return names and names[i]
+          end
+          local function sendAuthor(id,i,row,livePacket)
+           local name=full(creditAt(id,i))
+           if name and row:find(",R,",1,true) then
+            local msg="A "..id.." "..i.." "..row.." "..name
+            if livePacket and not sending[msg] and #queue<240 then
+             table.insert(queue,2,msg);sending[msg]=true
+            else add(msg) end
+           end
+          end
+          local function advertise()
+           for id,list in pairs(state.logs) do
+            if #list>0 then
+             add("H "..state.id.." "..id.." "..#list)
+             local names=state.byCharacter and state.byCharacter[id]
+             if names then
+              local offset=1
+              while offset<=#list do
+               local mask={}
+               for i=offset,math.min(offset+63,#list) do mask[#mask+1]=(full(names[i]) and list[i]:find(",R,",1,true)) and "1" or "0" end
+               local bits=table.concat(mask)
+               if bits:find("1",1,true) then add("M "..state.id.." "..id.." "..offset.." "..bits) end
+               offset=offset+64
+              end
+             end
+            end
+           end
+          end
+          local function refresh()
+           local k=guild()
+           if k==key then return end
+           key=k;state=k and root[k] or nil;latest={};if live then pcall(live,"reset") end
+           if key and registered and not state then
+            state={id=GetServerTime().."-"..math.random(100000,999999),logs={},count=0,on=true}
+            root[key]=state
+           end
+           queue={};sending={};requests={};heartbeat=0;dirty=true;refreshAfter=0
+          end
+          function G.init(db,fn,onLive)
+           live=onLive;latest={};previous=db.guild143
+           db.network=db.network or {};root=db.network;changed=fn
+           local ok,v=pcall(api.RegisterAddonMessagePrefix,prefix)
+           registered=ok and v~=false
+           refresh()
+          end
+          function G.label()
+           if not registered then return "Sin canal de hermandad" end
+           if not key then return "Sin hermandad" end
+           if not active() then return "Sincronización pausada" end
+           return "Compartiendo · "..state.count.." recibidos"
+          end
+          function G.setSharing(on)
+           if not root or not registered then return end
+           refresh()
+           if not key then return end
+           state.on=on
+           queue={};sending={};requests={};heartbeat=0;dirty=true;refreshAfter=0
+          end
+          local function parse(row)
+           local m,k,l,t,e,x,y,a,b=row:match("^(%d+),(%d+),(%d+),(%d+),([PRV]),(%d+),(%d+),(%d+),(%d+)$")
+           if not m then return end
+           m,k,l,t,x,y,a,b=tonumber(m),tonumber(k),tonumber(l),tonumber(t),tonumber(x),tonumber(y),tonumber(a),tonumber(b)
+           if m>0 and m<100000 and N.HerbData.plants[k] and l<=30 and t>0 and t<=GetServerTime()+120 and x<=10000 and y<=10000 and a<=10000 and b<=10000 then
+            return m,k,l,t,e,x/100,y/100,a/100,b/100
+           end
+          end
+          local codes={RECOGIDA="R",VISTA="P",VACIO="V"}
+          local function coord(x) return math.floor((x or 0)*100+.5) end
+          function G.record(m,k,l,t,event,x,y,a,b,author)
+           refresh()
+           if not active() or guild()~=key or not codes[event] then return end
+           local row=table.concat({m,k,l,t,codes[event],coord(x),coord(y),coord(a),coord(b)},",")
+           if not parse(row) then return end
+           local id=state.id
+           local list=state.logs[id] or {};state.logs[id]=list
+           list[#list+1]=row
+           G.credit(state,id,#list,author or G.playerName())
+           -- Prioritize current events even during replay. Gaps are filled by Q/D.
+           local packet="L "..id.." "..#list.." "..row
+           table.insert(queue,1,packet);sending[packet]=true
+           sendAuthor(id,#list,row,true)
+          end
+          function G.each(fn)
+           if not active() then return end
+           local archive=previous and previous[key]
+           if archive and archive.on then
+            for id,list in pairs(archive.logs) do
+             if id~=archive.id then for _,row in ipairs(list) do fn(parse(row)) end end
+            end
+           end
+           for id,list in pairs(state.logs) do
+            if id~=state.id then
+             for _,row in ipairs(list) do fn(parse(row)) end
+            end
+           end
+          end
+          local function valid(id) return id and #id<=22 and id:match("^%d+%-%d+$") end
+          local function receive(msg,sender)
+           if type(msg)~="string" or #msg>150 or not active() or guild()~=key then return end
+           if msg=="?" then advertise();return end
+           local aid,seq,body,who=msg:match("^A (%S+) (%d+) (%S+) (.+)$")
+           if valid(aid) then
+            local i=tonumber(seq)
+            if aid~=state.id and state.logs[aid] and state.logs[aid][i]==body and body:find(",R,",1,true) and not creditAt(aid,i) and #who<=60 and not who:find("[%c|]") and full(who) then
+             G.credit(state,aid,i,who);dirty=true
+            end
+            return
+           end
+           local owner,src,start,bits=msg:match("^M (%S+) (%S+) (%d+) ([01]+)$")
+           if valid(owner) and valid(src) and #bits<=64 and owner~=state.id then
+            local list=state.logs[src] or {}
+            for j=1,#bits do
+             local i=tonumber(start)+j-1
+             if bits:sub(j,j)=="1" and list[i] and not creditAt(src,i) then add("C "..owner.." "..src.." "..i) end
+            end
+            return
+           end
+           local dest,orig,idx=msg:match("^C (%S+) (%S+) (%d+)$")
+           if dest==state.id and valid(orig) then
+            local i=tonumber(idx)
+            if state.logs[orig] and state.logs[orig][i] then sendAuthor(orig,i,state.logs[orig][i]) end
+            return
+           end
+           local op,to,id,num=msg:match("^([HQ]) (%S+) (%S+) (%d+)$")
+           if op and valid(to) and valid(id) then
+            local list=state.logs[id] or {}
+            local n=tonumber(num)
+            if op=="H" and to~=state.id and id~=state.id and n>#list then
+             if (requests[id] or 0)<=GetServerTime() then
+              add("Q "..to.." "..id.." "..(#list+1));requests[id]=GetServerTime()+8
+             end
+            elseif op=="Q" and to==state.id and n>=1 and n<=#list then
+             for i=n,math.min(n+11,#list) do add("D "..id.." "..i.." "..list[i]);sendAuthor(id,i,list[i]) end
+             if n+11<#list then add("H "..state.id.." "..id.." "..#list) end
+            end
+            return
+           end
+           local origin,seq,row=msg:match("^[LD] (%S+) (%d+) (%S+)$")
+           if not valid(origin) or origin==state.id then return end
+           local list=state.logs[origin] or {}
+           local n=tonumber(seq)
+           if n<=#list then
+            if list[n]==row and msg:sub(1,1)=="L" and not creditAt(origin,n) then G.credit(state,origin,n,sender) end
+            return
+           end
+           if n>10000000 then return end
+           local m,k,l,t,e,x,y=parse(row)
+           if not m then return end
+           if live and msg:sub(1,1)=="L" and l>0 and t>=GetServerTime()-30 and t<=GetServerTime()+2 and n>(latest[origin] or 0) then
+            latest[origin]=n
+            pcall(live,m,k,l,t,e,x,y)
+           end
+           if n~=#list+1 then
+            if (requests[origin] or 0)<=GetServerTime() then add("?");requests[origin]=GetServerTime()+8 end
+            return
+           end
+           list[#list+1]=row;state.logs[origin]=list
+           if msg:sub(1,1)=="L" then pcall(G.credit,state,origin,n,sender) end
+           state.count=state.count+1;dirty=true;requests[origin]=nil
+          end
+          local f=CreateFrame("Frame")
+          f:RegisterEvent("CHAT_MSG_ADDON")
+          f:SetScript("OnEvent",function(_,_,p,msg,ch,sender)
+           if p==prefix and ch=="GUILD" then pcall(receive,msg,sender) end
+          end)
+          f:SetScript("OnUpdate",function(_,dt)
+           if not root then return end
+           timer=timer+dt
+           if timer<.45 then return end
+           heartbeat=heartbeat-timer;timer=0
+           refresh()
+           if dirty and GetServerTime()>=refreshAfter then dirty=false;refreshAfter=GetServerTime()+4;changed() end
+           if not active() then return end
+           if heartbeat<=0 then add("?");advertise();heartbeat=90+math.random(0,20) end
+           local msg=table.remove(queue,1)
+           if msg then sending[msg]=nil;pcall(api.SendAddonMessage,prefix,msg,"GUILD") end
+          end)
+          
+          function G.credit(s,id,n,name)
+           if issecretvalue and issecretvalue(name) then return end
+           name=full(name)
+           if not name then return end
+           s.byCharacter=s.byCharacter or {}
+           local a=s.byCharacter[id] or {};s.byCharacter[id]=a
+           if not a[n] then a[n]=name end
+          end
+          function G.currentRecords()
+           if root then refresh() end
+           return state
+          end
+          
+          -- Rutas submits explicit same-session experiment observations; layer 0 is unknown.
+          -- The same opt-out and guild-only channel apply. Passive loot stays layer unknown.
+          function RaspuGatherStudyRecord(m,k,l,t,event,x,y,a,b)
+           if not root or type(l)~="number" or l<0 or l>30 then return end
+           if event~="RECOGIDA" and event~="VISTA" and event~="VACIO" then return end
+           G.record(m,k,l,t,event,x,y,a,b)
+          end
+          
+          function RaspuGatherStudySharing(toggle)
+           if not root then return "Gather preparando datos" end
+           refresh()
+           if toggle and state then G.setSharing(not state.on) end
+           return G.label()
+          end
+          END_FILE
+          cat > RASPUI_Gather/Herbs.lua <<'END_FILE'
+          -- Respect the RASPUI module switch; older cores and standalone installs remain compatible.
+          local ruiCore=RASPUIShared
+          if ruiCore and ruiCore.live and ruiCore.live.Gather==false then return end
+          local _,N=...
+          local G=N.GuildHerbs
+          local items,objects={},{}
+          for i,p in ipairs(N.HerbData.plants) do items[p.item]=i;objects[p.object]=i end
+          objects[657410]=items[248821];objects[657411]=items[248823]
+          local aliases={[36]=1428,[83]=1452,[76]=1447,[78]=1449}
+          local db,pending,last,cast
+          local function inventory(id)
+           return (C_Item and C_Item.GetItemCount or GetItemCount)(id,false)
+          end
+          local function location()
+           local m=C_Map.GetBestMapForUnit("player")
+           if not m or m<=0 then return end
+           local pos=C_Map.GetPlayerMapPosition(m,"player")
+           if not pos then return end
+           local x,y=pos:GetXY()
+           if x>=0 and y>=0 and x<=1 and y<=1 and x+y>0 then return aliases[m] or m,x*100,y*100 end
+          end
+          local function spell(unit,_,id)
+           if unit~="player" then return end
+           local name=(C_Spell and C_Spell.GetSpellName or GetSpellInfo)(id)
+           if name=="Herbalism" or name=="Herb Gathering" or name=="Herboristería" or name=="Recolectar hierbas" then
+            cast=GetTime()
+            if N.cancelVisit then N.cancelVisit() end
+            if pending then pending.cast=true end
+           end
+          end
+          local function source(slot)
+           local sources={GetLootSourceInfo(slot)}
+           local obj,guid
+           for j=1,#sources,2 do
+            local s=sources[j]
+            if type(s)=="string" then
+             if not s:find("^GameObject%-") then return false end
+             local id=tonumber(s:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+             if id and id>0 and not objects[id] and not (cast and GetTime()-cast<2) then return false end
+             if guid and guid~=s then return false end
+             obj,guid=objects[id],s
+            end
+           end
+           return obj,guid
+          end
+          local function capture()
+           if pending or not db then return end
+           local m,x,y=location()
+           if not m then return end
+           local p={m=m,x=x,y=y,t=GetServerTime(),cast=cast and GetTime()-cast<2,slots={}}
+           for i=1,GetNumLootItems() do
+            local id=tonumber((GetLootSlotLink(i) or ""):match("item:(%d+)"))
+            if items[id] then
+             local ok,k,guid=pcall(source,i)
+             if ok and k==false then return end
+             if ok and k then
+              if p.guid and p.guid~=guid then return end
+              p.k,p.guid=k,guid
+             end
+             local _,_,q=GetLootSlotInfo(i)
+             p.slots[#p.slots+1]={id=id,before=inventory(id),n=q or 1}
+            end
+           end
+           if #p.slots>0 then pending=p end
+          end
+          local function settle(p)
+           if p.done then return end
+           local k=p.k
+           if not k and p.cast and #p.slots==1 then k=items[p.slots[1].id] end
+           if not k then return end
+           local loot,found={},false
+           for i=1,#N.HerbData.plants do loot[i]=0 end
+           for _,s in ipairs(p.slots) do
+            local n=math.min(s.n,inventory(s.id)-s.before)
+            if n>0 then found=true;loot[items[s.id]]=n end
+           end
+           if not found then return end
+           p.done=true
+           if last and last.m==p.m and last.k==k and math.abs(p.t-last.t)<3 and math.abs(p.x-last.x)<.08 and math.abs(p.y-last.y)<.08 then return end
+           p.k=k;last=p
+           db.serial=db.serial+1
+           db.rows[#db.rows+1]=table.concat({"RH2",db.id,db.serial,p.t,p.m,0,"RECOGIDA",k,math.floor(p.x*100+.5),math.floor(p.y*100+.5),table.concat(loot,":"),k},",")
+           -- Keep RH2 rows compatible with existing exports, even without a guild.
+           local author=G.playerName()
+           if author then
+            db.rowAuthors=db.rowAuthors or {}
+            db.rowAuthors[#db.rows]=author
+           end
+           G.record(p.m,k,0,p.t,"RECOGIDA",p.x,p.y,nil,nil,author)
+          end
+          local f=CreateFrame("Frame")
+          for _,e in ipairs({"PLAYER_LOGIN","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","UNIT_SPELLCAST_SUCCEEDED"}) do f:RegisterEvent(e) end
+          f:SetScript("OnEvent",function(_,e,...)
+           if e=="PLAYER_LOGIN" then
+            RaspuGatherDB=RaspuGatherDB or {}
+            db=RaspuGatherDB
+            db.id=db.id or GetServerTime().."-"..math.random(100000,999999)
+            db.rows=db.rows or {};db.serial=db.serial or #db.rows
+            G.init(db,function() end)
+            SLASH_RASPUGATHER1="/raspugather"
+            SlashCmdList.RASPUGATHER=function(arg)
+             if arg=="pausar" then G.setSharing(false) elseif arg=="activar" then G.setSharing(true) end
+             print("Gather · "..#db.rows.." registros · "..G.label())
+            end
+           elseif e=="UNIT_SPELLCAST_SUCCEEDED" then pcall(spell,...)
+           elseif e=="LOOT_CLOSED" then
+            local p=pending;pending=nil;cast=nil
+            if p then
+             C_Timer.After(.35,function() pcall(settle,p) end)
+             C_Timer.After(1,function() pcall(settle,p) end)
+            end
+           else pcall(capture) end
+          end)
+          
+          N.visitPosition=location
+          N.visitLootBusy=function() return pending~=nil end
+          END_FILE
+          cat > RASPUI_Gather/Informe.lua <<'END_FILE'
+          -- Respect the RASPUI module switch; older cores and standalone installs remain compatible.
+          local ruiCore=RASPUIShared
+          if ruiCore and ruiCore.live and ruiCore.live.Gather==false then return end
+          local _,N=...
+          local function order(a,b)
+           if a.n==b.n then return a.name<b.name end
+           return a.n>b.n
+          end
+          function N.report()
+           local s=N.GuildHerbs.currentRecords()
+           local people,byName={},{}
+           if not s then return people end
+           for id,rows in pairs(s.logs) do
+            for seq,row in ipairs(rows) do
+             local m,k,t,x,y=row:match("^(%d+),(%d+),%d+,(%d+),R,(%d+),(%d+),")
+             if m then
+              m,k,t=tonumber(m),tonumber(k),tonumber(t)
+              local who=s.byCharacter and s.byCharacter[id] and s.byCharacter[id][seq]
+              -- Older clients stored first names. Keep them separate by source,
+              -- without assigning those rows to a present-day character.
+              local canonical=N.GuildHerbs.fullName(who)
+              local known=canonical~=nil
+              local origin=s.id==id and "Mi cuenta" or "Origen "..id
+              local label=canonical or (who and who.." · "..origin or origin)
+              local p=byName[label]
+              if not p then
+               p={name=label,known=known,n=0,maps={},index={}}
+               byName[label]=p;people[#people+1]=p
+              end
+              local z=p.index[m]
+              if not z then
+               local info=C_Map.GetMapInfo(m)
+               z={name=info and info.name or "Mapa "..m,id=m,n=0,spots={},index={}}
+               p.index[m]=z;p.maps[#p.maps+1]=z
+              end
+              local key=x..","..y
+              local q=z.index[key]
+              if not q then
+               q={x=tonumber(x)/100,y=tonumber(y)/100,n=0,herbs={},last=0}
+               z.index[key]=q;z.spots[#z.spots+1]=q
+              end
+              q.herbs[k]=(q.herbs[k] or 0)+1;q.last=math.max(q.last,t)
+              q.n=q.n+1;z.n=z.n+1;p.n=p.n+1
+             end
+            end
+           end
+           table.sort(people,order)
+           for _,p in ipairs(people) do table.sort(p.maps,order) end
+           return people
+          end
+          local people,person,zone,page,window,bar,rows,title,footer
+          local pins={}
+          local function hide()
+           for _,p in ipairs(pins) do p:Hide() end
+          end
+          local function panel(name,w,h)
+           local f=CreateFrame("Frame",name,UIParent,"BackdropTemplate")
+           f:SetSize(w,h);f:SetFrameStrata("FULLSCREEN_DIALOG");f:SetClampedToScreen(true)
+           f:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8",edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1})
+           f:SetBackdropColor(.035,.06,.065,.98);f:SetBackdropBorderColor(.19,.62,.48,1)
+           f:EnableMouse(true);f:SetMovable(true);f:RegisterForDrag("LeftButton")
+           f:SetScript("OnDragStart",f.StartMoving);f:SetScript("OnDragStop",f.StopMovingOrSizing)
+           f:Hide();return f
+          end
+          local function text(f,x,y,w)
+           local t=f:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+           t:SetPoint("TOPLEFT",x,-y);t:SetWidth(w);t:SetJustifyH("LEFT");t:SetWordWrap(false)
+           return t
+          end
+          local function button(f,x,y,w,label,fn)
+           local b=CreateFrame("Button",nil,f)
+           b:SetSize(w,25);b:SetPoint("TOPLEFT",x,-y)
+           local bg=b:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.085,.15,.15,1)
+           local hot=b:CreateTexture(nil,"HIGHLIGHT");hot:SetAllPoints();hot:SetColorTexture(.26,.9,.65,.25)
+           b.label=text(b,7,6,w-12);b.label:SetText(label)
+           b:SetScript("OnClick",fn);return b
+          end
+          local function pin(canvas,i)
+           local p=pins[i]
+           if not p then
+            p=CreateFrame("Frame",nil,canvas);pins[i]=p;p:EnableMouse(true)
+            local bg=p:CreateTexture(nil,"BACKGROUND");bg:SetAllPoints();bg:SetColorTexture(.03,.08,.07,1)
+            p.dot=p:CreateTexture(nil,"ARTWORK");p.dot:SetPoint("TOPLEFT",1,-1);p.dot:SetPoint("BOTTOMRIGHT",-1,1)
+            p:SetScript("OnEnter",function(self)
+             local q=self.data
+             GameTooltip:SetOwner(self,"ANCHOR_RIGHT");GameTooltip:SetText(person.name)
+             GameTooltip:AddLine(("%.2f, %.2f · %d recogidas"):format(q.x,q.y,q.n),1,.8,.25)
+             for k,n in pairs(q.herbs) do GameTooltip:AddLine((N.HerbData.plants[k] or {}).name or tostring(k),.5,1,.76);GameTooltip:AddLine("× "..n,1,1,1) end
+             GameTooltip:AddLine(date("%d/%m/%Y · %H:%M",q.last),.8,.8,.8);GameTooltip:Show()
+            end)
+            p:SetScript("OnLeave",function()GameTooltip:Hide()end)
+           elseif p:GetParent()~=canvas then p:SetParent(canvas) end
+           return p
+          end
+          local function draw()
+           local map=WorldMapFrame
+           if not map or not map:IsShown() then bar:Hide();hide();return end
+           local z=person.maps[zone]
+           if map:GetMapID()~=z.id then hide();bar.caption:SetText("Vuelve a "..z.name.." con el botón Mapa");return end
+           bar.caption:SetText(person.name.." · "..z.name.." · "..z.n.." recogidas / "..#z.spots.." puntos")
+           local c=map.GetCanvas and map:GetCanvas() or (map.ScrollContainer and map.ScrollContainer.Child)
+           if not c then return end
+           local w,h=c:GetWidth(),c:GetHeight()
+           local r=map:GetEffectiveScale()/c:GetEffectiveScale()
+           local om=OpenMapAPI
+           if om and (not om.IsStitched or not om.IsStitched()) then om=nil end
+           local top=om and om.ArtTopLevel and om.ArtTopLevel() or 4000
+           local level=math.max(c:GetFrameLevel()+30,top+55)
+           for i,q in ipairs(z.spots) do
+            local p=pin(c,i);p.data=q
+            local x,y=q.x/100,q.y/100
+            if om and om.CanvasFromWorldPos and C_Map.GetWorldPosFromMapPos and CreateVector2D then
+             local continent,wp=C_Map.GetWorldPosFromMapPos(z.id,CreateVector2D(x,y))
+             if wp then
+              local u,v=om.CanvasFromWorldPos(continent,wp:GetXY())
+              if u and v then x,y=u,v end
+             end
+            end
+            local size=(q.n>1 and 11 or 8)*r
+            p:SetFrameLevel(level);p:SetSize(size,size);p:ClearAllPoints()
+            p:SetPoint("CENTER",c,"TOPLEFT",w*x,-h*y)
+            if q.n>1 then p.dot:SetColorTexture(1,.74,.15,1) else p.dot:SetColorTexture(.15,1,.63,1) end
+            p:Show()
+           end
+           for i=#z.spots+1,#pins do pins[i]:Hide() end
+          end
+          local function showMap(i)
+           zone=(i-1)%#person.maps+1
+           if not WorldMapFrame and C_AddOns then C_AddOns.LoadAddOn("Blizzard_WorldMap") end
+           local m=WorldMapFrame
+           if not m then print("Gather · Abre el mapa con M y vuelve a intentarlo.");return end
+           if not m:IsShown() then ShowUIPanel(m) end
+           m:SetMapID(person.maps[zone].id)
+           window:Hide();bar:Show();draw()
+          end
+          local function render()
+           local list=person and person.maps or people
+           local pages=math.max(1,math.ceil(#list/10))
+           page=math.max(1,math.min(page,pages))
+           local known,total=0,0
+           for _,p in ipairs(people) do if p.known then known=known+1 end;total=total+p.n end
+           title:SetText(person and (person.name.." · "..person.n.." recogidas") or ("Gather · "..known.." personajes identificados · "..total.." recogidas"))
+           footer:SetText("Página "..page.." / "..pages)
+           window.back:SetShown(person~=nil)
+           window.hint:SetText(person and "Mapa                                          Recogidas / Puntos" or "Personaje u origen                         Recogidas / Mapas")
+           for i,b in ipairs(rows) do
+            local entry=list[(page-1)*10+i]
+            b.entry=entry;b:SetShown(entry~=nil)
+            if entry then
+             b.label:SetText(entry.name);b.count:SetText(entry.n.."  /  "..(person and #entry.spots or #entry.maps))
+            end
+           end
+           if #list==0 then window.hint:SetText("Sin registros compartidos en esta hermandad") end
+           window:Show()
+          end
+          local function open()
+           if bar then bar:Hide();hide() end
+           people=N.report();page=1;person=nil;render()
+          end
+          local function create()
+           window=panel("RaspuGatherInforme",432,404);window:SetPoint("CENTER")
+           table.insert(UISpecialFrames,"RaspuGatherInforme")
+           title=text(window,14,17,376);title:SetTextColor(.43,1,.76)
+           button(window,394,9,26,"×",function()window:Hide()end)
+           window.hint=text(window,16,50,403)
+           rows={}
+           for i=1,10 do
+            local b=button(window,12,72+(i-1)*28,408,"",function(self)
+             if person then showMap((page-1)*10+self.row)
+             else person=self.entry;page=1;showMap(1) end
+            end)
+            b.row=i;b.label:SetWidth(286);b.count=text(b,300,6,98);b.count:SetJustifyH("RIGHT");rows[i]=b
+           end
+           footer=text(window,222,368,118)
+           button(window,12,362,94,"Actualizar",open)
+           window.back=button(window,112,362,99,"Personas",open)
+           button(window,342,362,34,"<",function()page=page-1;render()end)
+           button(window,382,362,34,">",function()page=page+1;render()end)
+           window:EnableMouseWheel(true);window:SetScript("OnMouseWheel",function(_,d)page=page-d;render()end)
+           bar=panel("RaspuGatherZona",480,68);bar:SetPoint("TOP",UIParent,"TOP",0,-36)
+           bar.caption=text(bar,12,10,455)
+           button(bar,10,34,92,"Personas",open)
+           button(bar,108,34,82,"Zonas",function()bar:Hide();hide();page=1;render()end)
+           button(bar,196,34,38,"<",function()showMap(zone-1)end)
+           button(bar,240,34,70,"Mapa",function()showMap(zone)end)
+           button(bar,316,34,38,">",function()showMap(zone+1)end)
+           button(bar,360,34,110,"Cerrar",function()bar:Hide();hide()end)
+           local elapsed=0
+           bar:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed>.35 then elapsed=0;draw() end
+           end)
+          end
+          SLASH_RASPUINFORME1="/rgpuntos"
+          SlashCmdList.RASPUINFORME=function()
+           if not window then create() end
+           open()
+          end
+          
+          
+          if ruiCore then ruiCore.openGather=SlashCmdList.RASPUINFORME end
+          END_FILE
+          cat > RASPUI_Gather/RASPUI_Gather.toc <<'END_FILE'
+          ## Interface: 16001, 16002
+          ## Version: 2.0.39
+          ## Title: RASPU Gather
+          ## Notes: Mapa y minimapa de plantas y minerales. Herboristería colaborativa. Comparte observaciones con la hermandad por defecto. Comparte el nombre del recolector en reenvíos. Informe con /rgpuntos. Usa /raspugather pausar para desactivarlo.
+          ## SavedVariables: RaspuGatherDB
+          ## OptionalDeps: RASPUI
+          HerbData.lua
+          Resources.lua
+          Atlas.lua
+          GuildHerbs.lua
+          Herbs.lua
+          Visits.lua
+          Informe.lua
+          Pins.lua
+          END_FILE
+          cat > guild-test.lua <<'END_FILE'
+          -- Lua 5.1, run in the directory containing RASPUI_Gather.
+          -- Exercise the shipped event handlers in separate WoW client environments.
+          local tests,now=0,1800000000
+          local function eq(got,expected,what)
+           assert(got==expected,what.." expected "..tostring(expected)..", got "..tostring(got))
+           tests=tests+1
+          end
+          local prefix="RGHerbLive1"
+          local function client(db)
+           local frames,items={},0
+           local c={out={},guild="Test",first="Raspu",last="Sitoh"}
+           local E=setmetatable({RaspuGatherDB=db,SlashCmdList={}},{__index=_G})
+           E._G=E
+           function E.CreateFrame()
+            local f={}
+            function f:RegisterEvent(event)frames[event]=self end
+            function f:SetScript(k,v)self[k]=v end
+            return f
+           end
+           function E.GetGuildInfo()return c.guild end
+           function E.GetRealmName()return "Forever" end
+           E.GetNormalizedRealmName=E.GetRealmName
+           function E.UnitFullName()return c.first,c.last,"Forever" end
+           function E.UnitName()return c.first,c.last end
+           function E.GetServerTime()return now end
+           E.GetTime=E.GetServerTime
+           E.C_ChatInfo={
+            RegisterAddonMessagePrefix=function(p)return p==prefix end,
+            SendAddonMessage=function(p,m,ch)c.out[#c.out+1]={p,m,ch} end}
+           E.C_Map={
+            GetMapInfo=function()return {name="Winterspring"} end,
+            GetBestMapForUnit=function()return 83 end,
+            GetPlayerMapPosition=function()return {GetXY=function()return .4,.6 end} end}
+           E.C_Item={GetItemCount=function()return items end}
+           E.C_Timer={After=function(_,f)f()end}
+           function E.GetNumLootItems()return 1 end
+           function E.GetLootSlotLink()return "item:13463" end
+           function E.GetLootSlotInfo()return nil,nil,1 end
+           function E.GetLootSourceInfo()return "GameObject-0-1-2-3-176584-ABC",1 end
+           local N={}
+           for _,f in ipairs({"HerbData","Resources","GuildHerbs","Herbs","Informe"}) do
+            setfenv(assert(loadfile("RASPUI_Gather/"..f..".lua")),E)("RASPUI_Gather",N)
+           end
+           local function event(k,...)frames[k]:OnEvent(k,...)end
+           event("PLAYER_LOGIN")
+           c.env,c.db,c.g,c.report=E,E.RaspuGatherDB,N.GuildHerbs,N.report
+           c.s=c.g.currentRecords()
+           function c.loot()
+            now=now+5
+            event("LOOT_READY");event("LOOT_OPENED")
+            items=items+1;event("LOOT_CLOSED")
+           end
+           function c.recv(msg,sender,channel,p)
+            event("CHAT_MSG_ADDON",p or prefix,msg,channel or "GUILD",sender or "Raspu-Forever")
+           end
+           function c.drain()
+            for i=1,25 do frames.CHAT_MSG_ADDON:OnUpdate(.5) end
+            local messages={}
+            for i,v in ipairs(c.out) do
+             assert(v[1]==prefix and v[3]=="GUILD" and #v[2]<=255,"unexpected transport")
+             messages[i]=v[2]
+            end
+            c.out={}
+            return messages
+           end
+           return c
+          end
+          local function author(s,id,n)return s.byCharacter and s.byCharacter[id] and s.byCharacter[id][n]end
+          local function expectReport(c,counts)
+           local n=0
+           for _ in pairs(counts) do n=n+1 end
+           local report=c.report()
+           eq(#report,n,"number of collectors")
+           local seen={}
+           for _,p in ipairs(report) do
+            eq(seen[p.name],nil,"unique report label")
+            seen[p.name]=true
+            eq(p.n,counts[p.name],"report for "..p.name)
+            eq(p.maps[1].n,p.n,"count on map")
+           end
+          end
+          local a=client()
+          a.loot()
+          local id=a.s.id
+          eq(#a.db.rows,1,"loot counted once after both timers")
+          eq(author(a.s,id,1),"Raspu Sitoh","surname from UnitFullName")
+          local oldRow,oldLocal=a.s.logs[id][1],a.db.rows[1]
+          local sent=a.drain()
+          local live="L "..id.." 1 "..oldRow
+          local attribution="A "..id.." 1 "..oldRow.." Raspu Sitoh"
+          eq(sent[1],live,"live packet unchanged")
+          local found=false
+          for _,m in ipairs(sent) do if m==attribution then found=true end end
+          eq(found,true,"guild receives full author")
+          local b=client()
+          b.recv(live,nil,"PARTY");b.recv(live,nil,"GUILD","Other")
+          eq(b.s.count,0,"ignore wrong channel or prefix")
+          b.recv(live);b.recv(live)
+          eq(b.s.count,1,"duplicate live packet")
+          b.recv(attribution)
+          eq(author(b.s,id,1),"Raspu Sitoh","A after short sender")
+          b.recv(attribution);b.recv(live);b.recv("A "..id.." 1 "..oldRow.." Raspu Otro")
+          eq(author(b.s,id,1),"Raspu Sitoh","existing attribution stays fixed")
+          -- Simulate logging into an alt on the same account and guild.
+          a=client(a.db)
+          a.last="Del Río";a.loot()
+          eq(author(a.s,id,2),"Raspu Del Río","compound surname with accent")
+          eq(a.db.rows[1],oldLocal,"previous local row")
+          eq(a.s.logs[id][1],oldRow,"previous guild row")
+          local counts={["Raspu Sitoh"]=1,["Raspu Del Río"]=1}
+          expectReport(a,counts)
+          for _,msg in ipairs(a.drain()) do b.recv(msg) end
+          expectReport(b,counts)
+          eq(b.s.count,2,"two distinct harvests")
+          -- A third client asks the second client for both rows and their authors.
+          local relay="Otra Persona-Forever"
+          local d=client()
+          b.recv("Q "..b.s.id.." "..id.." 1",relay)
+          for _,msg in ipairs(b.drain()) do
+           if msg:match("^D ") then
+            d.recv(msg,relay);d.recv(msg,relay)
+            local i=tonumber(msg:match("^D %S+ (%d+)"))
+            eq(author(d.s,id,i),nil,"do not credit relay")
+            d.recv("A "..id.." "..i.." "..oldRow.."9 Nombre Falso",relay)
+            d.recv("A "..id.." "..i.." "..d.s.logs[id][i].." |cffffff00Nombre Falso|r",relay)
+            eq(author(d.s,id,i),nil,"reject wrong row and markup")
+           elseif msg:match("^A ") then d.recv(msg,relay);d.recv(msg,relay) end
+          end
+          eq(d.s.count,2,"replayed records counted once")
+          expectReport(d,counts)
+          -- Existing rows with incomplete authors remain independent.
+          local legacy="1000-123456"
+          a.s.logs[legacy]={oldRow,oldRow}
+          a.s.byCharacter[legacy]={"Raspu"}
+          a=client(a.db)
+          a.env.UnitFullName=nil
+          a.last="Sitoh";a.loot()
+          eq(author(a.s,id,3),"Raspu Sitoh","UnitName fallback")
+          eq(author(a.s,legacy,1),"Raspu","legacy short name kept")
+          eq(author(a.s,legacy,2),nil,"unattributed row remains unassigned")
+          eq(a.s.logs[legacy][2],oldRow,"legacy row kept")
+          local sum=0
+          for _,p in ipairs(a.report()) do
+           sum=sum+p.n
+           if p.name=="Raspu Sitoh" then eq(p.n,2,"no guessed surname for legacy records") end
+          end
+          eq(sum,5,"legacy and new harvests")
+          a.first="Daniel";a.last="Daniel";a.loot()
+          eq(author(a.s,id,4),"Daniel Daniel","identical name parts")
+          a.first="Raspu Del Río";a.last="Del Río";a.loot()
+          eq(author(a.s,id,5),"Raspu Del Río","avoid repeated surname")
+          a.g.setSharing(false)
+          a.loot();a.recv("L 1000-654321 1 "..oldRow,relay)
+          eq(#a.drain(),0,"pause clears outgoing queue")
+          eq(a.s.logs["1000-654321"],nil,"no inbound while paused")
+          eq(#a.s.logs[id],5,"no shared record while paused")
+          a.g.setSharing(true);a.loot()
+          eq(author(a.s,id,6),"Raspu Del Río","resuming sharing")
+          eq(a.db.rowAuthors[1],"Raspu Sitoh","local ledger")
+          eq(a.db.rowAuthors[2],"Raspu Del Río","local second character")
+          local c=client()
+          c.env.GetGuildInfo=function()return c.guild,nil,nil,"Forever" end
+          c.env.GetRealmName=function()return "WoW Forever" end
+          c.env.GetNormalizedRealmName=function()return "WoWForever" end
+          c.recv(live,"Raspu Sitoh-WoWForever")
+          c.recv(attribution)
+          eq(author(c.s,id,1),"Raspu Sitoh","normalized realm on live message")
+          c.s.logs[legacy]={oldRow}
+          c.s.byCharacter[legacy]={"Raspu Sitoh-WoW Forever"}
+          expectReport(c,{["Raspu Sitoh"]=2})
+          eq(author(c.s,legacy,1),"Raspu Sitoh-WoW Forever","preserve legacy stored spelling")
+          c.first="María";c.last="Del Río-Sur"
+          eq(c.g.playerName(),"María Del Río-Sur","keep real hyphens")
+          c.env.UnitFullName=function()error("unavailable")end
+          eq(c.g.playerName(),"María Del Río-Sur","failed API fallback")
+          c.env.UnitFullName=function()return "María" end
+          eq(c.g.playerName(),"María Del Río-Sur","partial API fallback")
+          c.env.UnitFullName=function()return "hidden","unknown" end
+          c.env.issecretvalue=function(x)return x=="hidden" end
+          eq(c.g.playerName(),"María Del Río-Sur","secret API fallback")
+          c.last=nil
+          eq(c.g.playerName(),nil,"no identity from short name")
+          c.last="Del Río-Sur"
+          c.guild=nil
+          c.loot()
+          eq(c.db.rowAuthors[#c.db.rows],"María Del Río-Sur","local name when unguilded")
+          eq(#c.drain(),0,"unguilded harvest stays local")
+          print("PASS Gather names, loot, report and guild sync ("..tests.." checks)")
+          END_FILE
+          cat > regression.lua <<'END_FILE'
+          local frames,packets={},{}
+          local function noop() end
+          local function surface()
+           local p={textures={},IsVisible=function()return true end,GetSize=function()return 1000,700 end,GetWidth=function()return 160 end,GetHeight=function()return 160 end,GetZoom=function()return 0 end}
+           function p:CreateTexture(_,draw,_,level)
+            if self==Minimap then assert(draw=="ARTWORK" and (level==1 or level==0))
+            else assert(draw=="ARTWORK" and (level==1 or level==0)) end
+            local t={SetBlendMode=function(s,m)s.blend=m end,SetDrawLayer=noop,SetColorTexture=function(s,r,g,b)s.edge=r;s.green=g;s.blue=b end,SetPoint=noop,ClearAllPoints=noop,SetSize=function(s,w)s.w=w end,SetVertexColor=function(s,r,g,b,a)s.alpha=a;s.r=r end,Show=function(s)s.show=true end,Hide=function(s)s.show=false end,SetTexture=function(s,id)s.id=id end}
+            table.insert(self.textures,t);return t
+           end
+           function p:count()
+            local n=0
+            for _,t in ipairs(self.textures) do if t.show and not t.edge and t.w~=15.5 then n=n+1 end end
+            return n
+           end
+           return p
+          end
+          local layer
+          function CreateFrame(_,_,parent)
+           if parent then
+            layer=surface()
+            layer.EnableMouse=function(_,enabled)assert(not enabled)end
+            layer.SetAllPoints=function(s,p)s.anchor=p end
+            layer.SetFrameLevel=function(s,n)s.level=n end
+            layer.GetFrameLevel=function(s)return s.level or 0 end
+            layer.Show=function(s)s.visible=true end
+            layer.Hide=function(s)s.visible=false end
+            layer.SetParent=noop;layer.ClearAllPoints=noop
+            return layer
+           end
+           local f={RegisterEvent=noop,SetScript=function(s,k,v)s[k]=v end}
+           table.insert(frames,f);return f
+          end
+          local zone=9999
+          local guild="Test"
+          function GetGuildInfo() return guild end
+          function GetRealmName() return "Test" end
+          function UnitName()return "Test" end
+          function GetServerTime()return 10000 end
+          function GetTime()return 100 end
+          C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,ch)assert(ch=="GUILD");if m:sub(1,2)=="L " then packets[#packets+1]=m end end}
+          local mode=182
+          function GetProfessions()return 1 end
+          function GetProfessionInfo()return "test",nil,nil,nil,nil,nil,mode end
+          local qty=0
+          C_Item={GetItemIconByID=function(i)return i end,GetItemCount=function()return qty end}
+          C_Map={GetBestMapForUnit=function()return zone end,GetMapWorldSize=function()return 4000,3000 end,GetPlayerMapPosition=function()return {GetXY=function()return .5,.5 end} end}
+          function GetNumLootItems()return 1 end
+          function GetLootSlotLink()return "item:2447" end
+          function GetLootSlotInfo()return nil,nil,1 end
+          function GetLootSourceInfo()return "GameObject-0-1-2-3-1618-ABC",1 end
+          C_Timer={After=function(t,f)f()end}
+          SlashCmdList={}
+          local function start(db)
+           RaspuGatherDB=db
+           frames={}
+           Minimap=surface(); WorldMapFrame=surface()
+           WorldMapFrame.GetFrameLevel=function()return 4 end;WorldMapFrame.GetScale=function()return 1 end;WorldMapFrame.GetCanvas=function(s)return s end
+           WorldMapFrame.GetMapID=function()return zone end
+           local N={}
+           for _,f in ipairs({"HerbData","Resources","Atlas","GuildHerbs","Herbs","Pins"}) do
+            assert(loadfile("RASPUI_Gather/"..f..".lua"))("RASPUI_Gather",N)
+           end
+           assert(#N.HerbData.plants==30)
+           local n=0
+           for _,s in pairs(N.Atlas) do for i=1,#s,12 do
+            local code=tonumber(s:sub(i+8,i+11));assert(N.Ore[code] or N.Herb[code]);n=n+1
+           end end
+           assert(n==32655)
+           for i=2,3 do frames[i]:OnEvent("PLAYER_LOGIN") end
+           return N
+          end
+          local function tick()frames[3]:OnUpdate(1.1)end
+          start()
+          frames[2]:OnEvent("LOOT_READY");qty=1;frames[2]:OnEvent("LOOT_CLOSED")
+          frames[1]:OnUpdate(1);assert(#packets==1)
+          local N=start()
+          local function receive()frames[1]:OnEvent("CHAT_MSG_ADDON","RGHerbLive1",packets[1],"GUILD","Test");tick()end
+          receive();receive()
+          assert(layer:count()==1 and layer.textures[1].id==2447)
+          mode=186
+          print("ore ids",N.Ore[215],N.Ore[4201])
+          local function check(m,total,heavy)
+           zone=m;tick()
+           local count,h=0,0
+           for _,v in ipairs(layer.textures) do
+            if v.show then
+             assert(not v.edge and v.alpha==.8 and v.id)
+             count=count+1
+             if v.id==248815 then h=h+1 end
+            end
+           end
+           print("counts",m,count,h);assert(count>0 and (not total or count==total) and h==heavy)
+          end
+          check(1452,234,0)
+          check(2482,nil,189)
+          N.visitPosition=function()return zone,50,50 end
+          for i,c in ipairs({215,4201,215}) do
+           N.Atlas[9900+i]="50005000"..string.format("%04d",c)
+           check(9900+i,1,c==4201 and 1 or 0)
+           local dot=Minimap.textures[1]
+           assert(dot.show and dot.w==2 and dot.edge==1 and dot.green==0 and dot.blue==1)
+           print("drawn",c,layer.textures[1].id);assert(layer.textures[1].id==(c==4201 and 248815 or 10620))
+          end
+          print("PASS Hyjal, Winterspring, Rich, Heavy, plants and minimap")
+          END_FILE
+          find RASPUI_Gather -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 guild-test.lua
+          lua5.1 regression.lua
+          zip -qr RASPUI_Gather.zip RASPUI_Gather
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gather2039
+          path: RASPUI_Gather.zip
