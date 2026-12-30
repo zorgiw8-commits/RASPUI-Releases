@@ -1,0 +1,13 @@
+name: Pausar publicacion Tiger 205
+on:
+  push:
+    paths: ['.github/workflows/pausatiger205.yml']
+permissions:
+  actions: write
+jobs:
+  pause:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST repos/zorgiw8-commits/RASPUI-Releases/actions/runs/52671699351/cancel
