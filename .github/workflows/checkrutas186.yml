@@ -1,0 +1,23 @@
+name: Revisar objetivo de Rutas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/checkrutas186.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comprobar la brújula y las versiones publicadas
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release list -L 50 --json tagName --jq '.[].tagName' | head -25
+          gh release download addon-v2.0.0-beta1.73 -p RASPUI_Rutas.zip
+          unzip -q RASPUI_Rutas.zip
+          cd RASPUI_Rutas
+          cat *.toc
+          grep -inE 'compass|arrow|brujula|target|destination|waypoint|^local function' *.lua | cut -c1-185 | head -350
