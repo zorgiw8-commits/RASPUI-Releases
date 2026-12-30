@@ -1,4 +1,4 @@
-name: TigerGang 2.0.36 marcador estable
+name: TigerGang 2.0.39 progreso en solitario
 on:
   push:
     branches: [main]
@@ -24,14 +24,14 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.35
+          test "$tag" = addon-v2.0.38
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.35
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.30; fi
+            v=2.0.38
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.36; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
-      - name: Actualizar la altura de la guía y verificar los ZIP
+      - name: Actualizar el panel de progreso y verificar los ZIP
         run: |
           set -eu
           sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
@@ -44,70 +44,95 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.36',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.39',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
-                  k=mod+'/TurnIn.lua'
+                  k=mod+'/Progress.lua'
                   s=before[k].decode()
-                  a=s.index('-- Kalimdor height references')
-                  b=s.index('local function playerZ()',a)
-                  s=s[:a]+s[b:]
-                  a=s.index('local function measureZ(')
-                  b=s.index('local function drawBeam',a)
-                  s=s[:a]+"""local function measureZ(t,now,dt)
-                   if t~=owned or not matches(M.GetUserWaypoint(),t) then return false end
-                   if not S.IsSuperTrackingUserWaypoint() then return false end
-                   if UnitIsDeadOrGhost("player") or t.d>300 or not live(t) then
-                    frame:Hide();return true
-                   end
-                   local ok,z=pcall(playerZ)
-                   local rise
-                   if ok and z then
-                    rise=t.targetZ-z
-                    t.goal=rise
-                    t.originZ=z
-                    t.anchorX,t.anchorY=t.dx,t.dy
-                   else
-                    rise=combatRise(t) or 0
-                   end
-                   if not t.rise or not t.fix or now-t.fix>1.5 then t.rise=rise
-                   else t.rise=t.rise+(rise-t.rise)*(1-math.exp(-dt*12)) end
-                   t.fix=now
-                   return false
+                  marker='local function tick()'
+                  assert s.count(marker)==1 and 'not IsInGroup()' in s
+                  stats=re.search(r'local stats=(RASPU\w+QuestStarts)',s).group(1)
+                  solo=r"""local function soloPanel()
+                      local log=C_QuestLog or {}
+                      local function read(fn,...)
+                          if not fn then return end
+                          local ok,v=pcall(fn,...)
+                          if ok and not (issecretvalue and issecretvalue(v)) then return v end
+                      end
+                      local function active(id)
+                          local a=read(log.IsOnQuest,id)
+                          if a~=nil then return a end
+                          local i=read(log.GetLogIndexForQuestID,id)
+                          if i then return i>0 end
+                      end
+                      local rows={}
+                      local function quest(id,title,on)
+                          rows[#rows+1]="|cff57dbcb"..title.."|r"
+                          if on==false then rows[#rows+1]=tr("Sin misión","Not on quest");return end
+                          if read(log.IsComplete,id) then rows[#rows+1]=tr("|cff55ff55Listo|r","|cff55ff55Ready|r");return end
+                          local start=#rows
+                          local list=read(log.GetQuestObjectives,id)
+                          local index=read(log.GetLogIndexForQuestID,id)
+                          for i=1,2 do
+                              local line=read(function()
+                                  local o=list and list[i]
+                                  return o and o.text
+                              end)
+                              if (not line or line=="") and index and index>0 then line=read(GetQuestLogLeaderBoard,i,index) end
+                              if type(line)=="string" and line~="" then rows[#rows+1]=line end
+                          end
+                          if #rows==start then rows[#rows+1]=tr("Sin datos","No data") end
+                      end
+                      local on=active(5201)
+                      quest(5201,"Winterfall Intrusion",on)
+                      if active(5981) then quest(5981,"Rampaging Giants",true) end
+                      local stats=DBNAME or {}
+                      local times={}
+                      local function stamp(sec) return ("%02d:%02d"):format(math.floor(sec/60),sec%60) end
+                      if on and type(stats[5201])=="number" then times[#times+1]=tr("Vuelta ","Run ")..stamp(math.max(0,GetServerTime()-stats[5201])) end
+                      if type(stats.best)=="number" then times[#times+1]=tr("Récord ","Best ")..stamp(stats.best) end
+                      if #times>0 then rows[#rows+1]="|cff88ddff"..table.concat(times,"  ·  ").."|r" end
+                      publish(table.concat(rows,"\n"))
                   end
-                  
-                  """+s[b:]
-                  a=s.index('  if scan then',s.index('local function combatBeam'))
-                  b=s.index('  t.lastProjection=nil',a)
-                  s=s[:a]+s[b:]
-                  s=''.join(l for l in s.splitlines(True) if 'pcall(restoreZ)' not in l)
-                  s=s.replace('if not good then interruptZ();return end','if not good then frame:Hide();return end')
-                  assert 'SetSuperTrackedMapPin' not in s and 'interruptZ(' not in s and 'restoreZ' not in s
-                  test="""local owned={targetZ=750,d=50,dx=50,dy=0,w=1000,h=1000,x=.5,y=.5,previous={.4,.5,710}}
-                  local z=730
-                  local function UnitPosition()return 1,2,z end
-                  local M={GetUserWaypoint=function()return owned end}
-                  local S={IsSuperTrackingUserWaypoint=function()return true end}
-                  local function matches(a,b)return a==b end
-                  local function UnitIsDeadOrGhost()return false end
-                  local function live()return true end
-                  local frame={Hide=function(f)f.hidden=true end}
-                  """+s[s.index('local function playerZ()'):s.index('local function drawBeam')]+"""
-                  local t=owned
-                  for i=1,600 do assert(not measureZ(t,i/60,1/60));assert(t.rise==20) end
-                  z=740
-                  for i=601,720 do measureZ(t,i/60,1/60) end
-                  assert(math.abs(t.rise-10)<.01)
-                  z=nil
-                  t.dx=25
-                  for i=721,840 do measureZ(t,i/60,1/60) end
-                  assert(math.abs(t.rise-5)<.01)
-                  t.d=301
-                  assert(measureZ(t,15,.01) and frame.hidden)
-                  assert(not measureZ({},15,.01))
-                  print('PASS 840 frames')
+                  local function tick()
+                      if not IsInGroup() and not IsInRaid() and cfg.partyProgress and T.inWinter() then
+                          if not state.solo then state={config=cfg,solo=true} end
+                          return soloPanel()
+                      end
+                      if state.solo then reset() end
                   """
+                  s=s.replace(marker,solo.replace('DBNAME',stats))
                   after[k]=s.encode()
+                  test=r"""local cfg={partyProgress=true,announceVillage=true,announceDone=true}
+                  local winter,group,raid,on,done,giants=true,false,false,true,false,false
+                  local T={cfg=cfg,inWinter=function()return winter end,say=error}
+                  RASPUIShared={tigerGang=T,locale="esES"}
+                  DBNAME={[5201]=900,best=80}
+                  function GetServerTime()return 1000 end
+                  GetTime=GetServerTime
+                  function IsInGroup()return group end
+                  function IsInRaid()return raid end
+                  function UnitName()return "Test" end
+                  local shown,txt=false,""
+                  local f=setmetatable({Hide=function()shown=false end,Show=function()shown=true end,IsShown=function()return shown end,SetText=function(_,s)txt=s end,GetStringHeight=function()return 40 end},{__index=function()return function()end end})
+                  f.CreateFontString=function()return f end
+                  function CreateFrame()return f end
+                  C_Timer={NewTicker=function(_,fn)T.run=fn end}
+                  C_QuestLog={IsOnQuest=function(id)if id==5201 then return on end return giants end,IsComplete=function()return done end,GetQuestObjectives=function()return {{text="Shaman 2/5"},{text="Ursa 4/5"}} end}
+                  local function loadPanel()
+                  """ .replace('DBNAME',stats)+s+"""
+                  end
+                  loadPanel()
+                  T.run();assert(shown and txt:find("2/5") and txt:find("4/5") and txt:find("01:40") and txt:find("01:20"))
+                  done=true;T.run();assert(txt:find("Listo"))
+                  on=false;done=false;giants=true;T.run();assert(txt:find("Sin misión") and txt:find("Rampaging Giants"))
+                  group=true;T.run();assert(shown and txt:find("Progreso no disponible"))
+                  raid=true;T.run();assert(not shown)
+                  group=false;raid=false;T.run();assert(shown)
+                  winter=false;T.run();assert(not shown)
+                  winter=true;cfg.partyProgress=false;T.run();assert(not shown)
+                  print("PASS solo, group transition, raid, zone and toggle")
+                  """
                   subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
               for k,v in after.items():
                   if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
@@ -121,7 +146,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.36
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.36" --notes "Tiger Gang mantiene el destino durante el cálculo de altura. Si WoW no facilita la altura, se estima por tramo como en combate. Pendiente de comprobación visual en el juego. Núcleo solo versión."
+          tag=addon-v2.0.39
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.39" --notes "Tiger Gang muestra el progreso personal en solitario en Winterspring, con objetivos, vuelta y récord cuando estén disponibles. Respeta la opción de progreso, sin avisos de grupo en solitario. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
