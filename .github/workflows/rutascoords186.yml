@@ -1,0 +1,30 @@
+name: Revisar objetivo de Rutas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutascoords186.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comprobar la brújula y las versiones publicadas
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release list -L 50 --json tagName --jq '.[].tagName' | head -25
+          gh release download addon-v2.0.0-beta1.73 -p RASPUI_Rutas.zip
+          unzip -q RASPUI_Rutas.zip
+          cd RASPUI_Rutas
+          grep -nE 'sx|sy|\.x=|\.y=|local q=|^local NAMES|kind==|NavTravel|^local function [Dd]raw' *Navigation.lua |grep -E '100|NavTravel|local q=|^.*:local NAMES|:local function [Dd]raw|kind==|[.]x='|cut -c1-155|tail -95
+          sed -n '234,259p' Interface.lua
+          head -23 BadlandsNavigation.lua
+          head -22 BurningNavigation.lua
+          sed -n '1,17p;40,48p' RouteData.lua|cut -c1-185
+          grep -n 'function .*ActivePosition\|function .*mapID\|function .*IsCopperZone\|function .*ActiveZone' Core.lua *.lua|head -18
+          cd ..
+          gh release download addon-v2.0.0-beta1.85 -p RASPUI_GPS.zip
+          unzip -p RASPUI_GPS.zip RASPUI_GPS/GPS.lua |grep -nE 'item\(|fav|share|ruiCore|command\('
