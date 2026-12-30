@@ -1,0 +1,194 @@
+name: GPS 1.82 marcador de navegación
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/gps182.yml']
+permissions:
+  contents: write
+jobs:
+  gps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Preparar GPS y verificar controles
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.81 -p RASPUI_GPS.zip
+          unzip -q RASPUI_GPS.zip
+          rm RASPUI_GPS.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RASPUI_GPS/GPS.lua')
+          s=p.read_text()
+          def patch(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          patch('map.SetUserWaypoint(point)', '''local dj=FojjiCoreNS and FojjiCoreNS.DJ
+           local delegated=false
+           if dj and dj.Pins and dj.Pins.WaypointAt and dj.Beam and dj.Beam.Refresh and
+              not (InCombatLockdown and InCombatLockdown()) then
+            local ok,accepted=pcall(function()
+             if not dj:Option("worldBeam") or dj.InInstance() then return false end
+             local caption=t~="" and t:gsub("|","") or info.name
+             return dj.Pins.WaypointAt(id,x/100,y/100,caption,true)
+            end)
+            delegated=ok and accepted
+           end
+           if not delegated then map.SetUserWaypoint(point) end''')
+          patch('goal.desc=t;', 'goal.journal=delegated and dj or nil; goal.desc=t;')
+          patch('local function project()', '''local function nativeDistance()
+           if not C_Navigation or not C_Navigation.GetDistance then return end
+           local d=C_Navigation.GetDistance()
+           if issecretvalue and issecretvalue(d) then return end
+           if type(d)=="number" and d>0 then return d end
+          end
+          local function project()''')
+          patch('if near and retryDelay==0 then','if retryDelay==0 then')
+          patch('local frame=api.GetFrame()', '''local dj=goal.journal
+           if dj and dj:Option("worldBeam") and not dj.InInstance() then
+            if not goal.refreshed then goal.refreshed=pcall(dj.Beam.Refresh) end
+            if goal.refreshed then return false end
+           end
+           local distance=nativeDistance()
+           if distance then
+            if distance>1000 then return false end
+            yards:SetText(string.format("%d yd",math.floor(distance+.5)))
+           elseif not near then return false end
+           local frame=api.GetFrame()''')
+          # Keep the distance state in scope for the independent renderer.
+          patch('local elapsed,near=0,false','local elapsed=0')
+          patch('local function nativeDistance()', 'local near=false\nlocal function nativeDistance()')
+          p.write_text(s)
+          t=Path('RASPUI_GPS/RASPUI_GPS.toc')
+          assert 'beta1.81' in t.read_text()
+          t.write_text(t.read_text().replace('beta1.81','beta1.82'))
+          Path('test.lua').write_text(Path('packages/gps173/testnav.lua').read_text().replace('assert(loadfile',"local inputs,buttons={},{}\nRASPUIShared={L=function(x)return x end,window=mock,field=function() local f=mock() f.GetText=function(self)return self.text end inputs[#inputs+1]=f return f end,widgets={text=mock,button=function(_,_,_,_,name,fn)buttons[name]=fn end}}\n"+'assert(loadfile')+'\n'+"local shift=false\nfunction IsShiftKeyDown() return shift end\nfunction GetCursorPosition() return 200,300 end\nlocal starts=0\nh.StartMoving=function() starts=starts+1 end\nh.GetHeight=function() return 134 end\nlocal menu,t,m,d=frames[4],frames[5],frames[6],frames[7]\nway(\"29.9 71.2 Test\")\nh:OnDragStart() h:OnDragStop() assert(starts==0)\nh:OnMouseUp(\"RightButton\") assert(menu.visible and pin and t.text==\"Mostrar menos\")\nt:OnClick() assert(not labels[4].visible and not menu.visible and pin)\nh:OnMouseUp(\"RightButton\") assert(t.text==\"Mostrar más\")\nt:OnClick() assert(labels[4].visible)\nh:OnMouseUp(\"RightButton\") m:OnClick()\nh:OnDragStart() h:OnDragStop() assert(starts==1)\nh:OnDragStart() h:OnDragStop() assert(starts==1)\nshift=true h:OnDragStart() shift=false h:OnDragStop() assert(starts==2) h:OnDragStart() h:OnDragStop() assert(starts==2 and d.text==\"Cerrar\")\nh:OnMouseUp(\"RightButton\") assert(pin) d:OnClick() assert(not pin and not h.visible)\nprint(\"PASS GPS menu\")")
+          with open('test.lua','a') as f: f.write("\nway(\"29.9 71.2 Inicio Enanos\")\nlocal change=frames[8]\nassert(change.text==\"Cambiar\")\nchange:OnClick()\nassert(inputs[1].text==\"29.9 71.2\" and inputs[2].text==\"Inicio Enanos\")\ninputs[1]:SetText(\"30 72\")\ninputs[2]:SetText(\"Nueva marca\")\nbuttons.Guardar()\nlocal x,y=pin.position:GetXY()\nassert(x==.30 and y==.72 and labels[1].text==\"Nueva marca\")\nd:OnClick() assert(not pin and not h.visible)\nprint(\"PASS editar y cerrar\")")
+          test=Path('test.lua')
+          test.write_text(test.read_text().replace('assert(not a.visible and labels[2].text=="286 yd")','''assert(a.visible and labels[2].text=="286 yd")
+          way("100 45.2 Test")
+          px=0 h:OnUpdate(.1) assert(a.visible and labels[2].text=="1000 yd")
+          px=.515 clamp=true h:OnUpdate(.1) assert(not a.visible)
+          clamp=false h:OnUpdate(.1) assert(a.visible and labels[2].text=="485 yd")
+          way("100 100 Test") px=0 h:OnUpdate(.1) assert(not a.visible and h.visible)
+          way("68.6 45.2 Image of Archmage Modera")''').replace('buttons[name]=fn end','buttons[name]=fn return mock() end')+'''
+          way("68.6 45.2 Final")
+          assert(RASPUI_GPSDB.active.desc=="Final")
+          local msg
+          ChatFrame_OpenChat=function(s)msg=s end
+          frames[9]:OnClick() assert(msg:find("Final"))
+          frames[10]:OnClick() buttons["Guardar destino actual"]()
+          assert(RASPUI_GPSDB.favs[1].desc=="Final")
+          way("clear") assert(not RASPUI_GPSDB.active)
+          print("PASS 485, 1000, beyond, favorites and share")
+          ''')
+          with test.open('a') as f:
+              f.write('''
+          local queue,tracked,calls={},false,0
+          C_Timer={After=function(_,fn) table.insert(queue,fn) end}
+          C_SuperTrack.IsSuperTrackingUserWaypoint=function() return tracked end
+          C_SuperTrack.SetSuperTrackedUserWaypoint=function() calls=calls+1 tracked=calls>1 end
+          C_Navigation={GetFrame=mock,HasValidScreenPosition=function()return true end,WasClampedToScreen=function()return clamp end}
+          clamp=true px=.36
+          way("34.6 51.6 Tundra MacGrann")
+          h:OnUpdate(.1) assert(not tracked and not a.visible)
+          queue[1]() h:OnUpdate(.1) assert(tracked and not a.visible)
+          clamp=false h:OnUpdate(.1) assert(a.visible)
+          tracked=false queue[2]() h:OnUpdate(.1) assert(tracked and a.visible)
+          tracked=false h:OnUpdate(.1) assert(not a.visible)
+          h:OnMouseUp("LeftButton") h:OnUpdate(.1) assert(tracked and a.visible)
+          local nav=C_Navigation C_Navigation=nil h:OnUpdate(.1) assert(not a.visible)
+          C_Navigation=nav h:OnUpdate(.6) assert(a.visible)
+          tracked=false calls=0 queue={}
+          way("34.6 51.6 Tundra MacGrann")
+          pin=other queue[1]() queue[2]() queue[3]() assert(calls==1 and not tracked)
+          print("PASS false true true, retry, clamp, manual focus, temporary failure, foreign pin")
+          ''')
+          with test.open('a') as f:
+              f.write('''
+          local frame=mock()
+          frame.GetCenter=function() return 1258.0892333984,1014.8173217773 end
+          UIParent.GetHeight=function()return 1080 end
+          C_Navigation.GetFrame=function()return frame end
+          local parent,side
+          a.SetPoint=function(_,_,p)parent=p end
+          frames[3].SetPoint=function(_,p)side=p end
+          calls=2 tracked=false
+          InCombatLockdown=function()return true end
+          way("32.9 37.3 Prueba")
+          assert(not tracked)
+          InCombatLockdown=function()return false end
+          h:OnEvent("PLAYER_REGEN_ENABLED")
+          h:OnUpdate(.1)
+          assert(tracked and a.visible and parent==frame and side=="TOP")
+          frame.GetCenter=function()return 650,360 end
+          h:OnUpdate(.1) assert(side=="BOTTOM" and a.visible)
+          C_Navigation.GetFrame=mock
+          a.SetPoint=function(_,_,p)assert(p==UIParent) parent=p end
+          h:OnUpdate(.1) assert(a.visible and parent==UIParent)
+          print("PASS screenshot position, navigation attachment, label placement, fallback and combat recovery")
+          ''')
+          with test.open('a') as f:
+              f.write('''
+          queue={} calls=2 tracked=false
+          C_Navigation.GetFrame=function()return frame end
+          a.SetPoint=function(_,_,p)parent=p end
+          C_Navigation.HasValidScreenPosition=function()return false end
+          way("34.6 51.6 Recuperar")
+          assert(tracked)
+          tracked=false
+          queue[1]() h:OnUpdate(.1)
+          assert(tracked and a.visible and parent==frame)
+          clamp=true h:OnUpdate(.1) assert(not a.visible)
+          clamp=false frame.GetCenter=function()return nil,nil end
+          h:OnUpdate(.1) assert(not a.visible)
+          frame.GetCenter=function()return 400,320 end
+          C_Navigation.HasValidScreenPosition=nil
+          h:OnUpdate(.1) assert(a.visible)
+          pin=other tracked=false queue[2]() queue[3]() h:OnUpdate(.1)
+          assert(not tracked and not a.visible)
+          print("PASS transient tracking, native frame, missing position, foreign destination")
+          ''')
+          with test.open('a') as f:
+              f.write('''
+          local got,refresh,enabled=nil,0,true
+          FojjiCoreNS={DJ={Option=function(_,key)return key=="worldBeam" and enabled end,
+           InInstance=function()return false end,
+           Pins={WaypointAt=function(id,x,y,caption,quiet)
+           got={id,x,y,caption,quiet}
+           pin=UiMapPoint.CreateFromCoordinates(id,x,y)
+           return true end},
+           Beam={Refresh=function()refresh=refresh+1 end}}}
+          C_Navigation.GetDistance=function()return 55 end
+          way("35 51 Prueba GPS")
+          h:OnUpdate(.1) h:OnUpdate(.1)
+          assert(got and got[1]==1421 and got[2]==.35 and got[3]==.51 and got[4]=="Prueba GPS" and got[5])
+          assert(refresh==1 and not a.visible and h.visible)
+          enabled=false
+          h:OnUpdate(.1) assert(a.visible)
+          FojjiCoreNS=nil
+          px=0 way("100 100 Nativo")
+          h:OnUpdate(.1) assert(a.visible)
+          C_Navigation.GetDistance=function()return 1200 end
+          h:OnUpdate(.1) assert(not a.visible)
+          print("PASS original marker handoff, no duplicate, standalone native distance")
+          ''')
+          PY
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          (cd RASPUI_GPS && luac5.1 -p GPS.lua && lua5.1 ../test.lua)
+          zip -qr RASPUI_GPS.zip RASPUI_GPS
+          unzip -tq RASPUI_GPS.zip
+      - name: Publicar y comparar
+        run: |
+          set -eu
+          tag=addon-v2.0.0-beta1.82
+          gh release create "$tag" RASPUI_GPS.zip --prerelease --target "$GITHUB_SHA" --title "GPS 1.82 · Haz y cartel flotante" --notes "Usa el marcador original de FojjiCore DungeonJournal cuando está activo con el haz habilitado. GPS independiente usa distancia nativa si está disponible. Sin archivos de Fojji. Pruebas simuladas, pendiente de verificar en el cliente."
+          gh release download "$tag" -p RASPUI_GPS.zip -D checked
+          cmp RASPUI_GPS.zip checked/RASPUI_GPS.zip
