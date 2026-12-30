@@ -1,0 +1,49 @@
+name: Rutas 1.87 a 1.90 con Updater 1.4.37
+on:
+  push:
+    paths: ['.github/workflows/checkrutas190.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener instalador y núcleo anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          gh release download addon-v2.0.0-beta1.74 -p 'RASPUI*.zip'
+          mkdir -p fixture/Interface/AddOns
+          for p in RASPUI*.zip; do unzip -q "$p" -d fixture/Interface/AddOns; done
+          gh release download addon-v2.0.0-beta1.87 -p RASPUI_Rutas.zip -D prior
+          unzip -oq prior/RASPUI_Rutas.zip -d fixture/Interface/AddOns
+          gh release download addon-v2.0.0-beta1.90 -p RASPUI_Rutas.zip -D expected
+          unzip -q expected/RASPUI_Rutas.zip -d expected
+          grep -inE 'cache|beta|per_page|slice\(|function (check|compare)|RASPUI_Rutas' verify/Engine/releases.cjs |cut -c1-250|head -45
+          grep Version expected/RASPUI_Rutas/*.toc
+
+      - name: Consultar catálogo público y probar actualización
+        run: |
+          set -e
+          node <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),fs=require('fs'),path=require('path');
+          (async()=>{
+            const dir=path.resolve('fixture/Interface/AddOns');
+            const toc=()=>fs.readFileSync(dir+'/RASPUI_Rutas/RASPUI_Rutas.toc','utf8').match(/^## Version:.*$/m)?.[0];
+            console.log('ANTES',toc());
+            const c=await rel.check(),pieces=c.addon?.pieces;
+            for(const id of ['RASPUI','RASPUI_Rutas','RASPUI_Gather','RASPUI_Vuelos','RASPUI_Crusader']) console.log('CATALOGO',id,pieces?.[id]?.version);
+            if(!pieces?.RASPUI)throw Error('Falta núcleo');
+            console.log('RESULTADO',await rel.autoUpdate(c.addon,dir,console.log));
+            console.log('DESPUES',toc());
+            if(!toc().includes('1.90'))throw Error('No se instaló 1.90');
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
+
+          diff -qr expected/RASPUI_Rutas fixture/Interface/AddOns/RASPUI_Rutas
