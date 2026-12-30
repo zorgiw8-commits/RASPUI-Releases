@@ -147,6 +147,7 @@ jobs:
                       end
                   """
                   s=s[:a]+block.replace("DBNAME",db)+s[b:]
+                  print(s[s.find('local function update'):s.find('local function update')+1700],s[b-100:b+200],s[-700:],flush=True)
                   s=s.replace('local function update(_,event,id,second)','local baseline,savedN\nlocal function update(_,event,id,second)')
                   s=s.replace('if not inside or event=="PLAYER_ENTERING_WORLD" then','if not inside or event=="PLAYER_ENTERING_WORLD" then\n        baseline=nil; savedN=0')
                   s=s.replace('(r<8 and n>0) and -58','(r<8) and -58')
