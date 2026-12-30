@@ -1,0 +1,57 @@
+name: gather200
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/gather200.yml"]
+permissions:
+  contents: write
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p fixture/Interface/AddOns prior
+          gh release download addon-v2.0.0-beta1.74 -p RASPUI_Gather.zip -D prior
+          gh release download addon-v2.0.0-beta1.91 -p RASPUI.zip -D prior
+          for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
+          python3 Gather200/make.py
+          sed -i 's/^## Version:.*/## Version: 2.0.0/' RASPUI/RASPUI.toc
+          for n in RASPUI RASPUI_Gather; do
+           grep -F '## Version: 2.0.0' "$n/$n.toc"
+           zip -qr "$n.zip" "$n"
+           unzip -tq "$n.zip"
+          done
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y lua5.1 >/dev/null
+          for f in RASPUI_Gather/*.lua;do luac5.1 -p "$f";done
+          lua5.1 Gather200/test.lua
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          cat > check.cjs <<'EOF'
+          const rel=require('./actual/Engine/releases.cjs'),assert=require('assert'),path=require('path')
+          ;(async()=>{
+           const dir=path.resolve('fixture/Interface/AddOns')
+           for(let i=0;i<8;i++){
+           const c=(await rel.check()).addon
+           console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_Gather.version)
+           if(c.pieces.RASPUI_Gather.version==='v2.0.0'&&c.pieces.RASPUI.version==='v2.0.0'){
+           await rel.autoUpdate(c,dir,console.log)
+           assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
+           console.log("PASS Updater")
+           return
+           }
+           await new Promise(r=>setTimeout(r,8000))
+           }
+           throw Error('catalog')
+          })().catch(e=>{console.error(e);process.exitCode=1})
+          EOF
+          gh release create addon-v2.0.0 RASPUI.zip RASPUI_Gather.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Gather 2.0.0" --notes "Plantas y minerales de 46 mapas según profesión. Iconos pequeños en el minimapa y círculos tenues a 80 yardas. Recogidas de plantas compartidas con la hermandad, con autor y ubicación, por defecto. /raspugather pausar desactiva el intercambio. Actualizad todos Gather para reconocer las 30 plantas. Los puntos son ubicaciones posibles. Funciona sin GatherMate2. Núcleo con versión actualizada. Pruebas simuladas, pendiente de comprobar en el juego."
+          node check.cjs
+          for n in RASPUI RASPUI_Gather;do diff -qr "$n" "fixture/Interface/AddOns/$n";done
