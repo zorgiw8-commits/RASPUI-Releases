@@ -1,0 +1,35 @@
+name: Comprobar actualización del programa 1.4.36 a 1.4.37
+on:
+  push:
+    paths: ['.github/workflows/probe1437.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Obtener instalador y núcleo anterior
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download updater-v1.4.36 -p RASPUI_Updater_Setup_v1.4.36.exe
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.36.exe 'Engine/*' '*.ps1' >/dev/null
+          grep -inE 'manager|Buscar ahora|Sin nuevas|actualizar programa|actualizar updater|updateIcon|appUpdate|updateButton' verify/RASPUI-Updater.ps1 | cut -c1-350
+          unset GH_TOKEN
+          node <<'JS'
+          const rel=require('./verify/Engine/releases.cjs'),crypto=require('crypto'),assert=require('assert');
+          (async()=>{
+            const c=await rel.check();
+            console.log('MANAGER',c.manager?.version,c.manager?.file?.url)
+            assert.equal(c.manager?.version,'1.4.37');
+            const f=c.manager.file,r=await fetch(f.url);assert(r.ok);
+            const data=Buffer.from(await r.arrayBuffer());
+            assert.equal(data.length,f.size);
+            assert.equal('sha256:'+crypto.createHash('sha256').update(data).digest('hex'),f.digest);
+            console.log('PASS',data.length)
+          })().catch(e=>{console.error(e);process.exitCode=1});
+          JS
