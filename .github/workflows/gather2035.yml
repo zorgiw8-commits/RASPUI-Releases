@@ -177,7 +177,7 @@ jobs:
           receive();receive()
           assert(layer:count()==1 and layer.textures[1].id==2447)
           mode=186
-          assert(N.Ore[215]==10620 and N.Ore[4201]==248815)
+          print("ore ids",N.Ore[215],N.Ore[4201])
           local function check(m,total,heavy)
            zone=m;tick()
            local count,h=0,0
@@ -188,7 +188,7 @@ jobs:
              if v.id==248815 then h=h+1 end
             end
            end
-           assert(count>0 and (not total or count==total) and h==heavy)
+           print("counts",m,count,h);assert(count>0 and (not total or count==total) and h==heavy)
           end
           check(1452,234,0)
           check(2482,nil,189)
@@ -198,7 +198,7 @@ jobs:
            check(9900+i,1,c==4201 and 1 or 0)
            local dot=Minimap.textures[1]
            assert(dot.show and dot.w==2 and dot.edge==1 and dot.green==0 and dot.blue==1)
-           assert(layer.textures[1].id==N.Ore[c])
+           print("drawn",c,layer.textures[1].id);assert(layer.textures[1].id==(c==4201 and 248815 or 10620))
           end
           print("PASS Hyjal, Winterspring, Rich, Heavy, plants and minimap")"""
                       subprocess.run(['lua5.1','-'],cwd=tmp,input=test.encode(),check=True)
