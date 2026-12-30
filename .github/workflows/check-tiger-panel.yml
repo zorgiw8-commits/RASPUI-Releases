@@ -1,0 +1,31 @@
+name: Verificar panel de Tiger Gang 2.0.46
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-tiger-panel.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Comprobar archivos publicados del panel y del núcleo
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-v2.0.46 -p RASPUI.zip -p RASPUI_TigerGang.zip
+          echo 'a777c49ead8288094cffc05cb4f9c4e01cc5cacc91ca93f639f43c26566127d8  RASPUI.zip' | sha256sum -c
+          echo '37426401f8f555c1fc22231a21ca1179dd51fee07a289531e5ed13e03528b962  RASPUI_TigerGang.zip' | sha256sum -c
+          unzip -l RASPUI_TigerGang.zip
+          unzip -p RASPUI_TigerGang.zip RASPUI_TigerGang/RASPUI_TigerGang.toc
+          unzip -p RASPUI_TigerGang.zip RASPUI_TigerGang/Progress.lua
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-tiger-2.0.46
+          retention-days: 1
+          path: |
+            RASPUI.zip
+            RASPUI_TigerGang.zip
