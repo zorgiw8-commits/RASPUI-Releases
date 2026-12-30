@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.24 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.24 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.25 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.25 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > TurnIn.lua <<'BEAM'
           local folder,N=...
@@ -165,6 +165,9 @@ jobs:
            if point then
             point.autoZ=true
             point.targetZ=q[3]
+            point.previous=path[state.index-1]
+            point.dx,point.dy=dx,dy
+            point.w,point.h=w,h
            end
            return point
           end
@@ -381,6 +384,36 @@ jobs:
            herb=nil;bearing=nil;hud:Hide();pcall(release)
            print("Tiger Gang · Guía 3D interrumpida. Revisa el seguimiento de mapa.")
           end
+          local function playerZ()
+           local _,_,z=UnitPosition("player")
+           if issecretvalue and issecretvalue(z) then return end
+           if type(z)=="number" and z>580 and z<900 then return z end
+          end
+          local function rememberHeight(t,z)
+           local ok,raw=pcall(playerZ)
+           t.originZ=ok and raw and math.abs(raw-z)<3 and raw or nil
+           t.anchorX,t.anchorY=t.dx,t.dy
+          end
+          local function combatRise(t)
+           local ok,z=pcall(playerZ)
+           if ok and z and t.originZ and t.goal then
+            return t.goal+t.originZ-z
+           end
+           local a=t.previous
+           if not a then return t.goal end
+           local sx,sy=(t.x-a[1])*t.w,(t.y-a[2])*t.h
+           local len=sx*sx+sy*sy
+           if len<1 then return t.goal end
+           local function fraction(x,y)
+            return math.max(0,math.min(1,(sx*x+sy*y)/len))
+           end
+           local u=fraction(t.dx,t.dy)
+           local grade=t.targetZ-a[3]
+           if not t.anchorX or not t.goal then return grade*u end
+           local start=fraction(t.anchorX,t.anchorY)
+           if start>.0001 and u<=start then return t.goal*u/start end
+           return t.goal+grade*(u-start)
+          end
           local function measureZ(t,now,dt)
            if t~=owned or not matches(M.GetUserWaypoint(),t) then
             if scan or t.started then interruptZ();return true end
@@ -429,6 +462,7 @@ jobs:
             end
             if z then
              t.goal=t.targetZ-z
+             rememberHeight(t,z)
              if not t.fix or now-t.fix>1.5 then t.rise=t.goal end
              t.fix=now;t.warned=false
             elseif not t.warned and (not t.fix or now-t.fix>1.5) then
@@ -471,19 +505,21 @@ jobs:
              if not pcall(restoreZ) then scan=saved end
              t.readyAt=now+.04
             end
-            if t.goal then t.rise=t.goal end
+            t.lastProjection=nil
            end
            if t.d>300 or UnitIsDeadOrGhost("player") or t~=owned or not live(t) or
               not matches(M.GetUserWaypoint(),t) or not S.IsSuperTrackingUserWaypoint() or not t.fix then
             frame:Hide();return
            end
            if now<(t.readyAt or 0) then return end
+           local rise=combatRise(t)
+           if rise then t.rise=rise end
            yards:SetText(math.floor(t.d+.5).." yd")
            drawBeam(t,true)
           end
           local function resumeZ(t,now)
            if scan then pcall(restoreZ) end
-           t.held=nil;t.nextMeasure=0;t.grace=now+.8;t.recover=now+.12
+           t.held=nil;t.lastProjection=nil;t.nextMeasure=0;t.grace=now+.8;t.recover=now+.12
           end
           local function tick()
            guide:Hide()
@@ -535,7 +571,7 @@ jobs:
           driver:SetScript("OnUpdate",function(_,dt)
            local now=GetTime()
            if not driver.checkAt or now>=driver.checkAt then
-            driver.checkAt=now+.12
+            driver.checkAt=now+(InCombatLockdown() and .035 or .12)
             local oldBearing=bearing
             local ok,value=pcall(detect)
             if ok then herb=value
@@ -624,33 +660,12 @@ jobs:
           end
           BEAM
           cp TurnIn.lua RASPUI_TigerGang/
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("RASPUI_TigerGang/Reputation.lua")
-          s=p.read_text()
-          def change(old,new):
-              global s
-              assert s.count(old)==1,old
-              s=s.replace(old,new)
-          change('f:SetSize(266,23)','local barWidth=380\nlocal innerWidth=barWidth-2\nf:SetSize(barWidth,23)')
-          change('local title,eta,count=label(-3,14),label(-24,13),label(-41,13)','''local title,eta,count=label(0,14),label(-24,13),label(-41,13)
-          title:ClearAllPoints()
-          title:SetPoint("CENTER",f,"CENTER",0,0)
-          title:SetJustifyH("CENTER")
-          title:SetJustifyV("MIDDLE")''')
-          change('math.min(264,1+264*base[i]/42000)','math.min(innerWidth,1+innerWidth*base[i]/42000)')
-          change('math.max(22,math.min(244,x))','math.max(24,math.min(barWidth-24,x))')
-          change('mark:SetColorTexture(1,.77,.28,1)','mark:SetColorTexture(1,.72,.28,1)')
-          change('264*total/42000','innerWidth*total/42000')
-          change(next(line for line in s.splitlines() if 'title:SetText(' in line),'    title:SetText(number(total))')
-          p.write_text(s)
-          PY
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.25/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.25/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.26/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.26/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.25' "$n/$n.toc"
+           grep -F '## Version: 2.0.26' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -666,7 +681,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.25'&&c.pieces.RASPUI.version==='v2.0.25'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.26'&&c.pieces.RASPUI.version==='v2.0.26'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -677,8 +692,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.25 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.25" --notes "Tiger Gang · Barra de reputación de 380 px, cifra centrada y marcas doradas. Guía automática de la misión de Rivern con dos recorridos independientes de nueve puntos. Se conservan las opciones de carteles y haz. Retirados el grabador, la calibración manual y los comandos de prueba."
-          gh release download addon-v2.0.25 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.26 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.26" --notes "Tiger Gang · El haz de Rivern recalcula el desnivel en combate al moverse. Si no hay lectura fiable, estima la pendiente entre puntos de la ruta. Verificado en simulación, pendiente de validación en el juego."
+          gh release download addon-v2.0.26 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
