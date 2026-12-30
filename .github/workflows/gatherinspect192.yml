@@ -1,0 +1,26 @@
+name: gatherinspect192
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/gatherinspect192.yml"]
+permissions:
+  contents: read
+jobs:
+  gather:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release list -L 70 --json tagName --jq '.[].tagName' |grep ^addon |while read t; do if gh release download "$t" -p RASPUI_Gather.zip 2>/dev/null; then echo "$t"; break; fi; done
+          unzip -q RASPUI_Gather.zip
+          cat RASPUI_Gather/*.toc
+          sha256sum RASPUI_Gather/*.lua
+          gh release download updater-v1.4.37 -p RASPUI_Updater_Setup_v1.4.37.exe
+          7z x -y -oactual RASPUI_Updater_Setup_v1.4.37.exe 'Engine/*' >/dev/null
+          grep -inE 'beta|addon-|RASPUI_Gather|pieces|version' actual/Engine/releases.cjs |cut -c1-320 |head -80
