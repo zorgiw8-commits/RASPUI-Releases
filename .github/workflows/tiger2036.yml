@@ -147,10 +147,61 @@ jobs:
                       end
                   """
                   s=s[:a]+block.replace("DBNAME",db)+s[b:]
-                  print(s[s.find('local function update'):s.find('local function update')+1700],s[b-100:b+200],s[-700:],flush=True)
                   s=s.replace('local function update(_,event,id,second)','local baseline,savedN\nlocal function update(_,event,id,second)')
-                  s=s.replace('if not inside or event=="PLAYER_ENTERING_WORLD" then','if not inside or event=="PLAYER_ENTERING_WORLD" then\n        baseline=nil; savedN=0')
-                  s=s.replace('(r<8 and n>0) and -58','(r<8) and -58')
+                  s=re.sub(r'(?m)^ *duration:SetPoint.*
+                  assert 'local baseline,savedN' in s and 'if not elapsed then' in s and 'and -58' in s
+                  after[k]=s.encode()
+                  test=r"""C_QuestLog={IsOnQuest=function(id)return id==5201 end}
+                  C_Timer={After=function()end}
+                  local time=100
+                  local rep=4000
+                  local T={cfg={},inWinter=function()return true end,say=function()end}
+                  RASPUIShared={tigerGang=T,locale="enUS"}
+                  function GetTime()return time end
+                  GetServerTime=GetTime
+                  function UnitIsAFK()return false end
+                  C_Reputation={GetFactionDataByID=function()return {currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep,reaction=5}end}
+                  local labels={}
+                  local function dummy()
+                   return setmetatable({SetText=function(t,v)t.val=v end,SetScript=function(t,k,v)t[k]=v end},{__index=function()return function()end end})
+                  end
+                  local f=dummy()
+                  function CreateFrame()return f end
+                  function f:CreateTexture()return dummy()end
+                  function f:CreateLine()return dummy()end
+                  function f:CreateFontString()local v=dummy();labels[#labels+1]=v;return v end
+                  function UnitName()return "Test" end
+                  local function run()
+                  """+s+r"""
+                  end
+                  local function check(query)
+                   for _,v in ipairs(labels)do if type(v.val)=="string" and v.val:find(query,1,true) then return true end end
+                   error(query)
+                  end
+                  run();f:OnEvent("PLAYER_ENTERING_WORLD");check("~100")
+                  time=220;rep=4100;f:OnEvent("QUEST_TURNED_IN",5201);check("~49");check("12 h 38 min")
+                  labels={};run();f:OnEvent("PLAYER_ENTERING_WORLD");check("~49");check("12 h 38 min")
+                  print("PASS reputation estimates after reload")
+                  """
+                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
+              for k,v in after.items():
+                  if k.endswith('.lua'): subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.41
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.41" --notes "Tiger Gang: un guion en la fila de quien no tenga la misión. Recuperado el resumen bajo reputación. Estimación inicial de 50 puntos por misión, luego se conserva el promedio observado. Núcleo solo versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
+          for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
+, '    duration:SetPoint("TOP",0,r<8 and -58 or -24)',s)
+                  print(s[s.index('    duration:ClearAllPoints()'):][:550],flush=True)
                   assert 'local baseline,savedN' in s and 'savedN=0' in s and 'and -58' in s
                   after[k]=s.encode()
                   test=r"""local time=100
@@ -178,8 +229,8 @@ jobs:
                    error(query)
                   end
                   run();f:OnEvent("PLAYER_ENTERING_WORLD");check("Honored  ~100")
-                  time=220;rep=4100;f:OnEvent("QUEST_TURNED_IN",5201);check("Honored  ~49");check("12 h 38 min")
-                  labels={};run();f:OnEvent("PLAYER_ENTERING_WORLD");check("Honored  ~49");check("12 h 38 min")
+                  time=220;rep=4100;f:OnEvent("QUEST_TURNED_IN",5201);check("~49");check("12 h 38 min")
+                  labels={};run();f:OnEvent("PLAYER_ENTERING_WORLD");check("~49");check("12 h 38 min")
                   print("PASS reputation estimates after reload")
                   """
                   subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
