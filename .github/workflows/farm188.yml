@@ -1,0 +1,222 @@
+name: Farmeo 1.88 asesor de ventas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/farm188.yml']
+permissions:
+  contents: write
+jobs:
+  farm:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Integrar y comprobar el asesor
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.15 -p RASPUI_Farm.zip
+          unzip -q RASPUI_Farm.zip
+          rm RASPUI_Farm.zip
+          cat > advisor.lua <<'LUA'
+          -- Asesor de Farmeo: comparar valores unitarios, nunca ejecutar ventas.
+          do
+           local recipes={}
+           local function itemID(link)
+            return type(link)=="string" and tonumber(link:match("item:(%d+)")) or nil
+           end
+           local function learn()
+            if not GetNumTradeSkills or not GetTradeSkillReagentItemLink then return end
+            if IsTradeSkillLinked and IsTradeSkillLinked() then return end
+            for i=1,GetNumTradeSkills() do
+             local recipe,kind=GetTradeSkillInfo(i)
+             if recipe and kind~="header" then
+              for j=1,GetTradeSkillNumReagents(i) or 0 do
+               local id=itemID(GetTradeSkillReagentItemLink(i,j))
+               if id then recipes[id]=recipe end
+              end
+             end
+            end
+           end
+           local events=CreateFrame("Frame")
+           pcall(events.RegisterEvent,events,"TRADE_SKILL_SHOW")
+           pcall(events.RegisterEvent,events,"TRADE_SKILL_UPDATE")
+           events:SetScript("OnEvent",function() pcall(learn) end)
+           local function read(fn,id)
+            if type(fn)~="function" then return end
+            local ok,v=pcall(fn,"RaspuFarm",id)
+            if ok and not (issecretvalue and issecretvalue(v)) and type(v)=="number" and v>=0 and v<math.huge then return v end
+           end
+           local function age(a,id)
+            return read(a.GetAuctionAgeByItemID,id)
+           end
+           local function net(price)
+            if price and price>0 then return math.floor(price*(100-db.cut)/100) end
+           end
+           -- Rendimiento aproximado por nivel requerido. Solo verdes y azules.
+           local dust={10940,10940,10940,11083,11083,11137,11137,11176,11176,16204,16204}
+           local qty={1.5,2.5,5,1.5,3.5,1.5,3.5,1.5,3.5,1.5,3.5}
+           local essence={10938,10939,10998,11082,11134,11135,11174,11175,16202,16203,16203}
+           local shard={false,10978,10978,11084,11138,11139,11177,11178,14343,14344,14344}
+           local function de(a,level,q,class)
+            if not level or level<1 or level>60 or (q~=2 and q~=3) or (class~=2 and class~=4) then return end
+            local n=math.max(1,math.ceil(level/5)-1)
+            local oldest=0
+            local function value(id)
+             local p=read(a.GetAuctionPriceByItemID,id)
+             local days=age(a,id)
+             if not p or p<=0 or not days or days>2 then return end
+             oldest=math.max(oldest,days)
+             return p
+            end
+            local fragment=shard[n] and value(shard[n])
+            if q==3 then return net(fragment),oldest end
+            if shard[n] and not fragment then return end
+            local d,e=value(dust[n]),value(essence[n])
+            if not d or not e then return end
+            local fd=class==2 and .20 or (fragment and .75 or .80)
+            local fe=class==2 and (fragment and .75 or .80) or .20
+            return net(fd*d*qty[n]+fe*e*(n==11 and 2 or 1.5)+(fragment or 0)*.05),oldest
+           end
+           local function flags(tip,data)
+            local bound,deny=false,false
+            local function line(s)
+             if not s or (issecretvalue and issecretvalue(s)) then return end
+             if s==ITEM_SOULBOUND or s==ITEM_ACCOUNTBOUND or s==ITEM_BNETACCOUNTBOUND or s==ITEM_BIND_QUEST or s==ITEM_BIND_TO_ACCOUNT then bound=true end
+             if s==ITEM_DISENCHANT_NOT_DISENCHANTABLE then deny=true end
+            end
+            if data and data.lines then for _,l in ipairs(data.lines) do line(l.leftText) end end
+            if tip.GetName and tip.NumLines then
+             local prefix=tip:GetName()
+             if prefix then for i=1,tip:NumLines() do
+              local fs=_G[prefix.."TextLeft"..i]
+              if fs then line(fs:GetText()) end
+             end end
+            end
+            return bound,deny
+           end
+           local function advise(tip,data)
+            if not db or tip~=GameTooltip or not tip.GetItem then return end
+            local _,link=tip:GetItem()
+            local id=itemID(link)
+            if not id then return end
+            local info=C_Item and C_Item.GetItemInfo or GetItemInfo
+            local name,_,q,_,lvl,_,_,_,slot,_,npc,class,_,bind=info(link)
+            if not name or class==12 or bind==4 then return end
+            local bound,deny=flags(tip,data)
+            bound=bound or bind==1 or bind==7 or bind==8 or bind==9 or (data and data.isBound)
+            if tip.GetOwner then
+             local owner=tip:GetOwner()
+             if owner and owner.GetBagID and owner.GetID and C_Container and C_Container.GetContainerItemInfo then
+              local ok,row=pcall(function()return C_Container.GetContainerItemInfo(owner:GetBagID(),owner:GetID())end)
+              if ok and row and row.itemID==id and row.isBound then bound=true end
+             end
+            end
+            local a=api() or {}
+            local price,days
+            if not bound then
+             price=net(quote(link))
+             if price then days=age(a,id) end
+            end
+            local mat,matAge
+            if not deny and slot and slot~="" and slot~="INVTYPE_BODY" and slot~="INVTYPE_TABARD" and slot~="INVTYPE_BAG" then
+             mat,matAge=de(a,lvl,q,class)
+            end
+            local function coins(v) return GetCoinTextureString and GetCoinTextureString(v) or money(v,11) end
+            local function stamp(d) return not d and "sin fecha" or d==0 and "hoy" or "hace "..d.." d" end
+            local best= npc or 0
+            local action,color="Vender al NPC","ffc59a"
+            if price and price>best then best=price action="Subastar" color="65df87" end
+            if mat and mat>best then best=mat action="Desencantar si puedes" color="cc99ff" end
+            local warn
+            if not bound and (not price or not days or days>2) then
+             warn=not a.GetAuctionPriceByItemID and not price and "Auctionator no disponible" or "Actualizar escaneo de Auctionator"
+            end
+            if not bound and not warn and (class==2 or class==4) and (q==2 or q==3) and not deny and not mat then
+             warn="Revisar valor de desencantamiento"
+            end
+            if recipes[id] then action="Guardar · "..recipes[id] color="82c8ff"
+            elseif warn then action="Revisar precio" color="ffb461"
+            elseif bound and mat and best>mat then action="Revisar antes de vender" color="ffb461"
+            elseif best==0 or bound and not mat then return end
+            tip:AddLine("|cffe9bb8aFarmeo|r  |cff"..color..action.."|r",1,1,1,true)
+            if npc and npc>0 then tip:AddDoubleLine("NPC · unidad",coins(npc)) end
+            if price then tip:AddDoubleLine("AH neta (-"..db.cut.."%) · "..stamp(days),coins(price)) end
+            if mat then tip:AddDoubleLine("Desencantar aprox. · "..stamp(matAge),coins(mat)) end
+            if warn then tip:AddLine(warn,1,.65,.25,true)
+            elseif not recipes[id] and npc and npc>0 and best>npc then tip:AddDoubleLine("Mejora estimada frente al NPC","+"..coins(best-npc)) end
+           end
+           local function show(tip,data) pcall(advise,tip,data) end
+           if TooltipDataProcessor and Enum and Enum.TooltipDataType and TooltipDataProcessor.AddTooltipPostCall then
+            TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item,show)
+           elseif GameTooltip then
+            pcall(GameTooltip.HookScript,GameTooltip,"OnTooltipSetItem",show)
+           end
+          end
+          LUA
+          cat > test.lua <<'TEST'
+          local output,hook,event={},nil,nil
+          local db={cut=5}
+          local id=100
+          local days,p,q,lvl,slot,vendor,class,bind=0,2000,1,1,"",1000,7,0
+          local a={GetAuctionAgeByItemID=function(_,i)return days end,GetAuctionPriceByItemID=function(_,i)return i==100 and p or 5000 end}
+          function api()return a end
+          function quote(l)return p end
+          function GetItemInfo(l)return "Objeto",l,q,1,lvl,"","",1,slot,0,vendor,class,0,bind end
+          function GetCoinTextureString(v)return tostring(v)end
+          function CreateFrame()return {RegisterEvent=function()end,SetScript=function(_,_,cb)event=cb end} end
+          GameTooltip={GetItem=function()return "Objeto","item:100" end,AddLine=function(_,s)table.insert(output,s)end,AddDoubleLine=function(_,s,v)table.insert(output,s.." "..v)end}
+          Enum={TooltipDataType={Item=1}}
+          TooltipDataProcessor={AddTooltipPostCall=function(_,cb)hook=cb end}
+          -- ADVISOR
+          local function check(s,data)
+           output={} hook(GameTooltip,data)
+           local out=table.concat(output,";")
+           assert(s=="" and out=="" or s~="" and out:find(s,1,true),s.." / "..out)
+           return out
+          end
+          assert(check("Subastar"):find("+900",1,true))
+          db.cut=15 assert(check("Subastar"):find("+700",1,true))
+          p=1010 check("Vender al NPC")
+          days=3 check("Actualizar escaneo")
+          days=nil check("sin fecha")
+          days=0 p=nil check("Revisar precio")
+          p=2000 bind=1 check("")
+          bind=0 class=12 check("")
+          class=2 q=2 lvl=54 slot="INVTYPE_WEAPON" check("Desencantar si puedes")
+          q=3 check("Desencantar aprox.")
+          ITEM_SOULBOUND="Ligado" ITEM_DISENCHANT_NOT_DISENCHANTABLE="No DE"
+          check("",{lines={{leftText="Ligado"},{leftText="No DE"}}})
+          a=nil p=nil check("Auctionator no disponible")
+          function GetNumTradeSkills()return 1 end
+          function GetTradeSkillInfo()return "Bomba","optimal" end
+          function GetTradeSkillNumReagents()return 1 end
+          function GetTradeSkillReagentItemLink()return "item:100" end
+          event() check("Guardar · Bomba")
+          print("PASS advisor: fees, margin, age, missing prices, binding, quest, green and blue DE, missing API, recipe")
+          TEST
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RASPUI_Farm/Farm/RaspuFarm.lua')
+          s=p.read_text()
+          code=Path('advisor.lua').read_text()
+          assert s.count('local function estimate()')==1
+          p.write_text(s.replace('local function estimate()',code+'\nlocal function estimate()'))
+          test=Path('test.lua')
+          test.write_text(test.read_text().replace('-- ADVISOR',code))
+          t=Path('RASPUI_Farm/RASPUI_Farm.toc')
+          assert 'beta1.15' in t.read_text()
+          t.write_text(t.read_text().replace('beta1.15','beta1.88').replace('## Dependencies: RASPUI','## Dependencies: RASPUI\n## OptionalDeps: Auctionator'))
+          PY
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          luac5.1 -p RASPUI_Farm/Farm/RaspuFarm.lua
+          lua5.1 test.lua
+          zip -qr RASPUI_Farm.zip RASPUI_Farm
+          unzip -tq RASPUI_Farm.zip
+      - name: Publicar y comparar
+        run: |
+          set -eu
+          tag=addon-v2.0.0-beta1.88
+          gh release create "$tag" RASPUI_Farm.zip --target "$GITHUB_SHA" --prerelease --title "Farmeo 1.88 · Asesor de ventas" --notes "Recomendación por unidad en la descripción del objeto. Compara NPC y AH neta con la comisión de Farmeo. Estimación de desencantamiento para verdes y azules. Guarda materiales de recetas vistas en la sesión. Alerta por precios sin fecha o de más de dos días. Solo informa. Pruebas simuladas."
+          gh release download "$tag" -p RASPUI_Farm.zip -D checked
+          cmp RASPUI_Farm.zip checked/RASPUI_Farm.zip
