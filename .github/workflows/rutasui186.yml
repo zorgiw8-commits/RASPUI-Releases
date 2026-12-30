@@ -1,0 +1,28 @@
+name: Revisar objetivo de Rutas
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutasui186.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comprobar la brújula y las versiones publicadas
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release list -L 50 --json tagName --jq '.[].tagName' | head -25
+          gh release download addon-v2.0.0-beta1.73 -p RASPUI_Rutas.zip
+          unzip -q RASPUI_Rutas.zip
+          cd RASPUI_Rutas
+          grep -nE 'function dist|function pos|[*/]100|RightButton|function map|q\\[1\\]|route=|:SetScript\("OnMouse' Herbs.lua|cut -c1-200
+          grep -nE 'RightButton|MenuUtil|EasyMenu|UIDropDown|:SetScript\("OnMouse|NavTravel|:SetRotation|/100' *.lua|cut -c1-165|head -140
+          sed -n '1160,1192p' Navigation.lua
+          head -35 RouteData.lua|cut -c1-140
+          cd ..
+          gh release download addon-v2.0.0-beta1.85 -p RASPUI_GPS.zip
+          unzip -p RASPUI_GPS.zip RASPUI_GPS/GPS.lua | sed -n '/local function clear()/,/local retryDelay/p'|head -95
