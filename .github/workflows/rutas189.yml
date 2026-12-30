@@ -1,0 +1,120 @@
+name: Rutas 1.89 marcador del recurso activo
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas189.yml']
+permissions:
+  contents: write
+jobs:
+  rutas:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Preparar y probar el marcador
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.87 -p RASPUI_Rutas.zip
+          unzip -q RASPUI_Rutas.zip
+          rm RASPUI_Rutas.zip
+          cd RASPUI_Rutas
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("ResourceBeam.lua")
+          s=p.read_text()
+          a='tag:SetWidth(math.max(132,(name:GetStringWidth() or 0)+28))'
+          b='yards:SetText(math.floor(t.d+.5).." yd")'
+          assert s.count(a)==s.count(b)==1
+          s=s.replace(a,'').replace(b,'''local distance=math.floor(t.d+.5).." yd"
+           if tag.lastDistance~=distance or tag.lastTitle~=t.title then
+            yards:SetText(distance)
+            local w=math.max(name:GetStringWidth() or 0,yards:GetStringWidth() or 0)
+            if w>0 then
+             tag:SetWidth(math.ceil(w)+20)
+             tag.lastDistance,tag.lastTitle=distance,t.title
+            end
+           end''')
+          p.write_text(s)
+          t=Path("RASPUI_Rutas.toc")
+          assert "beta1.87" in t.read_text()
+          t.write_text(t.read_text().replace("beta1.87","beta1.89"))
+          PY
+          cat > ../test.lua <<'TEST'
+          local frames,labels={},{}
+          local function obj()
+           local o={visible=true}
+           function o:CreateTexture()return obj()end
+           function o:CreateFontString()local f=obj() labels[#labels+1]=f return f end
+           function o:SetText(t)self.text=t end
+           function o:GetStringWidth()return #self.text*7.5 end
+           function o:SetWidth(w)self.w=w end
+           function o:Hide()self.visible=false end
+           function o:Show()self.visible=true end
+           function o:IsVisible()return self.visible end
+           function o:SetScript(k,fn)self[k]=fn end
+           function o:GetEffectiveScale()return 1 end
+           function o:GetCenter()return 500,400 end
+           function o:GetHeight()return 1080 end
+           return setmetatable(o,{__index=function()return function()end end})
+          end
+          function CreateFrame()local o=obj() frames[#frames+1]=o return o end
+          UIParent=obj()
+          local tm,pin,tracked,combat=10,nil,false,false
+          function GetTime()return tm end
+          function InCombatLockdown()return combat end
+          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={x=x,y=y}}end}
+          C_Map={GetBestMapForUnit=function()return 1 end,GetUserWaypoint=function()return pin end,SetUserWaypoint=function(p)pin=p end,ClearUserWaypoint=function()pin=nil tracked=false end}
+          C_SuperTrack={IsSuperTrackingUserWaypoint=function()return tracked end,SetSuperTrackedUserWaypoint=function()tracked=true end}
+          C_Navigation={GetFrame=obj,WasClampedToScreen=function()return false end}
+          local N={Core={ActiveZone=function()return 'badlands' end,IsCopperZone=function()return false end}}
+          assert(loadfile("ResourceBeam.lua"))("RASPUI_Rutas",N)
+          local b,h,m=frames[1],obj(),obj()
+          local function tick()
+           for i=1,2 do tm=tm+.05 frames[3]:OnUpdate(.05) end
+          end
+          local function herb(d,x)
+           N.HerbBeam(h,1,{x or 50,40},d,"Dreamfoil")
+           tick()
+          end
+          herb(101) assert(not b.visible and not pin)
+          herb(100) assert(b.visible and pin.position.x==.5 and labels[1].text=="Dreamfoil" and labels[2].text=="100 yd")
+          herb(3) assert(not b.visible and not pin)
+          herb(4) assert(not b.visible)
+          herb(6) assert(b.visible)
+          herb(20,65) assert(b.visible and pin.position.x==.65)
+          herb(101) assert(not b.visible and not pin)
+          h:Hide()
+          N.OreBeam(m,15,20,60,false) tick() assert(b.visible and labels[1].text=="Mithril")
+          N.OreBeam(m,25,40,50,true) tick() assert(not b.visible and not pin)
+          local external=UiMapPoint.CreateFromCoordinates(1,.8,.2)
+          pin=external
+          N.OreBeam(m,25,40,55,false) tick() assert(pin==external and not b.visible)
+          pin=nil tick() assert(b.visible)
+          m:Hide() tick() assert(not b.visible and not pin)
+          print("PASS single node, 101/100/3/4/6 yards, change, professions, transit, manual GPS, stop")
+          h:Show()
+          local function checkWidth(title,d)
+           N.HerbBeam(h,1,{50,40},d,title)
+           tick()
+           assert(b.visible and frames[2].w==20+math.ceil(7.5*math.max(#title,#labels[2].text)))
+          end
+          checkWidth("Mountain Silversage",100)
+          checkWidth("Flor",100)
+          checkWidth("Flor",8)
+          checkWidth("Black Lotus",8)
+          print("PASS adaptive width, longer name, shorter name and distance")
+          TEST
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          for f in ResourceBeam.lua Interface.lua Navigation.lua AzNavigation.lua UngoroNavigation.lua Herbs.lua; do luac5.1 -p "$f"; done
+          lua5.1 ../test.lua
+          cd ..
+          zip -qr RASPUI_Rutas.zip RASPUI_Rutas
+          unzip -tq RASPUI_Rutas.zip
+      - name: Publicar y comparar
+        run: |
+          set -eu
+          tag=addon-v2.0.0-beta1.89
+          gh release create "$tag" RASPUI_Rutas.zip --target "$GITHUB_SHA" --prerelease --title "Rutas 1.89 · Haz del recurso activo" --notes "Ancho automático según la línea más larga, con 10 píxeles de margen a cada lado. Misma altura y posición."
+          gh release download "$tag" -p RASPUI_Rutas.zip -D checked
+          cmp RASPUI_Rutas.zip checked/RASPUI_Rutas.zip
