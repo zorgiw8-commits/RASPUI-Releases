@@ -1,0 +1,126 @@
+name: Rutas 2.0.34 dos plantas opcionales
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rutas2034.yml']
+permissions: {}
+jobs:
+  rutas:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verificar versiones de origen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.draft==false) | [.published_at,.tag_name,.assets[].name]|@tsv' | sort -r > versions
+          for n in RASPUI_Rutas RASPUI; do
+            tag=$(awk -v file="$n.zip" '{for(i=3;i<=NF;i++) if($i==file){print $2;exit}}' versions)
+            echo "$n $tag"
+            gh release download "$tag" -p "$n.zip" -D src
+          done
+          echo 'a5fa3e5e5376bfb9b528a20d7544b15ce8086748aa1e98cfa54573abd804fb33  src/RASPUI_Rutas.zip' | sha256sum -c
+          echo 'c51fc7914088182ce538fc633f4e838a0e100ffefa55f16a2e92aab930513454  src/RASPUI.zip' | sha256sum -c
+      - name: Actualizar la navegación de plantas y verificar los ZIP
+        run: |
+          set -eu
+          sudo apt-get install -y lua5.1 || (sudo apt-get update -qq && sudo apt-get install -y lua5.1)
+          python3 - <<'PY'
+          import zipfile,re,subprocess
+          for mod in ['RASPUI_Rutas','RASPUI']:
+              file=mod+'.zip'
+              with zipfile.ZipFile('src/'+file) as z:
+                  assert z.testzip() is None
+                  before={k:z.read(k) for k in z.namelist()}
+              after=before.copy()
+              toc=mod+'/'+mod+'.toc'
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.34',before[toc])
+              assert n==1
+              if mod=='RASPUI_Rutas':
+                  s=after['RASPUI_Rutas/Herbs.lua'].decode()
+                  def edit(a,b):
+                      global s
+                      assert s.count(a)==1,a
+                      s=s.replace(a,b)
+                  edit('section(41,"Mapa y planta")','local second,secondButton')
+                  edit('mapButton=button(12,65','mapButton=button(12,39')
+                  edit('plantButton=button(12,93','plantButton=button(12,67')
+                  edit('plantButton.caption:SetText(herbs[kind])','''plantButton.caption:SetText("1 · "..herbs[kind])
+                   secondButton.caption:SetText("2 · "..(herbs[second] or "Ninguna"))''')
+                  edit('local function selectProfile(mi,k)','''local function validSecond(mi,k,c)
+                   if c and c~=k and maps[mi].plants[c] then return c end
+                  end
+                  local function selectProfile(mi,k,c)''')
+                  edit('db.selected141={map=map().id,plant=kind}', '''second=validSecond(mi,k,c)
+                   RASPUIHerbChoice={map=map().id,plant=kind,second=second}''')
+                  edit('selectProfile(mapIndex,i)end','selectProfile(mapIndex,i,second)end')
+                  edit('local trip={}', '''secondButton=button(12,95,302,"2 · Ninguna",function(self)
+                   local options={{name="Ninguna",value=0}}
+                   for i,h in ipairs(herbs) do
+                    if i~=kind and map().plants[i] then options[#options+1]={name=h,value=i} end
+                   end
+                   showChoices(self,options,function(i)selectProfile(mapIndex,kind,i)end)
+                  end)
+                  local trip={}''')
+                  edit('local saved=db.selected141','local saved=RASPUIHerbChoice or db.selected141')
+                  edit('mapIndex=i;kind=saved.plant;break','mapIndex=i;kind=saved.plant;second=validSecond(i,kind,saved.second);break')
+                  edit('local function plan(x,y)\n local points={}\n for _,p in ipairs(base) do',"local function combined()\n if not second then return base end\n local all={}\n for i,p in ipairs(base) do all[i]=p end\n local function add(p)\n  local x,y=p[1],p[2]\n  if not valid(x) or not valid(y) or x<=0 or y<=0 or x>=100 or y>=100 then return end\n  local at,best=#all+1,math.huge\n  for i,q in ipairs(all) do\n   local r=all[i%#all+1]\n   local d=dist(x,y,q)\n   if q.species==second and d<=14 then return end\n   local cost=d+dist(x,y,r)-dist(q[1],q[2],r)\n   if cost<best then best=cost;at=i+1 end\n  end\n  table.insert(all,at,{x,y,p[3],species=second})\n end\n for _,p in ipairs(map().plants[second].stops) do add(p) end\n for _,p in ipairs(bucket(db.learned141,map().id,second)) do add(p) end\n if H then for _,p in ipairs(H.points(map().id,second,sx,sy)) do add(p) end end\n return all\nend"+'''
+                  local function plan(x,y)
+                   local points={}
+                   local sources=combined()
+                   for _,p in ipairs(sources) do''')
+                  edit('trip={points=points,i=i','trip={sources=sources,points=points,i=i')
+                  edit('for _,p in ipairs(base) do\n  local d=dist(x,y,p)\n  local v=t.seen[p]', 'for _,p in ipairs(t.sources) do\n  local d=dist(x,y,p)\n  local v=t.seen[p]')
+                  edit('k=kind,x=p[1],y=p[2],layer=layer','k=p.species or kind,x=p[1],y=p[2],layer=layer')
+                  edit('if mode==2 and trip.epoch==epoch and event~="VACIO" then\n  for _,p in ipairs(base) do\n   if dist(x,y,p)<=20 then trip.seen[p]=nil;trip.blocked[p]=true end\n  end\n end','')
+                  edit('inspect(event,k,x,y,stamp or GetServerTime(),l or layer,loot)','''if mode==2 and trip.epoch==epoch and event~="VACIO" then
+                    for _,p in ipairs(trip.sources) do
+                     if (p.species or kind)==k and dist(x,y,p)<=20 then trip.seen[p]=nil;trip.blocked[p]=true end
+                    end
+                   end
+                   if second and k==second and event=="RECOGIDA" then
+                    local points=bucket(db.learned141,map().id,k)
+                    local near=false
+                    for _,p in ipairs(map().plants[k].stops) do if dist(x,y,p)<=14 then near=true;break end end
+                    for _,p in ipairs(points) do if dist(x,y,p)<=14 then near=true;break end end
+                    if not near then points[#points+1]={x,y,("L%03d"):format(#points+1)} end
+                   end
+                   inspect(event,k,x,y,stamp or GetServerTime(),l or layer,loot)''')
+                  edit('selector=button(169,127,145,"Grupos",function()\n if not db then return end','''selector=button(169,127,145,"Grupos",function()
+                   if not db then return end
+                   if second then status:SetText("Elige Ninguna en planta 2 para cambiar de modo");return end''')
+                  edit('selector.caption:SetText((mode==2', 'if second and mode==2 then selector.caption:SetText("Ruta doble");return end\n selector.caption:SetText((mode==2')
+                  edit('button(12,521,302,"Probar pareja",function()', 'button(12,521,302,"Probar pareja",function()\n if second then status:SetText("Prueba individual: elige Ninguna en planta 2");return end')
+                  edit('section(252,"Observación manual")','section(252,"Observación manual · planta 1")')
+                  after['RASPUI_Rutas/Herbs.lua']=s.encode()
+                  after[toc],n=re.subn(rb'(?m)^## SavedVariablesPerCharacter:[^\r\n]+',lambda m:m[0]+b', RASPUIHerbChoice',after[toc])
+                  assert n==1
+                  import pathlib
+                  for name in ['HerbData.lua','Herbs.lua']:
+                      pathlib.Path(name).write_bytes(after[mod+'/'+name])
+                  subprocess.run(['lua5.1','-'],input="unpack=unpack or table.unpack\nloadstring=loadstring or load\nmath.atan2=math.atan2 or math.atan\nlocal function obj()\n local o={}\n function o:SetScript(k,v) self[k]=v end\n function o:SetText(s) self.txt=s end\n function o:GetWidth()return 1920 end\n function o:GetHeight()return 1080 end\n function o:GetFrameLevel()return 5 end\n function o:GetFontString()return self end\n function o:CreateTexture()return obj() end\n return setmetatable(o,{__index=function()return function()end end})\nend\nUIParent=obj();CreateFrame=obj;UISpecialFrames={}\nfunction GetServerTime()return 100 end\nGetTime=GetServerTime\nfunction IsShiftKeyDown()return false end\nfunction UnitAffectingCombat()return false end\nC_Map={};RASPUIShared={modules={},window={},windows={},widgets=obj(),cfg={},live={},enabled=function()return true end}\nlocal ns={Skin=setmetatable({Muted={},Accent={}},{__index=function()return obj end})}\nassert(loadfile(\"HerbData.lua\"))(\"RASPUI_Rutas\",ns)\nlocal file=assert(io.open(\"Herbs.lua\"));local code=file:read(\"*a\");file:close()\nassert(loadstring(code..[=[\ndriver.OnEvent(driver,\"PLAYER_LOGIN\")\nassert(not second and combined()==base)\nsecondButton.OnClick(secondButton)\nassert(optionButtons[1].txt==\"Ninguna\")\noptionButtons[2].OnClick()\nassert(second==2 and kind==1 and RASPUIHerbChoice.second==2)\nlocal n=#base\nplan(40,40)\nassert(#trip.sources>n and #base==n)\nlocal q=trip.sources[1]\nfor _,p in ipairs(trip.sources)do if p.species==2 then q=p;break end end\nassert(q.species==2)\nlocal before=trip.i\nrecord(\"RECOGIDA\",2,q[1],q[2],\"1\",100,0)\nassert(trip.i==before and db.rows[1]:find(\"RECOGIDA,2,\") and #study.events==0)\nsecondButton.OnClick(secondButton);optionButtons[1].OnClick()\nassert(not second and combined()==base)\nselectProfile(1,1,1);assert(not second)\nlocal combos=0\nfor mi,m in ipairs(maps)do\n for k,a in pairs(m.plants) do\n  for j,b in pairs(m.plants)do\n   if k~=j and #a.stops>0 and #b.stops>0 then\n    selectProfile(mi,k,j);assert(kind==k and second==j)\n    plan(40,50);assert(#trip.points>0)\n    assert(follow(40,50,.2))\n    combos=combos+1\n   end\n  end\n end\nend\nprint(\"PASS\",combos)\n]=]))(\"RASPUI_Rutas\",ns)".encode(),check=True)
+                  for k,v in after.items():
+                      if k.endswith(('.lua','.toc')):
+                          assert not re.search(rb'ResourceBeam|HerbBeam|OreBeam',v),k
+                          if k.endswith('.lua'):
+                              subprocess.run(['luac5.1','-p','-'],input=v,check=True)
+                  print('PASS: no beam loader or calls, Lua syntax OK')
+              with zipfile.ZipFile(file,'w',zipfile.ZIP_DEFLATED) as z:
+                  for k,v in after.items(): z.writestr(k,v)
+              with zipfile.ZipFile(file) as z:
+                  assert z.testzip() is None and after=={k:z.read(k) for k in z.namelist()}
+          PY
+      - name: Publicar para el Updater y comparar descargas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-v2.0.34
+          gh release create "$tag" RASPUI.zip RASPUI_Rutas.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Rutas 2.0.34" --notes "Herboristería: elige una planta y una segunda opcional. Ruta combinada en Grupos, preferencias por personaje. Observación manual de la primera planta. Núcleo solo versión."
+          gh release download "$tag" -p RASPUI.zip -p RASPUI_Rutas.zip -D checked
+          for n in RASPUI RASPUI_Rutas; do cmp "$n.zip" "checked/$n.zip"; done
