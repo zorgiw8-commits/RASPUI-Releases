@@ -1,0 +1,20 @@
+name: Revisar navegación de GPS 1.84
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/checkgps184.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Revisar funciones del ZIP publicado
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.84 -p RASPUI_GPS.zip
+          unzip -l RASPUI_GPS.zip
+          unzip -p RASPUI_GPS.zip RASPUI_GPS/GPS.lua | awk '/^local function owns\(\)/,/^end$|^end /; /^local function follow\(/,/^end$/; /^local function project\(/,/^end$/; /^local function update\(/,/^hud:RegisterEvent/; /SLASH_|local goal|local track|^local map|^local startFollow/'
