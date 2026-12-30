@@ -18,8 +18,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.26 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.26 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.27 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.27 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
           cat > TurnIn.lua <<'BEAM'
           local folder,N=...
@@ -128,14 +128,14 @@ jobs:
            end
            return dx*dx+dy*dy<=100.000001
           end
-          local function atCamp(x,y,w,h)
+          local function atCamp(x,y,w,h,radius)
            local function near(p)
-            return ((x-p[1])*w)^2+((y-p[2])*h)^2<=100^2
+            return ((x-p[1])*w)^2+((y-p[2])*h)^2<=radius^2
            end
            return near(outbound[#outbound]) or near(inbound[1])
           end
           local function resumeIndex(path,x,y,w,h)
-           local best,index=55^2,1
+           local best,index=55^2,nil
            for i=2,#path do
             local a,b=path[i-1],path[i]
             local dx,dy=(b[1]-a[1])*w,(b[2]-a[2])*h
@@ -156,18 +156,27 @@ jobs:
             RASPUITigerQuestStarts.path5201=state
            end
            local path=ready and inbound or outbound
-           if not ready and (state.atCamp or atCamp(x,y,w,h)) then
+           local resume=not prior
+           local segment=resume and resumeIndex(path,x,y,w,h)
+           -- Allow a player on the approach to keep the last directions.
+           -- Elsewhere in the camp, no exact waypoint or saved index is required.
+           if not ready and (state.atCamp or atCamp(x,y,w,h,100) or
+              (resume and not segment and atCamp(x,y,w,h,250))) then
             state.atCamp=true
             state.index=#path+1
             state.reached=nil
             prior=nil
             return
            end
-           if not prior and (not herb or not InCombatLockdown()) then
-            state.index=math.max(state.index,resumeIndex(path,x,y,w,h))
+           if resume and segment then
+            state.index=math.max(state.index,segment)
+           end
+           if not ready and state.index==1 and not segment and not prior then
+            local start=path[1]
+            if ((x-start[1])*w)^2+((y-start[2])*h)^2>150^2 then return end
            end
            local goal=path[#path]
-           if ready and not InCombatLockdown() and ((x-goal[1])*w)^2+((y-goal[2])*h)^2<=100^2 then state.index=math.max(state.index,#path) end
+           if ready and ((x-goal[1])*w)^2+((y-goal[2])*h)^2<=100^2 then state.index=math.max(state.index,#path) end
            local vx,vy=0,0
            if prior and prior.id==id and GetTime()-prior.t<1 then
             vx,vy=(x-prior.x)*w,(y-prior.y)*h
@@ -180,7 +189,7 @@ jobs:
              break
             end
            end
-           if state.reached and not InCombatLockdown() then
+           if state.reached then
             state.index=math.max(state.index,state.reached)
             state.reached=nil
            end
@@ -426,6 +435,7 @@ jobs:
           end
           local function combatRise(t)
            local ok,z=pcall(playerZ)
+           if ok and z and not t.goal then return t.targetZ-z end
            if ok and z and t.originZ and t.goal then
             return t.goal+t.originZ-z
            end
@@ -509,7 +519,7 @@ jobs:
           end
           
           local function drawBeam(t,held)
-           if t.autoZ and (not t.fix or (not held and GetTime()-t.fix>1.5 and GetTime()>(t.grace or 0))) then frame:Hide();return end
+           if t.autoZ and not held and (not t.fix or (GetTime()-t.fix>1.5 and GetTime()>(t.grace or 0))) then frame:Hide();return end
            local nav=V.GetFrame()
            if not nav or (V.WasClampedToScreen and V.WasClampedToScreen()) then frame:Hide() return end
            local x,y=nav:GetCenter()
@@ -527,6 +537,7 @@ jobs:
           end
           -- Do not cycle through reference pins during combat. Reproject the last
           -- reliable world height each frame, never a frozen screen coordinate.
+          local tick
           local function combatBeam(t,now)
            if not t.held then
             t.held=true
@@ -537,13 +548,21 @@ jobs:
             end
             t.lastProjection=nil
            end
-           if t.d>300 or UnitIsDeadOrGhost("player") or t~=owned or not live(t) or
-              not matches(M.GetUserWaypoint(),t) or not S.IsSuperTrackingUserWaypoint() or not t.fix then
+           if t~=owned or t~=active or not matches(M.GetUserWaypoint(),t) or not S.IsSuperTrackingUserWaypoint() then
+            frame:Hide()
+            if now>=(t.tryCombat or 0) then
+             t.tryCombat=now+.25
+             t.readyAt=now+.06
+             tick(true)
+            end
+            return
+           end
+           if t.d>300 or UnitIsDeadOrGhost("player") or not live(t) then
             frame:Hide();return
            end
            if now<(t.readyAt or 0) then return end
            local rise=combatRise(t)
-           if rise then t.rise=rise end
+           t.rise=rise or 0
            yards:SetText(math.floor(t.d+.5).." yd")
            drawBeam(t,true)
           end
@@ -551,7 +570,7 @@ jobs:
            if scan then pcall(restoreZ) end
            t.held=nil;t.lastProjection=nil;t.nextMeasure=0;t.grace=now+.8;t.recover=now+.12
           end
-          local function tick()
+          function tick(bindOnly)
            guide:Hide()
            local t=live(herb) and herb
            if not t or (not bearing and t.d>100) or M.GetBestMapForUnit("player")~=t.id then release() return end
@@ -580,7 +599,7 @@ jobs:
             return
            end
            yards:SetText(math.floor(t.d+.5).." yd")
-           return drawBeam(t)
+           if not bindOnly then return drawBeam(t) end
           end
           local driver=CreateFrame("Frame")
           local function database()
@@ -692,10 +711,10 @@ jobs:
           cp TurnIn.lua RASPUI_TigerGang/
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.27/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.27/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.28/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.28/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.27' "$n/$n.toc"
+           grep -F '## Version: 2.0.28' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -711,7 +730,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.27'&&c.pieces.RASPUI.version==='v2.0.27'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.28'&&c.pieces.RASPUI.version==='v2.0.28'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -722,8 +741,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.27 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.27" --notes "Tiger Gang · Al recargar en el campamento, la guía espera hasta completar Winterfall Intrusion. Reanuda el recorrido cerca del tramo actual y conserva los puntos ya superados."
-          gh release download addon-v2.0.27 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.28 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.28" --notes "Tiger Gang · Avance de ruta en combate y recuperación de la guía 3D cuando el mapa admite seguimiento. Evita volver al punto inicial al recargar en la zona del campamento."
+          gh release download addon-v2.0.28 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
