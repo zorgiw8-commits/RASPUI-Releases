@@ -45,6 +45,10 @@ jobs:
                   s=after['RASPUI_Rutas/Herbs.lua'].decode()
                   def edit(a,b):
                       global s
+                      if a not in s and chr(10) in a:
+                          matches=re.findall((r'\n[ \t]*').join(re.escape(l.lstrip()) for l in a.splitlines()),s)
+                          assert len(matches)==1,a
+                          a=matches[0]
                       assert s.count(a)==1,a
                       s=s.replace(a,b)
                   edit('section(41,"Mapa y planta")','local second,secondButton')
