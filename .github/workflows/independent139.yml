@@ -49,8 +49,8 @@ jobs:
           
           p=Path("v1423/RASPUI-Updater.ps1")
           s=p.read_text(encoding='utf-8-sig')
-          s=once(s,"'Disponible RASPUI '+(DisplayVersion $r.addon.version)","'Hay actualizaciones disponibles. Consulta la versión de cada módulo.'")
-          s=once(s,"'Disponible · RASPUI '+(DisplayVersion $script:release.version)","'Núcleo disponible · RASPUI '+(DisplayVersion $script:release.version)")
+          s=once(s,"'Disponible RASPUI '+(DisplayVersion $r.addon.version)","'Hay actualizaciones disponibles. Consulta la versi\u00f3n de cada m\u00f3dulo.'")
+          s=once(s,"'Disponible \u00b7 RASPUI '+(DisplayVersion $script:release.version)","'N\u00facleo disponible \u00b7 RASPUI '+(DisplayVersion $script:release.version)")
           s=once(s,"$script:lastNotice -ne $r.addon.version","$script:lastNotice -ne $r.addon.revision")
           s=once(s,"$script:lastNotice=$r.addon.version","$script:lastNotice=$r.addon.revision")
           s=once(s,"remote=$script:release.version}","remote=$script:release.version;revision=$script:release.revision}")
@@ -268,6 +268,6 @@ jobs:
           set -eu
           exe=RASPUI_Updater_Setup_v1.4.39.exe
           test "$(gh release view --json tagName --jq .tagName)" = updater-v1.4.38
-          gh release create updater-v1.4.39 "$exe" --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.39" --notes "Versiones independientes para cada módulo. Compatible con el catálogo anterior. Detecta cambios aunque la versión del núcleo siga igual."
+          gh release create updater-v1.4.39 "$exe" --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.39" --notes "Versiones independientes para cada m\u00f3dulo. Compatible con el catálogo anterior. Detecta cambios aunque la versi\u00f3n del n\u00facleo siga igual."
           gh release download updater-v1.4.39 -p "$exe" -D checked
           cmp "$exe" "checked/$exe"
