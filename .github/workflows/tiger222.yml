@@ -18,703 +18,391 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p fixture/Interface/AddOns prior
-          gh release download addon-v2.0.27 -p RASPUI_TigerGang.zip -D prior
-          gh release download addon-v2.0.27 -p RASPUI.zip -D prior
+          gh release download addon-v2.0.28 -p RASPUI_TigerGang.zip -D prior
+          gh release download addon-v2.0.28 -p RASPUI.zip -D prior
           for z in prior/*.zip; do unzip -q "$z"; unzip -q "$z" -d fixture/Interface/AddOns; done
-          cat > TurnIn.lua <<'BEAM'
-          local folder,N=...
+          cat > RASPUI_TigerGang/EkoArrow.lua <<'EKO'
           local T=RASPUIShared and RASPUIShared.tigerGang
-          if not T or not C_QuestLog or not C_QuestLog.IsComplete then return end
-          local M,S,V=C_Map,C_SuperTrack,C_Navigation
-          local frame=CreateFrame("Frame",nil,UIParent)
-          frame:SetSize(1,1)
-          frame:EnableMouse(false)
-          frame:SetFrameStrata("HIGH")
-          frame:Hide()
-          local function art(file,w,h,y)
-           local t=frame:CreateTexture(nil,"ARTWORK")
-           t:SetTexture("Interface\\AddOns\\"..folder.."\\"..file..".tga")
-           t:SetSize(w,h)
-           t:SetPoint("CENTER",frame,"CENTER",0,y)
-           t:SetBlendMode("ADD")
-           return t
+          if not T or not C_ChatInfo then return end
+          local className=T.className or function(_,name) return name end
+          local cfg=T.cfg
+          local prefix,map="FWEko1",1452
+          C_ChatInfo.RegisterAddonMessagePrefix(prefix)
+          local events=CreateFrame("Frame")
+          local f=CreateFrame("Button",nil,UIParent)
+          f:SetSize(124,78)
+          f:SetClampedToScreen(true)
+          f:SetMovable(true)
+          f:RegisterForDrag("LeftButton")
+          f:RegisterForClicks("RightButtonUp")
+          local function anchor()
+           f:ClearAllPoints()
+           f:SetPoint("CENTER",UIParent,"CENTER",cfg.ekoX or 0,cfg.ekoY or 220)
           end
-          local beams={art("Ring",88,26,0),art("Ray",72,190,95),art("Ray",40,190,95)}
-          beams[2]:SetVertexColor(1,.72,.28,.46)
-          local core=frame:CreateTexture(nil,"OVERLAY")
-          beams[4]=core
-          core:SetSize(3,190)
-          core:SetPoint("BOTTOM",frame,"CENTER")
-          core:SetColorTexture(1,.83,.34,.92)
-          local tag=CreateFrame("Frame",nil,frame)
-          tag:SetClampedToScreen(true)
-          tag:SetSize(210,42)
-          tag:EnableMouse(false)
-          local bg=tag:CreateTexture(nil,"BACKGROUND")
-          bg:SetAllPoints()
-          bg:SetColorTexture(.056,.061,.071,.94)
-          local edge=tag:CreateTexture(nil,"BORDER")
-          edge:SetPoint("TOPLEFT")
-          edge:SetPoint("TOPRIGHT")
-          edge:SetHeight(1)
-          edge:SetColorTexture(87/255,219/255,203/255,1)
-          local function label(y,size)
-           local t=tag:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-           t:SetPoint("TOP",0,y)
-           local w=RASPUIShared and RASPUIShared.widgets
-           if w and w.font then pcall(w.font,t,size) end
-           return t
+          anchor()
+          f:SetScript("OnDragStart",function() f:StartMoving() end)
+          local function stop()
+           f:StopMovingOrSizing()
+           local x,y=f:GetCenter()
+           local a,b=UIParent:GetCenter()
+           if x and a then cfg.ekoX,cfg.ekoY=x-a,y-b anchor() end
           end
-          local name=label(-5,14)
-          local yards=label(-23,12)
-          yards:SetTextColor(87/255,219/255,203/255)
-          name:SetTextColor(1,1,1)
-          local herb,owned,active
-          local function sample(old,f,id,x,y,d,title)
-           if not id or not x or not y or not d or not title or x<0 or y<0 or x>100 or y>100 then return end
-           x,y=x/100,y/100
-           if not old or old.id~=id or old.x~=x or old.y~=y or old.title~=title then
-            old={f=f,id=id,x=x,y=y,title=title}
-           end
-           old.time=GetTime()
-           old.d=d
-           old.arrived=d<=3 or (old.arrived and d<=5)
-           return old
-          end
-          local inbound={
-           {0.639500737,0.340008974,696.95},
-           {0.611817360,0.337679446,720.33},
-           {0.584260821,0.322200298,705.55},
-           {0.567411423,0.299853146,658.91},
-           {0.546562433,0.275152206,712.18},
-           {0.527643561,0.212998986,704.78},
-           {0.507404566,0.150719464,699.34},
-           {0.485402465,0.102600753,717.64},
-           {0.499428511,0.098422468,763.05},
-          }
-          local outbound={
-           {0.499428511,0.098422468,763.05},
-           {0.505211473,0.143328190,698.50},
-           {0.526136637,0.207414508,704.42},
-           {0.544547796,0.273596466,713.97},
-           {0.572574854,0.304605961,667.18},
-           {0.584618330,0.319267750,685.37},
-           {0.584540367,0.324248075,706.56},
-           {0.595180809,0.335735977,712.77},
-           {0.630319834,0.343634963,694.67},
-          }
-          local hud=CreateFrame("Frame",nil,UIParent)
-          hud:SetSize(150,78)
-          hud:SetPoint("CENTER",UIParent,"CENTER",0,130)
-          hud:EnableMouse(false)
-          hud:Hide()
-          local arrow=hud:CreateTexture(nil,"ARTWORK")
-          arrow:SetSize(48,48)
+          f:SetScript("OnDragStop",stop)
+          local arrow=f:CreateTexture(nil,"ARTWORK")
+          arrow:SetSize(52,52)
           arrow:SetPoint("TOP")
-          arrow:SetTexture("Interface\\AddOns\\"..folder.."\\tmb_arrow")
-          local info=hud:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-          info:SetPoint("BOTTOM")
-          info:SetTextColor(1,1,1)
-          local prior,bearing
-          local function reset()
-           prior=nil;bearing=nil;hud:Hide()
-           if RASPUITigerQuestStarts then RASPUITigerQuestStarts.path5201=nil end
+          arrow:SetTexture("Interface\\AddOns\\RASPUI_TigerGang\\tmb_arrow")
+          local label=f:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+          label:SetPoint("BOTTOM")
+          f:Hide()
+          local function clean(x) return not issecretvalue or not issecretvalue(x) end
+          local function str(x) return clean(x) and type(x)=="string" and x~="" end
+          local function num(x) return clean(x) and type(x)=="number" and x==x end
+          local function inParty()
+           if not IsInGroup() or IsInRaid() then return false end
+           local m=C_Map.GetBestMapForUnit("player")
+           return (clean(m) and m==map) or (T.inWinter and T.inWinter())
           end
-          local function crossed(dx,dy,vx,vy)
-           local length=vx*vx+vy*vy
-           if length>0 and length<=40*40 then
-            local t=math.max(0,math.min(1,-(dx*vx+dy*vy)/length))
-            dx,dy=dx+t*vx,dy+t*vy
-           end
-           return dx*dx+dy*dy<=100.000001
+          local function eligible() return cfg.ekoArrow and inParty() end
+          local function here(unit)
+           local p=C_Map.GetPlayerMapPosition(map,unit or "player")
+           if clean(p) and p and num(p.x) and num(p.y) and p.x>0 and p.x<1 and p.y>0 and p.y<1 then return p.x,p.y end
           end
-          local function atCamp(x,y,w,h,radius)
-           local function near(p)
-            return ((x-p[1])*w)^2+((y-p[2])*h)^2<=radius^2
-           end
-           return near(outbound[#outbound]) or near(inbound[1])
+          local function world(x,y)
+           if not x then return end
+           local c,v=C_Map.GetWorldPosFromMapPos(map,CreateVector2D(x,y))
+           if num(c) and clean(v) and v and num(v.x) and num(v.y) then return v.x,v.y end
           end
-          local function resumeIndex(path,x,y,w,h)
-           local best,index=55^2,nil
-           for i=2,#path do
-            local a,b=path[i-1],path[i]
-            local dx,dy=(b[1]-a[1])*w,(b[2]-a[2])*h
-            local px,py=(x-a[1])*w,(y-a[2])*h
-            local u=(px*dx+py*dy)/(dx*dx+dy*dy)
-            if u>0 and u<=1 then
-             local d=(px-u*dx)^2+(py-u*dy)^2
-             if d<best then best,index=d,i end
-            end
-           end
-           return index
-          end
-          local function route(id,x,y,w,h,ready)
-           RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
-           local state=RASPUITigerQuestStarts.path5201
-           if not state or state.ready~=ready or state.layout~=2 then
-            state={ready=ready,index=1,layout=2};prior=nil
-            RASPUITigerQuestStarts.path5201=state
-           end
-           local path=ready and inbound or outbound
-           local resume=not prior
-           local segment=resume and resumeIndex(path,x,y,w,h)
-           -- Allow a player on the approach to keep the last directions.
-           -- Elsewhere in the camp, no exact waypoint or saved index is required.
-           if not ready and (state.atCamp or atCamp(x,y,w,h,100) or
-              (resume and not segment and atCamp(x,y,w,h,250))) then
-            state.atCamp=true
-            state.index=#path+1
-            state.reached=nil
-            prior=nil
-            return
-           end
-           if resume and segment then
-            state.index=math.max(state.index,segment)
-           end
-           if not ready and state.index==1 and not segment and not prior then
-            local start=path[1]
-            if ((x-start[1])*w)^2+((y-start[2])*h)^2>150^2 then return end
-           end
-           local goal=path[#path]
-           if ready and ((x-goal[1])*w)^2+((y-goal[2])*h)^2<=100^2 then state.index=math.max(state.index,#path) end
-           local vx,vy=0,0
-           if prior and prior.id==id and GetTime()-prior.t<1 then
-            vx,vy=(x-prior.x)*w,(y-prior.y)*h
-           end
-           prior={x=x,y=y,t=GetTime(),id=id}
-           for i=#path,state.index,-1 do
-            local q=path[i]
-            if crossed((q[1]-x)*w,(q[2]-y)*h,vx,vy) then
-             state.reached=math.max(state.reached or 0,i+1)
-             break
-            end
-           end
-           if state.reached then
-            state.index=math.max(state.index,state.reached)
-            state.reached=nil
-           end
-           local q=path[state.index]
-           if not q then return end
-           local dx,dy=(q[1]-x)*w,(q[2]-y)*h
-           local dist=math.sqrt(dx*dx+dy*dy)
-           bearing=(math.atan2 or math.atan)(-dx,-dy)
-           local title=(ready and "Rivern" or "Winterfall").."  "..state.index.."/"..#path
-           info:SetText(title.."\n|cff57dbcb"..math.floor(dist+.5).." yd|r")
-           local point=sample(herb,UIParent,id,q[1]*100,q[2]*100,dist,title)
-           if point then
-            point.autoZ=true
-            point.targetZ=q[3]
-            point.previous=path[state.index-1]
-            point.dx,point.dy=dx,dy
-            point.w,point.h=w,h
-           end
-           return point
-          end
-          local function rank589()
-           if C_Reputation and C_Reputation.GetFactionDataByID then
-            local data=C_Reputation.GetFactionDataByID(589)
-            if data and data.reaction then return data.reaction end
-           end
-           if GetFactionInfoByID then return select(3,GetFactionInfoByID(589)) end
-          end
-          local lastRank
-          local function detect()
-           bearing=nil
-           if not T.inWinter() then prior=nil;return end
-           local log=C_QuestLog
-           local function on(q)
-            if log.IsOnQuest then return log.IsOnQuest(q) end
-            return log.GetLogIndexForQuestID and (log.GetLogIndexForQuestID(q) or 0)>0
-           end
-           local activeQuest=on(5201)
-           local ready=activeQuest and log.IsComplete(5201) and true or false
-           if not activeQuest then reset() end
-           local complete=ready or (on(4970) and log.IsComplete(4970)) or (on(5981) and log.IsComplete(5981))
-           if not activeQuest and not complete then return end
-           local id=M.GetBestMapForUnit("player")
-           if id~=1452 and id~=83 then return end
-           local pos=M.GetPlayerMapPosition(id,"player")
-           if not pos then return end
-           local x,y=pos:GetXY()
-           local w,h=M.GetMapWorldSize(id)
-           if not w or w<=0 or not h or h<=0 then return end
-           local ok,rank=pcall(rank589)
-           if ok and not (issecretvalue and issecretvalue(rank)) and type(rank)=="number" then
-            lastRank=rank
-            if rank>=6 then reset() end
-           else rank=InCombatLockdown() and lastRank or nil end
-           if activeQuest and (rank==4 or rank==5) then
-            local target=route(id,x,y,w,h,ready)
-            if target or not ready then return target end
-           end
-           if complete then
-            local last=inbound[#inbound]
-            local d=math.sqrt(((x-last[1])*w)^2+((y-last[2])*h)^2)
-            return sample(herb,UIParent,id,last[1]*100,last[2]*100,d,"Rivern Frostwind")
-           end
-          end
-          local function matches(p,t)
-           if not p or not t or p.uiMapID~=t.id or not p.position then return false end
-           local x,y=p.position.x,p.position.y
-           if not x or not y then x,y=p.position:GetXY() end
-           return x and y and math.abs(x-t.x)<.0005 and math.abs(y-t.y)<.0005
-          end
-          local retryClear=0
-          local function release()
-           frame:Hide()
-           active=nil
-           if not owned then return end
-           if not matches(M.GetUserWaypoint(),owned) then owned=nil return end
-           if GetTime()<retryClear then return end
-           if not pcall(M.ClearUserWaypoint) or matches(M.GetUserWaypoint(),owned) then
-            retryClear=GetTime()+.6
-            return
-           end
-           retryClear=0
-           owned.placed=nil
-           owned=nil
-          end
-          local function live(t)
-           return t and t.f:IsVisible() and GetTime()-t.time<1.6
-          end
-          -- Only use Rivern's own visible plate. Never anchor the delivery beam to terrain.
-          local guide=CreateFrame("Frame",nil,UIParent)
-          guide:SetSize(250,20)
-          guide:SetPoint("CENTER",UIParent,"CENTER",0,102)
-          guide:EnableMouse(false)
-          local hint=guide:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-          hint:SetPoint("CENTER")
-          hint:SetTextColor(1,1,1)
-          hint:SetText("Rivern Frostwind · "..((GetLocale and GetLocale()=="enUS" or GetLocale and GetLocale()=="enGB") and "On top of the rock" or "Arriba de la roca"))
-          guide:Hide()
-          local unit,scanAt=nil,0
-          local function rivern(u)
-           if not u or not UnitGUID then return false end
-           local g=UnitGUID(u)
-           if issecretvalue and issecretvalue(g) then return false end
-           return type(g)=="string" and g:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")=="10618"
-          end
-          local function identify(plate)
-           if not plate or (plate.IsForbidden and plate:IsForbidden()) or not plate:IsVisible() then return end
-           local u=plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
-           if u and rivern(u) then return u end
-          end
-          local function platePosition()
-           local api=C_NamePlate
-           if not api then return end
-           local plate
-           if unit and rivern(unit) and api.GetNamePlateForUnit then
-            plate=api.GetNamePlateForUnit(unit)
-           end
-           if not plate then
-            unit=nil
-            if GetTime()<scanAt then return end
-            scanAt=GetTime()+.25
-            if api.GetNamePlates then
-             local ok,list=pcall(api.GetNamePlates)
-             if ok and type(list)=="table" then
-              for _,candidate in pairs(list) do
-               local valid,u=pcall(identify,candidate)
-               if valid and u then unit=u;plate=candidate;break end
-              end
-             end
-            end
-            if not plate and api.GetNamePlateForUnit then
-             local function find(u)
-              if not rivern(u) then return end
-              local candidate=api.GetNamePlateForUnit(u)
-              if candidate then unit=u;plate=candidate;return true end
-             end
-             for i=1,40 do if find("nameplate"..i) then break end end
-             if not plate and not find("target") then find("mouseover") end
-            end
-           end
-           if not plate or (plate.IsForbidden and plate:IsForbidden()) or not plate:IsVisible() then unit=nil;return end
-           local x=plate:GetCenter()
-           local y=plate:GetTop()
-           if not x or not y then return end
-           local scale=plate:GetEffectiveScale()/UIParent:GetEffectiveScale()
-           return x*scale,y*scale+6
-          end
-          local function delivery(t)
-           if owned then release() end
-           frame:Hide()
-           local ok,x,y=pcall(platePosition)
-           if not ok or not x or not y then
-            if t.d<=100 and tag:IsShown() then guide:Show() end
-            return
-           end
-           name:SetText(t.title)
-           tag:SetWidth(math.max(132,(name:GetStringWidth() or 0)+28))
-           frame:ClearAllPoints()
-           frame:SetPoint("CENTER",UIParent,"BOTTOMLEFT",x,y)
-           tag:ClearAllPoints()
-           tag:SetPoint("BOTTOM",frame,"CENTER",0,math.min(190,math.max(10,UIParent:GetHeight()-y-48)))
-           yards:SetText(math.floor(t.d+.5).." yd")
-           frame:Show()
-          end
-          local function geometry(d,x,y,w,h,zoom,fov)
-           if not d or d<=0 or d>700 or w<=0 or h<=0 or zoom<0 or fov<40 or fov>135 then return end
-           local f=w/(2*math.tan(math.rad(fov)*.5))
-           local u,v=(x-w*.5)/f,(y-h*.5)/f
-           local r=u*u+v*v
-           local disc=d*d*(1+r)-zoom*zoom*r
-           if disc<=0 then return end
-           local k=(zoom+math.sqrt(disc))/(1+r)
-           local forward=math.sqrt((k-zoom)^2+(k*v)^2)
-           if k<=zoom or forward<d*.05 then return end
-           return {k=k,s=-k*v/forward,c=(k-zoom)/forward,u=u,v=v,f=f,w=w,h=h}
-          end
-          local function lift(g,rise)
-           local depth=g.k+rise*g.s
-           if depth<g.k*.45 then return end
-           local x=g.w*.5+g.f*g.u*g.k/depth
-           local y=g.h*.5+g.f*(g.v*g.k+rise*g.c)/depth
-           if x>0 and x<g.w and y>0 and y<g.h then return x,y end
-          end
-          local function corrected(t,x,y)
-           if not t.autoZ then return end
-           if (IsSwimming and IsSwimming()) or (UnitOnTaxi and UnitOnTaxi("player")) then return end
-           local w,h=UIParent:GetWidth(),UIParent:GetHeight()
-           local read=(C_CVar and C_CVar.GetCVar) or GetCVar
-           local fov=read and tonumber((read("cameraFov"))) or 90
-           if fov==0 then fov=90 end
-           if t.d<=0 or t.d>700 then return end
-           local zoom=GetCameraZoom()
-           local g=geometry(t.d,x,y,w,h,zoom,fov)
-           local z=t.rise
-           local ax,ay
-           if z then
-            if t.d<1 then z=z*t.d end
-            if g then ax,ay=lift(g,z) end
-            -- A side view can make the inverse projection ambiguous.
-            -- Keep the correction relative to the live navigation anchor.
-            if ax then
-             local cache=t.lastProjection or {}
-                       cache.dx,cache.dy,cache.z,cache.range=ax-x,ay-y,z,zoom+t.d
-                       t.lastProjection=cache
-            elseif t.lastProjection and math.abs(t.lastProjection.z)>.001 then
-             local a=t.lastProjection
-             local scale=z/a.z*a.range/(zoom+t.d)
-             if scale>=0 and scale<=2 then
-              ax,ay=x+a.dx*scale,y+a.dy*scale
-              if ax<=0 or ax>=w or ay<=0 or ay>=h then ax,ay=nil,nil end
+          local function norm(s) return (s:lower():gsub("%s","")) end
+          local function member(sender)
+           if not str(sender) then return end
+           local match,unit
+           for i=1,GetNumSubgroupMembers() do
+            local u="party"..i
+            local a,b,r=UnitFullName(u)
+            if str(a) then
+             local full=a..(str(b) and (" "..b) or "")
+             local realm=str(r) and r or (GetNormalizedRealmName and GetNormalizedRealmName())
+             local n=GetUnitName(u,true)
+             if norm(sender)==norm(a) or norm(sender)==norm(a.."-"..(realm or "")) or norm(sender)==norm(full) or norm(sender)==norm(full.."-"..(realm or "")) or str(n) and norm(sender)==norm(n) then
+              if match then return end
+              match,unit=full,u
              end
             end
            end
-           return ax,ay
+           return match,unit
           end
-          
-          -- Kalimdor height references from Azeroth Atlas, HeightRefs (29435c47).
-          local sites={{"TaxiNode",559,5283.19,-3306.7,1658.93},{"TaxiNode",49,7458.45,-2487.21,462.33},{"AreaPOI",1247,7961.75,-2491.77,487.883}}
-          local scan
-          local function restoreZ()
-           local a=scan
-           scan=nil
-           if not a then return end
-           local k,id=S.GetSuperTrackedMapPin()
-           if k==a.k and id==a.r[2] then
-            if matches(M.GetUserWaypoint(),a.t) then S.SetSuperTrackedUserWaypoint(true)
-            else S.ClearSuperTrackedMapPin() end
-           end
+          T.ekoMember=member
+          local function corpse(id)
+           return str(id) and id:match("^Creature%-%d+%-%d+%-%d+%-%d+%-%d+%-[%x]+$")
           end
-          local function interruptZ()
-           pcall(restoreZ)
-           herb=nil;bearing=nil;hud:Hide();pcall(release)
-           print("Tiger Gang · Guía 3D interrumpida. Revisa el seguimiento de mapa.")
+          -- Chat history is independent of arrow visibility and manual dismissal.
+          local prior={}
+          local function mark(id,x,y,ttl)
+           local now=GetTime()
+           for k,r in pairs(prior) do if r.expires<=now then prior[k]=nil end end
+           prior[id]={x=x,y=y,expires=now+ttl}
           end
-          local function playerZ()
-           local _,_,z=UnitPosition("player")
-           if issecretvalue and issecretvalue(z) then return end
-           if type(z)=="number" and z>580 and z<900 then return z end
-          end
-          local function rememberHeight(t,z)
-           local ok,raw=pcall(playerZ)
-           t.originZ=ok and raw and math.abs(raw-z)<3 and raw or nil
-           t.anchorX,t.anchorY=t.dx,t.dy
-          end
-          local function combatRise(t)
-           local ok,z=pcall(playerZ)
-           if ok and z and not t.goal then return t.targetZ-z end
-           if ok and z and t.originZ and t.goal then
-            return t.goal+t.originZ-z
-           end
-           local a=t.previous
-           if not a then return t.goal end
-           local sx,sy=(t.x-a[1])*t.w,(t.y-a[2])*t.h
-           local len=sx*sx+sy*sy
-           if len<1 then return t.goal end
-           local function fraction(x,y)
-            return math.max(0,math.min(1,(sx*x+sy*y)/len))
-           end
-           local u=fraction(t.dx,t.dy)
-           local grade=t.targetZ-a[3]
-           if not t.anchorX or not t.goal then return grade*u end
-           local start=fraction(t.anchorX,t.anchorY)
-           if start>.0001 and u<=start then return t.goal*u/start end
-           return t.goal+grade*(u-start)
-          end
-          local function measureZ(t,now,dt)
-           if t~=owned or not matches(M.GetUserWaypoint(),t) then
-            if scan or t.started then interruptZ();return true end
+          local function repeated(ids,x,y)
+           local now=GetTime()
+           local function near(unknownOnly)
+            if not x then return false end
+            for k,r in pairs(prior) do
+             if r.expires>now and r.x and (not unknownOnly or not corpse(k))
+                and (x-r.x)^2+(y-r.y)^2<=25 then return true end
+            end
             return false
            end
-           if not scan and not S.IsSuperTrackingUserWaypoint() then
-            if t.started and now>(t.recover or 0) then interruptZ();return true end
-            if t.started then return true end
-            return false
-           end
-           if UnitIsDeadOrGhost("player") or t.d>300 or not live(t) then
-            if scan then restoreZ() end
-            frame:Hide();return true
-           end
-           if t.goal then t.rise=t.rise+(t.goal-t.rise)*(1-math.exp(-dt*12)) end
-           if not scan and now<(t.nextMeasure or 0) then return now<(t.recover or 0) end
-           local x,y=UnitPosition("player")
-           if not x or not y then error("position") end
-           local a=scan
-           if not a then
-            a={t=t,i=0,values={},at=now}
-            scan=a;t.started=true
-           else
-            local k,id=S.GetSuperTrackedMapPin()
-            if k~=a.k or id~=a.r[2] then interruptZ();return true end
-            local r=a.r
-            local d=V.GetDistance()
-            if type(d)=="number" and not (issecretvalue and issecretvalue(d)) and d>0 and now-a.at<.5 then
-             -- Distance belongs to the position when the previous frame selected the reference.
-             local h2=d*d-(a.x-r[3])^2-(a.y-r[4])^2
-             if h2>0 then
-              local z=r[5]+(r[5]>1000 and -1 or 1)*math.sqrt(h2)
-              if z>580 and z<900 then table.insert(a.values,z) end
-             end
+           if not next(ids) then return near(false) end
+           for id in pairs(ids) do
+            local r=prior[id]
+            if not r or r.expires<=now then
+             -- Do not hide a new source in a mixed area-loot window.
+             return next(ids,next(ids))==nil and near(true)
             end
            end
-           if a.i==#sites then
-            restoreZ()
-            local v=a.values
-            table.sort(v)
-            local z
-            if #v==3 and v[3]-v[1]<=2 then z=(v[1]+v[2]+v[3])/3
-            elseif #v>=2 then
-             local i=(#v==3 and v[3]-v[2]<v[2]-v[1]) and 2 or 1
-             if v[i+1]-v[i]<=1.5 then z=(v[i]+v[i+1])*.5 end
-            end
-            if z then
-             t.goal=t.targetZ-z
-             rememberHeight(t,z)
-             if not t.fix or now-t.fix>1.5 then t.rise=t.goal end
-             t.fix=now;t.warned=false
-            elseif not t.warned and (not t.fix or now-t.fix>1.5) then
-             print("Tiger Gang · Sin altura fiable. Párate un momento.");t.warned=true
-            end
-            t.recover=now+.04
-            t.nextMeasure=now+((GetUnitSpeed("player")>0 or IsFalling()) and .32 or 1)
-            return true
-           end
-           a.i=a.i+1;a.r=sites[a.i]
-           a.x,a.y=x,y;a.k=Enum.SuperTrackingMapPinType[a.r[1]]
-           S.SetSuperTrackedMapPin(a.k,a.r[2])
            return true
           end
-          
-          local function drawBeam(t,held)
-           if t.autoZ and not held and (not t.fix or (GetTime()-t.fix>1.5 and GetTime()>(t.grace or 0))) then frame:Hide();return end
-           local nav=V.GetFrame()
-           if not nav or (V.WasClampedToScreen and V.WasClampedToScreen()) then frame:Hide() return end
-           local x,y=nav:GetCenter()
-           if not x or not y or (x==0 and y==0) then frame:Hide() return end
-           local scale=nav:GetEffectiveScale()/UIParent:GetEffectiveScale()
-           x,y=x*scale,y*scale
-           local ok,ax,ay=pcall(corrected,t,x,y)
-           if ok and ax and ay then x,y=ax,ay elseif t.autoZ then frame:Hide();return end
-           frame:ClearAllPoints()
-           frame:SetPoint("CENTER",UIParent,"BOTTOMLEFT",x,y)
-           tag:ClearAllPoints()
-           if UIParent:GetHeight()-y<238 then tag:SetPoint("TOP",frame,"CENTER",0,-16)
-           else tag:SetPoint("BOTTOM",frame,"CENTER",0,190) end
-           frame:Show()
+          local points,seen={},{}
+          local loot,seq,target,bearing,angle,heading=nil,0
+          local function clear()
+           prior={}
+           points,seen,loot,target,bearing,angle,heading={},{},nil,nil,nil,nil,nil
+           f:Hide()
           end
-          -- Do not cycle through reference pins during combat. Reproject the last
-          -- reliable world height each frame, never a frozen screen coordinate.
-          local tick
-          local function combatBeam(t,now)
-           if not t.held then
-            t.held=true
-            if scan then
-             local saved=scan
-             if not pcall(restoreZ) then scan=saved end
-             t.readyAt=now+.04
-            end
-            t.lastProjection=nil
-           end
-           if t~=owned or t~=active or not matches(M.GetUserWaypoint(),t) or not S.IsSuperTrackingUserWaypoint() then
-            frame:Hide()
-            if now>=(t.tryCombat or 0) then
-             t.tryCombat=now+.25
-             t.readyAt=now+.06
-             tick(true)
-            end
-            return
-           end
-           if t.d>300 or UnitIsDeadOrGhost("player") or not live(t) then
-            frame:Hide();return
-           end
-           if now<(t.readyAt or 0) then return end
-           local rise=combatRise(t)
-           t.rise=rise or 0
-           yards:SetText(math.floor(t.d+.5).." yd")
-           drawBeam(t,true)
-          end
-          local function resumeZ(t,now)
-           if scan then pcall(restoreZ) end
-           t.held=nil;t.lastProjection=nil;t.nextMeasure=0;t.grace=now+.8;t.recover=now+.12
-          end
-          function tick(bindOnly)
-           guide:Hide()
-           local t=live(herb) and herb
-           if not t or (not bearing and t.d>100) or M.GetBestMapForUnit("player")~=t.id then release() return end
-           if t.title=="Rivern Frostwind" then delivery(t);return end
-           if active~=t then release() end
-           local p=M.GetUserWaypoint()
-           if owned and not matches(p,owned) then owned=nil frame:Hide() end
-           if not owned then
-            if p or (M.CanSetUserWaypointOnMap and not M.CanSetUserWaypointOnMap(t.id)) then return end
-            if t.placed and GetTime()-t.placed<1 then return end
-            t.placed=GetTime()
-            M.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(t.id,t.x,t.y))
-            if not matches(M.GetUserWaypoint(),t) then return end
-            active,owned=t,t
-            t.nextTry=0
-            name:SetText(t.title)
-            tag:SetWidth(math.max(132,(name:GetStringWidth() or 0)+28))
-           end
-           if owned~=t then frame:Hide() return end
-           if not S.IsSuperTrackingUserWaypoint() then
-            frame:Hide()
-            if GetTime()>=t.nextTry then
-             t.nextTry=GetTime()+.4
-             S.SetSuperTrackedUserWaypoint(true)
-            end
-            return
-           end
-           yards:SetText(math.floor(t.d+.5).." yd")
-           if not bindOnly then return drawBeam(t) end
-          end
-          local driver=CreateFrame("Frame")
-          local function database()
-           RASPUITigerQuestStarts=RASPUITigerQuestStarts or {}
-           return RASPUITigerQuestStarts
-          end
-          local function visibility()
-           local db=database()
-           tag:SetShown(not db.hideSigns)
-           if db.hideSigns then guide:Hide() end
-           for _,tex in ipairs(beams) do tex:SetShown(not db.hideRay) end
-          end
-          local function refreshArrow()
-           local facing=bearing and herb and GetPlayerFacing()
-           if facing then arrow:SetRotation(bearing-facing);hud:Show() else hud:Hide() end
-          end
-          local elapsed=0
-          driver:SetScript("OnUpdate",function(_,dt)
+          local function nearby(x,y,p) return (x-p.x)^2+(y-p.y)^2<=64 end
+          local function key(id,name) return corpse(id) and id or name..":"..id end
+          local function remember(k)
            local now=GetTime()
-           if not driver.checkAt or now>=driver.checkAt then
-            driver.checkAt=now+(InCombatLockdown() and .035 or .12)
-            local oldBearing=bearing
-            local ok,value=pcall(detect)
-            if ok then herb=value
-            elseif InCombatLockdown() and live(herb) then bearing=oldBearing
-            else herb=nil;bearing=nil end
-           end
-           if not pcall(refreshArrow) then hud:Hide() end
-           if scan and herb~=scan.t then pcall(restoreZ) end
-           if herb and herb.autoZ then
-            if InCombatLockdown() then
-             if not pcall(combatBeam,herb,now) then frame:Hide() end
-             return
-            end
-            if herb.held then resumeZ(herb,now) end
-            local good,skip=pcall(measureZ,herb,now,dt)
-            if not good then interruptZ();return end
-            if skip then return end
-           end
-           if not herb and not owned then frame:Hide();guide:Hide();return end
-           elapsed=elapsed+dt
-           if elapsed>=.035 then
-            elapsed=0
-            if not pcall(tick) then frame:Hide() end
-           elseif herb and herb==owned and herb==active and herb.title~="Rivern Frostwind" then
-            local valid,tracking=pcall(S.IsSuperTrackingUserWaypoint)
-            if not valid or not tracking or not pcall(drawBeam,herb) then frame:Hide() end
-           end
-          end)
-          driver:RegisterEvent("PLAYER_REGEN_ENABLED")
-          driver:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-          driver:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-          driver:RegisterEvent("PLAYER_LOGOUT")
-          driver:RegisterEvent("PLAYER_LEAVING_WORLD")
-          for _,e in ipairs({"QUEST_ACCEPTED","QUEST_REMOVED","QUEST_TURNED_IN","QUEST_LOG_UPDATE","PLAYER_ENTERING_WORLD"}) do driver:RegisterEvent(e) end
-          driver:SetScript("OnEvent",function(_,event,q,second)
-           if event=="PLAYER_ENTERING_WORLD" then visibility() end
-           if scan and (event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" or event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then pcall(restoreZ) end
-           if event=="NAME_PLATE_UNIT_ADDED" then
-            local ok,found=pcall(rivern,q)
-            if ok and found then unit=q;scanAt=0 end
-            return
-           elseif event=="NAME_PLATE_UNIT_REMOVED" then
-            if unit==q then unit=nil;scanAt=0 end
-            return
-           end
-           driver.checkAt=0
-           if event=="PLAYER_REGEN_ENABLED" then
-            retryClear=0
-            if herb then herb.placed=nil;herb.nextTry=0 end
-           end
-           if event=="PLAYER_LOGOUT" or event=="PLAYER_LEAVING_WORLD" then
-            prior=nil;herb=nil;bearing=nil;hud:Hide();guide:Hide();pcall(release)
-           elseif (q==5201 or second==5201) and (event=="QUEST_ACCEPTED" or event=="QUEST_REMOVED" or event=="QUEST_TURNED_IN") then
-            reset();herb=nil;pcall(release)
-           end
-          end)
-          local function panel(f)
-           local function title(s,y)
-            local t=f:CreateFontString(nil,"OVERLAY","GameFontNormal")
-            t:SetPoint("TOPLEFT",18,y);t:SetText(s)
-           end
-           title("Tiger Gang   ·   Camino de Rivern",-15)
-           local checks={}
-           local function check(key,s,y)
-            local c=CreateFrame("CheckButton",nil,f,"UICheckButtonTemplate")
-            c:SetPoint("TOPLEFT",14,y)
-            local t=c:CreateFontString(nil,"OVERLAY","GameFontHighlight")
-            t:SetPoint("LEFT",c,"RIGHT",3,0);t:SetText(s)
-            checks[key]=c
-            c:SetScript("OnClick",function(self) database()[key]=self:GetChecked() and true or false;visibility() end)
-           end
-           check("hideSigns","Ocultar carteles flotantes",-42)
-           check("hideRay","Ocultar haz y anillo",-76)
-           local function refresh()
-            local db=database()
-            for k,c in pairs(checks) do c:SetChecked(db[k]) end
-            visibility()
-           end
-           f:SetScript("OnShow",refresh)
+           for id,untilTime in pairs(seen) do if untilTime<=now then seen[id]=nil end end
+           if seen[k] then return false end
+           seen[k]=now+300
+           return true
           end
-          if Settings and Settings.RegisterCanvasLayoutCategory then
-           pcall(function()
-            local f=CreateFrame("Frame");f:Hide();panel(f)
-            Settings.RegisterAddOnCategory(Settings.RegisterCanvasLayoutCategory(f,"Tiger Gang · Rivern"))
+          -- Pair loot chat with the fixed position report, in either delivery order.
+          local own,reports={},{}
+          local function prune(list,now)
+           for i=#list,1,-1 do if list[i].untilTime<=now then table.remove(list,i) end end
+          end
+          local function history()
+           if type(RASPUITigerGangQuestStarts)~="table" then RASPUITigerGangQuestStarts={} end
+           local db=RASPUITigerGangQuestStarts
+           if type(db.ekoLoot)~="table" then db.ekoLoot={} end
+           return db.ekoLoot
+          end
+          local function rememberOwn(ids,x,y)
+           local now,server=GetTime(),GetServerTime()
+           prune(own,now)
+           local cache=history()
+           for i=#cache,1,-1 do
+            local entry=cache[i]
+            if type(entry)~="table" or type(entry.ids)~="table" or type(entry.expires)~="number"
+              or entry.expires<=server or entry.expires>server+300 then table.remove(cache,i) end
+           end
+           if ids then
+            local saved={}
+            for id in pairs(ids) do if corpse(id) then saved[id]=true end end
+            cache[#cache+1]={ids=saved,x=x,y=y,expires=server+300}
+            if #cache>120 then table.remove(cache,1) end
+           end
+           own={}
+           for _,p in ipairs(cache) do
+            own[#own+1]={ids=p.ids,x=p.x,y=p.y,untilTime=now+p.expires-server}
+           end
+          end
+          local function mine(id,x,y)
+           prune(own,GetTime())
+           local near=false
+           for _,p in ipairs(own) do
+            if corpse(id) and next(p.ids) then
+             if p.ids[id] then return true end
+            elseif x and p.x and p.untilTime-GetTime()>180 and (x-p.x)^2+(y-p.y)^2<=100 then near=true end
+           end
+           return near
+          end
+          local function discardOwned()
+           for k,p in pairs(points) do
+            if mine(k,p.x,p.y) then points[k]=nil end
+           end
+           if not next(points) then target=nil;bearing=nil;f:Hide() end
+          end
+          local function record(unit,id,x,y)
+           local now=GetTime()
+           prune(reports,now)
+           if #reports>=40 then table.remove(reports,1) end
+           reports[#reports+1]={unit=unit,id=id,x=x,y=y,untilTime=now+5}
+          end
+          local serial=0
+          local function estimate(unit,x,y)
+           if not cfg.ekoArrow or not x or mine(nil,x,y) then return end
+           local count=0
+           for _,p in pairs(points) do
+            if nearby(x,y,p) then return end
+            count=count+1
+           end
+           if count>=40 then return end
+           local name=GetUnitName(unit,true)
+           if not str(name) then return end
+           serial=serial+1
+           points["estimate"..serial]={x=x,y=y,unit=unit,at=GetTime(),name=className(unit,name),expires=GetTime()+120}
+           f:Show()
+          end
+          function T.ekoPartyIcon(unit,display)
+           if not inParty() then display() return end
+           local who=UnitGUID(unit)
+           local x,y=world(here(unit))
+           local queue=points
+           local function resolve()
+            prune(reports,GetTime())
+            for i,r in ipairs(reports) do
+             if r.unit==unit then
+              table.remove(reports,i)
+              if not mine(r.id,r.x,r.y) then display() end
+              return true
+             end
+            end
+           end
+           if resolve() then return end
+           local guess={}
+           if x then mark(guess,x,y,45) end
+           C_Timer.After(.55,function()
+            local current=UnitGUID(unit)
+            if queue~=points or not clean(who) or not clean(current) or current~=who or not inParty() then return end
+            if resolve() then prior[guess]=nil return end
+            if not mine(nil,x,y) then display() estimate(unit,x,y) end
            end)
           end
-          BEAM
-          cp TurnIn.lua RASPUI_TigerGang/
+          local function receive(pre,msg,channel,sender)
+           if not str(pre) or pre~=prefix or not str(channel) or channel~="PARTY" or not str(msg) or #msg>200 then return end
+           local stamp,m,x,y,id=msg:match("^D|(%d+)|(%d+)|(%d+)|(%d+)|([%w%-]+)$")
+           if not stamp or tonumber(m)~=map or not (corpse(id) or id:match("^U%-%d+%-%d+$")) then return end
+           local age=GetServerTime()-tonumber(stamp)
+           x,y=tonumber(x)/1e6,tonumber(y)/1e6
+           if age < -2 or age>=120 or x<=0 or x>=1 or y<=0 or y>=1 then return end
+           local who,unit=member(sender)
+           if not who then return end
+           local k=key(id,who)
+           local a,b=world(x,y)
+           mark(k,a,b,120-math.max(0,age))
+           if age<=5 then
+            record(unit,id,a,b)
+            if a then
+             for ref,p in pairs(points) do
+              if p.unit==unit and p.at and GetTime()-p.at<5 and (nearby(a,b,p) or mine(id,a,b)) then points[ref]=nil break end
+             end
+            end
+           end
+           if mine(id,a,b) then discardOwned();return end
+           if not cfg.ekoArrow or not a or not remember(k) then return end
+           local count=0
+           for other,p in pairs(points) do
+            if not (corpse(k) and corpse(other)) and nearby(a,b,p) then return end
+            count=count+1
+           end
+           if count>=40 then return end
+           points[k]={x=a,y=b,name=className(unit,who),expires=GetTime()+120-math.max(0,age)}
+           f:Show()
+          end
+          local function capture()
+           if not loot or loot.closed then
+            seq=seq+1
+            local x,y=here()
+            loot={x=x,y=y,ids={},at=GetTime()}
+           end
+           local n=GetNumLootItems()
+           if not num(n) then return end
+           for i=1,math.min(100,n) do
+            local link=GetLootSlotLink(i)
+            if str(link) and link:match("item:(%d+):")=="12431" and GetLootSourceInfo then
+             local ok,src=pcall(function() return {GetLootSourceInfo(i)} end)
+             if not ok then src={} end
+             for j=1,#src,2 do if corpse(src[j]) then loot.ids[src[j]]=true end end
+            end
+           end
+          end
+          function T.reportEko()
+           if not (T.inWinter() or inParty()) then return end
+           if not loot or GetTime()-loot.at>120 or (loot.closed and GetTime()-loot.closed>3) then
+            local a,b=world(here())
+            if a then rememberOwn({},a,b);discardOwned() end
+            return repeated({},a,b)
+           end
+           if loot.sent then return true end
+           loot.sent=true
+           local a,b=world(loot.x,loot.y)
+           local ids={}
+           for id in pairs(loot.ids) do ids[id]=true end
+           rememberOwn(ids,a,b)
+           local duplicate=repeated(ids,a,b)
+           for id in pairs(ids) do mark(id,a,b,120) end
+           if not inParty() or not cfg.ekoArrow or not loot.x then discardOwned();return duplicate end
+           local known={}
+           for k,p in pairs(points) do
+            if loot.ids[k] then points[k]=nil known[k]=true
+            elseif mine(k,p.x,p.y) then points[k]=nil known.near=true end
+           end
+           discardOwned()
+           local stamp=GetServerTime()
+           if not next(loot.ids) then loot.ids["U-"..stamp.."-"..seq]=true end
+           local n=0
+           for id in pairs(loot.ids) do
+            if remember(key(id,"player")) and not known[id] and not known.near and n<10 then
+             local msg=string.format("D|%d|%d|%d|%d|%s",stamp,map,math.floor(loot.x*1e6),math.floor(loot.y*1e6),id)
+             C_ChatInfo.SendAddonMessage(prefix,msg,"PARTY")
+             n=n+1
+            end
+           end
+           return duplicate
+          end
+          local function refresh()
+           if not eligible() then clear() return end
+           local x,y=world(here())
+           local best,dist
+           local pending=0
+           for k,p in pairs(points) do
+            local d=x and math.sqrt((p.x-x)^2+(p.y-y)^2)
+            if GetTime()>=p.expires or d and d<=5 then points[k]=nil
+            else
+             pending=pending+1
+             if d and (not dist or d<dist) then best,dist=k,d end
+            end
+           end
+           if not next(points) then f:Hide() end
+           if best~=target then angle,heading=nil,nil end
+           target=best
+           if not best then bearing=nil arrow:Hide() label:SetText("") return end
+           local p=points[best]
+           bearing=(math.atan2 or math.atan)(p.y-y,p.x-x)
+           local extra=pending>1 and ("  +"..(pending-1)) or ""
+           label:SetText(("E'ko · %s%d yd%s\n%s"):format(p.at and "~" or "",math.floor(dist+.5),extra,p.name))
+          end
+          local function smooth(v,w,dt,t)
+           if not v then return w end
+           return v+((w-v+math.pi)%(2*math.pi)-math.pi)*(1-math.exp(-dt/t))
+          end
+          local elapsed=1
+          f:SetScript("OnUpdate",function(_,dt)
+           elapsed=elapsed+dt
+           if elapsed>=.1 then elapsed=0 refresh() end
+           if not bearing then return end
+           local facing=GetPlayerFacing()
+           if not num(facing) then arrow:Hide() return end
+           heading=smooth(heading,facing,dt,.018)
+           angle=smooth(angle,bearing,dt,.055)
+           arrow:SetRotation(angle-heading)
+           arrow:Show()
+          end)
+          f:SetScript("OnClick",function() if target then points[target]=nil refresh() end end)
+          for _,e in ipairs({"LOOT_READY","LOOT_OPENED","LOOT_CLOSED","CHAT_MSG_ADDON","GROUP_ROSTER_UPDATE","ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD"}) do events:RegisterEvent(e) end
+          events:SetScript("OnEvent",function(_,e,...)
+           if e=="CHAT_MSG_ADDON" then
+            local pre=...
+            if str(pre) and pre==prefix and inParty() then receive(...) end
+           elseif e=="GROUP_ROSTER_UPDATE" then
+            if not IsInGroup() or IsInRaid() then reports={} clear() end
+           elseif e=="ZONE_CHANGED_NEW_AREA" or e=="PLAYER_ENTERING_WORLD" then
+            reports={}
+            rememberOwn()
+            clear()
+           elseif e=="LOOT_CLOSED" then if loot then loot.closed=GetTime() end
+           elseif inParty() or T.inWinter() then capture() end
+          end)
+          EKO
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          d=Path("RASPUI_TigerGang")
+          (d/"Chief.lua").unlink()
+          p=d/"RASPUI_TigerGang.toc"
+          s=p.read_text()
+          s=re.sub(r'(?m)^(## Notes[^:]*: ).*',r"\1Rivern Frostwind · Ready · E'ko · Winterfall Intrusion",s)
+          s=s.replace("RASPUITigerGangChiefEnd, RASPUITigerGangChiefOptions, ","").replace("Chief.lua\n","")
+          p.write_text(s)
+          p=d/"Options.lua"
+          s=p.read_text()
+          s=s[:s.index('    local o=T.chiefOptions()')]+s[s.index('    toggle(24,677,'):]
+          s=s.replace('600,776','600,586').replace(',677,',',487,').replace(',712,',',522,').replace(',728,',',538,')
+          s=s.replace('        T.resetChief()\n','').replace('if source then T.chiefRefresh() elseif changed','if changed').replace('            if source then T.chiefRefresh() end\n','')
+          s=s.replace(',source)\n        local cfg=source or cfg',')')
+          p.write_text(s)
+          p=d/"TurnIn.lua"
+          p.write_text(p.read_text().replace('RASPUITigerQuestStarts','RASPUITigerGangQuestStarts'))
+          p=Path("RASPUI/Edit.lua")
+          s=p.read_text().replace('(only=="RASPUIChiefAlert" and "High Chief Winterfall" or only)','only')
+          s=re.sub('(?m)^S.editTigerChief=.*\n','',s)
+          p.write_text(s)
+          for p in Path("RASPUI/Languages").glob("*.lua"):
+           s=p.read_text()
+           s=re.sub(r'(?m)^ *\["(?:High Chief Winterfall · Ya podría salir|Probar élite)"\].*\n','',s)
+           p.write_text(s)
+          PY
+          test ! -f RASPUI_TigerGang/Chief.lua
           test -f RASPUI_TigerGang/tmb_arrow.tga
           grep -F 'TurnIn.lua' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.28/' RASPUI_TigerGang/RASPUI_TigerGang.toc
-          sed -i 's/^## Version:.*/## Version: 2.0.28/' RASPUI/RASPUI.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.29/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          sed -i 's/^## Version:.*/## Version: 2.0.29/' RASPUI/RASPUI.toc
           for n in RASPUI RASPUI_TigerGang; do
-           grep -F '## Version: 2.0.28' "$n/$n.toc"
+           grep -F '## Version: 2.0.29' "$n/$n.toc"
            zip -qr "$n.zip" "$n"
            unzip -tq "$n.zip"
           done
@@ -730,7 +418,7 @@ jobs:
            for(let i=0;i<8;i++){
            const c=(await rel.check()).addon
            console.log(c.pieces.RASPUI.version,c.pieces.RASPUI_TigerGang.version)
-           if(c.pieces.RASPUI_TigerGang.version==='v2.0.28'&&c.pieces.RASPUI.version==='v2.0.28'){
+           if(c.pieces.RASPUI_TigerGang.version==='v2.0.29'&&c.pieces.RASPUI.version==='v2.0.29'){
            await rel.autoUpdate(c,dir,console.log)
            assert.deepStrictEqual(await rel.autoUpdate(c,dir,console.log),{})
            console.log("PASS Updater")
@@ -741,8 +429,8 @@ jobs:
            throw Error('catalog')
           })().catch(e=>{console.error(e);process.exitCode=1})
           EOF
-          gh release create addon-v2.0.28 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.28" --notes "Tiger Gang · Avance de ruta en combate y recuperación de la guía 3D cuando el mapa admite seguimiento. Evita volver al punto inicial al recargar en la zona del campamento."
-          gh release download addon-v2.0.28 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
+          gh release create addon-v2.0.29 RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI Tiger Gang 2.0.29" --notes "Tiger Gang · Eliminado High Chief Winterfall, incluidos avisos y configuración. La flecha recuerda los E’ko saqueados tras recargar y distingue cadáveres por identificador cuando está disponible. Corregida la persistencia de la guía de Rivern."
+          gh release download addon-v2.0.29 -p RASPUI.zip -p RASPUI_TigerGang.zip -D verified
           for n in RASPUI RASPUI_TigerGang;do cmp "$n.zip" "verified/$n.zip";done
           echo "PASS public ZIPs"
           node check.cjs || { sleep 12; node check.cjs; }
