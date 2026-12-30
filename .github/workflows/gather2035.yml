@@ -24,7 +24,13 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          echo 'c51fc7914088182ce538fc633f4e838a0e100ffefa55f16a2e92aab930513454  src/RASPUI.zip' | sha256sum -c
+          test "$tag" = addon-v2.0.34
+          for n in RASPUI RASPUI_Gather; do
+            v=2.0.34
+            if [ "$n" = RASPUI_Gather ]; then v=2.0.12; fi
+            digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
+            echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
+          done
       - name: Actualizar los puntos del minimapa y verificar los ZIP
         run: |
           set -eu
