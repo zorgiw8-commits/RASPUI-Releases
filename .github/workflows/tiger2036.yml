@@ -1,4 +1,4 @@
-name: TigerGang 2.0.42 rondas y detalle por jugador
+name: TigerGang 2.0.43 reloj activo de ronda
 on:
   push:
     branches: [main]
@@ -24,10 +24,10 @@ jobs:
             echo "$n $tag"
             gh release download "$tag" -p "$n.zip" -D src
           done
-          test "$tag" = addon-v2.0.41
+          test "$tag" = addon-v2.0.42
           for n in RASPUI RASPUI_TigerGang; do
-            v=2.0.41
-            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.41; fi
+            v=2.0.42
+            if [ "$n" = RASPUI_TigerGang ]; then v=2.0.42; fi
             digest=$(gh api "repos/$GH_REPO/releases/tags/addon-v$v" --jq ".assets[] | select(.name==\"$n.zip\") | .digest")
             echo "${digest#sha256:}  src/$n.zip" | sha256sum -c
           done
@@ -44,153 +44,26 @@ jobs:
                   before={k:z.read(k) for k in z.namelist()}
               after=before.copy()
               toc=mod+'/'+mod+'.toc'
-              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.42',before[toc])
+              after[toc],n=re.subn(rb'(?m)^## Version:[^\r\n]+',b'## Version: 2.0.43',before[toc])
               assert n==1
               if mod=='RASPUI_TigerGang':
-                  k=mod+'/Progress.lua'
-                  s=before[k].decode()
-                  def change(a,b):
-                      global s
-                      assert s.count(a)==1,a
-                      s=s.replace(a,b)
-                  change('local cols={}',r"""local cols={}
-                  local buttons,selected={},nil
-                  local function clearButtons()
-                      for _,button in ipairs(buttons) do button:Hide() end
-                  end
-                  local function bind(i,y,r)
-                      local button=buttons[i]
-                      if not button then
-                          button=CreateFrame("Button",nil,frame)
-                          buttons[i]=button
-                          button:SetSize(204,21)
-                          button:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-                          button:SetScript("OnClick",function(self)
-                              selected=selected~=self.key and self.key or nil
-                          end)
-                      end
-                      button.key=r[1]
-                      button:ClearAllPoints()
-                      button:SetPoint("TOPLEFT",frame,"TOPLEFT",3,-y)
-                      button:Show()
-                      if selected==r[1] then button:LockHighlight();return true end
-                      button:UnlockHighlight()
-                  end""")
-                  change('local function hideGrid()', 'local function hideGrid() clearButtons();selected=nil')
-                  change('for _,r in ipairs(list) do',"""clearButtons()
-                      local chosen
-                      for i,r in ipairs(list) do
-                          if bind(i,y,r) then chosen=r end""")
-                  change('for _,v in ipairs(extra) do cell',"""if chosen then
-                          local msg=chosen[4] or (tr("Chamanes ","Shamans ")..digit(chosen[2]).."   "..tr("Ursas ","Ursas ")..digit(chosen[3]))
-                          cell(4,y,200,msg)
-                          y=y+22
-                      else selected=nil end
-                      for _,v in ipairs(extra) do cell""")
-                  change('item[4]="-"','item[4]="|cff999999-|r"')
-                  change('tr("Sin misión","Not on quest")','"|cff999999-|r"')
-                  change('.."    "..timer..extra','..extra')
-                  after[k]=s.encode()
-                  stats=re.search(r'local stats=(RASPU\w+QuestStarts)',s).group(1)
-                  test=r"""local cfg={partyProgress=true,announceVillage=true,announceDone=true}
-                  local winter,group,raid,on,done,giants=true,false,false,true,false,false
-                  local T={cfg=cfg,inWinter=function()return winter end,say=function()error(RASPUIShared.tigerGang.progressError)end,className=function(_,n)return "|cffffff00"..n.."|r" end}
-                  RASPUIShared={tigerGang=T,locale="esES"}
-                  DBNAME={[5201]=900,best=80}
-                  function GetServerTime()return 1000 end
-                  GetTime=GetServerTime
-                  function IsInGroup()return group end
-                  function IsInRaid()return raid end
-                  function UnitName()return "Test" end
-                  local shown,txt=false,""
-                  local f=setmetatable({Hide=function()shown=false end,Show=function()shown=true end,IsShown=function()return shown end,SetText=function(_,s)txt=s end,GetStringHeight=function()return 40 end},{__index=function()return function()end end})
-                  local cells={}
-                  f.CreateFontString=function()
-                   local v=setmetatable({GetStringHeight=f.GetStringHeight,SetText=function(v,s)v.value=s;if v==cells[1] then txt=s end end,SetPoint=function(t,_,_,_,x,y)t.x=x;t.y=y end},{__index=function()return function()end end})
-                   cells[#cells+1]=v;return v
-                  end
-                  local buttons={}
-                  function CreateFrame(kind)
-                   if kind~="Button" then return f end
-                   local b=setmetatable({SetScript=function(t,k,v)t[k]=v end},getmetatable(f))
-                   buttons[#buttons+1]=b;return b
-                  end
-                  C_Timer={NewTicker=function(_,fn)T.run=fn end}
-                  C_QuestLog={IsOnQuest=function(id)if id==5201 then return on end return giants end,IsComplete=function()return done end,GetQuestObjectives=function()return {{text="Shaman 2/5"},{text="Ursa 4/5"}} end}
-                  local function loadPanel()
-                  """ .replace('DBNAME',stats)+s+"""
-                  end
-                  loadPanel()
-                  T.run();assert(shown and txt:find("|cffffffff2|r",1,true) and txt:find("|cffffae004|r",1,true)  and not txt:find("/5"))
-                  done=true;T.run();assert(txt:find("|cff55ff555|r",1,true))
-                  on=false;done=false;T.run();assert(txt:find("|cff999999-|r",1,true))
-                  group=true;T.run();assert(shown and txt:find("Progreso no disponible"))
-                  function GetNumSubgroupMembers()return 1 end
-                  function UnitGUID(u)return u end
-                  function UnitFullName(u)return u,"" end
-                  function UnitIsConnected()return true end
-                  cfg.announceDone=false;cfg.announceVillage=false
-                  Enum={TooltipDataLineType={QuestPlayer=1,QuestObjective=2}}
-                  C_TooltipInfo={GetQuestPartyProgress=function(q)
-                   if q~=5201 then return {lines={}} end
-                   local lines={}
-                   for _,u in ipairs({"player","party1"}) do
-                    table.insert(lines,{type=1,guid=u,leftText=u})
-                    table.insert(lines,{type=2,leftText="Winterfall Shaman",numFulfilled=3,numRequired=5})
-                    table.insert(lines,{type=2,leftText="Winterfall Ursa",numFulfilled=0,numRequired=5})
-                   end
-                   return {lines=lines}
-                  end}
-                  T.run()
-                  assert(cells[4].value=="|cffffff00player|r" and cells[7].value=="|cffffff00party1|r")
-                  assert(cells[2].x==cells[5].x and cells[3].x==cells[6].x)
-                  assert(cells[5].value=="|cffffff003|r" and cells[6].value=="|cffffffff0|r")
-                  for i=1,2 do
-                   buttons[i]:OnClick();T.run();assert(cells[10].value:find("Chamanes") and cells[10].value:find("Ursas"))
-                  end
-                  buttons[2]:OnClick()
-                  C_QuestLog.IsUnitOnQuest=function(u)return u=="player" end
-                  C_TooltipInfo.GetQuestPartyProgress=function()return {lines={}} end
-                  T.run();assert(cells[8].value=="|cff999999-|r" and cells[5].value:find("?",1,true))
-                  raid=true;T.run();assert(not shown)
-                  group=false;raid=false;T.run();assert(shown)
-                  winter=false;T.run();assert(not shown)
-                  winter=true;cfg.partyProgress=false;T.run();assert(not shown)
-                  print("PASS solo, group transition, raid, zone and toggle")
-                  """
-                  subprocess.run(['lua5.1','-'],input=test.encode(),check=True)
                   k=mod+'/Reputation.lua'
                   s=before[k].decode()
                   db=re.search(r'local starts=(RASPU\w+QuestStarts)',s).group(1)
-                  change('local baseline,savedN',r"""local baseline,savedN
-                  local function clock(d)
-                      if type(d)~="number" or d<0 then return "--:--" end
-                      d=math.floor(d)
-                      return ("%02d:%02d"):format(math.floor(d/60),d%60)
-                  end
-                  local function refreshTimes()
-                      local data=DBNAME or {}
-                      local start=data[5201]
-                      local current=type(start)=="number" and C_QuestLog.IsOnQuest(5201) and GetServerTime()-start
-                      duration:SetText(tr("Ronda ","Round ")..clock(current).."    "..tr("Récord ","Best ")..clock(data.best))
-                  end
-                  if C_Timer.NewTicker then C_Timer.NewTicker(1,refreshTimes) end""".replace("DBNAME",db))
-                  change("duration:SetText(recent)","refreshTimes()")
-                  change('r<8 and -58 or -24','r<8 and -42 or -24')
-                  a=s.index('        eta:SetText(tr("Hasta Exaltado')
-                  b=s.index('    duration:ClearAllPoints()',a)
-                  s=s[:a]+"""        eta:SetText(estimate(remaining).."  ·  "..all..tr(" mis."," quests")..(r<7 and ("  ·  "..ranks[r+1].." "..nextCount) or ""))
-                      end
-                  """+s[b:]
+                  old='local current=type(start)=="number" and C_QuestLog.IsOnQuest(5201) and GetServerTime()-start'
+                  assert s.count(old)==1
+                  s=s.replace(old,'''local active=(elapsed or 0)+(started and math.max(0,GetTime()-started) or 0)
+                      local current=type(start)=="number" and start>=0 and start<=active and C_QuestLog.IsOnQuest(5201) and active-start''')
                   after[k]=s.encode()
                   test=r"""C_QuestLog={IsOnQuest=function(id)return id==5201 end}
-                  C_Timer={After=function()end}
+                  local tick
+                  C_Timer={After=function()end,NewTicker=function(_,fn)tick=fn end}
                   local time=100
                   local rep=4000
                   local T={cfg={},inWinter=function()return true end,say=function()end}
                   RASPUIShared={tigerGang=T,locale="enUS"}
                   function GetTime()return time end
-                  GetServerTime=GetTime
+                  function GetServerTime() return 1798620000+time end
                   function UnitIsAFK()return false end
                   C_Reputation={GetFactionDataByID=function()return {currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep,reaction=5}end}
                   local labels={}
@@ -210,7 +83,9 @@ jobs:
                    for _,v in ipairs(labels)do if type(v.val)=="string" and v.val:find(query,1,true) then return true end end
                    for _,v in ipairs(labels)do print(v.val) end;error(query)
                   end
-                  run();f:OnEvent("PLAYER_ENTERING_WORLD");check("100");DBNAME={[5201]=0,best=80};f:OnEvent("QUEST_LOG_UPDATE");check("01:40");check("01:20")
+                  run();f:OnEvent("PLAYER_ENTERING_WORLD");check("100");DBNAME={[5201]=0,best=80};f:OnEvent("QUEST_LOG_UPDATE");check("Round 00:00");check("01:20")
+                  time=165;tick();check("Round 01:05")
+                  DBNAME[5201]=1798620000;tick();check("Round --:--");DBNAME[5201]=0
                   time=220;rep=4100;f:OnEvent("QUEST_TURNED_IN",5201);check("49");check("12 h 38 min")
                   labels={};run();f:OnEvent("PLAYER_ENTERING_WORLD");check("49");check("12 h 38 min")
                   print("PASS reputation estimates after reload")
@@ -228,7 +103,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          tag=addon-v2.0.42
-          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.42" --notes "Tiger Gang: tiempos de ronda y récord bajo reputación, detalle al pulsar una fila y guion gris sin misión. Núcleo solo versión."
+          tag=addon-v2.0.43
+          gh release create "$tag" RASPUI.zip RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "RASPUI TigerGang 2.0.43" --notes "Tiger Gang: Round usa el mismo tiempo activo que el récord y muestra minutos y segundos. Núcleo solo versión."
           gh release download "$tag" -p RASPUI.zip -p RASPUI_TigerGang.zip -D checked
           for n in RASPUI RASPUI_TigerGang; do cmp "$n.zip" "checked/$n.zip"; done
