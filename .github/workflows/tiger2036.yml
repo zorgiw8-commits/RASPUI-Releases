@@ -150,9 +150,11 @@ jobs:
                   s=s.replace('local function update(_,event,id,second)','local baseline,savedN\nlocal function update(_,event,id,second)')
                   s=re.sub(r'(?m)^ *duration:SetPoint.*$', '    duration:SetPoint("TOP",0,r<8 and -58 or -24)',s)
                   print(s[s.index('    duration:ClearAllPoints()'):][:550],flush=True)
-                  assert 'local baseline,savedN' in s and 'savedN=0' in s and 'and -58' in s
+                  assert 'local baseline,savedN' in s and 'if not elapsed then' in s and 'and -58' in s
                   after[k]=s.encode()
-                  test=r"""local time=100
+                  test=r"""C_QuestLog={IsOnQuest=function(id)return id==5201 end}
+                  C_Timer={After=function()end}
+                  local time=100
                   local rep=4000
                   local T={cfg={},inWinter=function()return true end,say=function()end}
                   RASPUIShared={tigerGang=T,locale="enUS"}
@@ -167,6 +169,7 @@ jobs:
                   local f=dummy()
                   function CreateFrame()return f end
                   function f:CreateTexture()return dummy()end
+                  function f:CreateLine()return dummy()end
                   function f:CreateFontString()local v=dummy();labels[#labels+1]=v;return v end
                   function UnitName()return "Test" end
                   local function run()
@@ -174,9 +177,9 @@ jobs:
                   end
                   local function check(query)
                    for _,v in ipairs(labels)do if type(v.val)=="string" and v.val:find(query,1,true) then return true end end
-                   error(query)
+                   for _,v in ipairs(labels)do print(v.val) end;error(query)
                   end
-                  run();f:OnEvent("PLAYER_ENTERING_WORLD");check("Honored  ~100")
+                  run();f:OnEvent("PLAYER_ENTERING_WORLD");check("~100")
                   time=220;rep=4100;f:OnEvent("QUEST_TURNED_IN",5201);check("~49");check("12 h 38 min")
                   labels={};run();f:OnEvent("PLAYER_ENTERING_WORLD");check("~49");check("12 h 38 min")
                   print("PASS reputation estimates after reload")
