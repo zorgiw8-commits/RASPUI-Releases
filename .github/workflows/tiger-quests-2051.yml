@@ -53,6 +53,7 @@ jobs:
           p.write_text(s.replace("## Version: 2.0.50","## Version: 2.0.51"))
           PY
           luac5.1 -p RASPUI_TigerGang/Reputation.lua
+          grep -nE 'C_Timer|locale|function tr\\(|GetLocale|\.tr\\b|local tr=' RASPUI_TigerGang/Reputation.lua || true
           cat > check.lua <<'LUA'
           local t,here,afk,rep,shift,quest=0,true,false,6200,false,true
           local frames,chat={},{}
@@ -71,6 +72,9 @@ jobs:
           C_Reputation={GetFactionDataByID=function() return {reaction=rep>=42000 and 8 or 5,currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep} end}
           local done=false
           C_QuestLog={IsOnQuest=function(id)return quest and id==5201 end,IsComplete=function(id)return done and id==5201 end}
+          function GetLocale()return arg[1] end
+          local function timer(_,callback) return {Cancel=function()end,callback=callback} end
+          C_Timer={After=timer,NewTimer=timer,NewTicker=timer}
           dofile("RASPUI_TigerGang/Reputation.lua")
           local f=frames[1]
           local function fire(e,id)f.scripts.OnEvent(f,e,id)end
