@@ -1,0 +1,759 @@
+name: RASPUI core 2.0.59 integrated settings
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/core-design-2059.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch pinned core and prepare UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.58 -p RASPUI.zip -D base
+          mkdir -p inventory
+          gh release download addon-v2.0.0-beta1.86 -p RASPUI_GPS.zip -D inventory
+          gh release download addon-v2.0.0-beta1.15 -p RASPUI_Pull.zip -D inventory
+          gh release download addon-v2.0.31 -p RASPUI_Fog.zip -D inventory
+          echo 'dbfa0b4a64177ad3c0858295a604a2bd1a064435ea634ecfa3e9b67134979dc1  inventory/RASPUI_Pull.zip' | sha256sum -c -
+          unzip -qo inventory/RASPUI_Pull.zip -d inventory
+          echo 'd848d84db5385c9746e5c40a19e2b58a681dcc9cdf97192addc00aee13a1d079  inventory/RASPUI_Fog.zip' | sha256sum -c -
+          unzip -qo inventory/RASPUI_Fog.zip -d inventory
+          echo '2031274ad2698e98277b024be440e421770e450fa3670b1baa521bb21df8883b  inventory/RASPUI_GPS.zip' | sha256sum -c -
+          unzip -qo inventory/RASPUI_GPS.zip -d inventory
+          unzip -qo base/RASPUI.zip
+          cp RASPUI/Hub.lua .
+          patch Hub.lua <<'PATCH'
+          --- Hub.lua
+          +++ Hub.lua
+          @@ -113,6 +113,9 @@
+            if id~="RASPUIHome" then button(f,w-125,12,76,L("Inicio"),function() f:Hide() S.home() end) end
+            button(f,w-43,12,29,"×",function() f:Hide() end)
+            f:SetScale(math.min(1,UIParent:GetWidth()/(w+20),UIParent:GetHeight()/(h+60)))
+          + if id=="RASPUITigerProgressOptions" or id=="RASPUITigerGangRadarSettings" then
+          +  f:HookScript("OnShow",function(p) if S.dockChild then S.dockChild(p) end end)
+          + end
+            f:Hide() S.windows[id]=title table.insert(UISpecialFrames,id)
+            return f
+           end
+          PATCH
+          cp RASPUI/Data.lua .
+          patch Data.lua <<'PATCH'
+          --- Data.lua
+          +++ Data.lua
+          @@ -241,7 +241,9 @@
+           T.on("PLAYER_REGEN_ENABLED",function() if tradeOpen then delayed() end end)
+           T.scan=recipes
+           local W=S.widgets
+          +S.optionsPages={}
+           function S.options(key,title,fields,refresh,after)
+          + S.optionsPages[key]={fields=fields,refresh=refresh}
+            local f
+            S.page(key,function(msg)
+             if after and after(msg) then return end
+          PATCH
+          cat > DesignPreview.lua <<'CODE'
+          local _,S=...
+          local unpack=unpack or table.unpack
+          if not S then return end
+          local mods={
+          {"TigerGang","Tiger Gang",{"Radar","Reputation","Party progress"}},
+          {"Gather","Gather",{"Map","Report"}},
+          {"Rutas","Routes",{"Arrow","Respawns"}},
+          {"GPS","GPS",{"Arrow","Waypoint"}},
+          {"Vuelos","Flights",{"Flight timer"}},
+          {"BiS","BiS",{"Equipment"}},
+          {"Mail","Mail",{"Inbox"}},
+          {"Alterac","Battlegrounds",{"Tactical map","Objectives"}},
+          {"Farm","Loot Tracker",{"Session"}},
+          {"Logs","Combat Logs",{"Recording"}},
+          {"Debuffs","Raid Tools",{"Debuffs","Markers","Pull","Roster","Auto Repair"}},
+          {"Trinkets","Trinkets",{"Trinkets"}},
+          {"Stats","Stats",{"Stats"}},
+          {"Pockets","Pick Pocket",{"Pick Pocket"}},
+          {"Journal","Journal",{"Dungeons","Raids"}},
+          {"Fog","Fog",{"Visibility"}},{"Crusader","Crusader",{"Alerts"}},}
+          local sections={{"RAID TOOLS",11,10,8},{"ADVENTURE",15,6,1,2,3,4,5},{"CHARACTER",9,7,12,13,14,16,17}}
+          local tabsByID={TigerGang={"Settings","Party radar"},Gather={"Report"},Rutas={"Routes","Mining","Herbalism"},GPS={"New waypoint","Active waypoint"},Alterac={"Match history"},Debuffs={"Debuffs","Personal","Markers","Fonts","Pull","Roster","Auto Repair"},Farm={"Ledger"}}
+          for _,m in ipairs(mods) do m[3]=tabsByID[m[1]] or m[3] end
+          local white,mint,gold,muted="f6f7fa","54e4d3","ffd181","a7b3bd"
+          local function rgb(s) return tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255 end
+          local events=CreateFrame("Frame")
+          local reload
+          local function init()
+           local f=CreateFrame("Frame","RASPUIDesignPreview",UIParent)
+           f:SetSize(1100,684) f:SetPoint("CENTER") f:SetFrameStrata("DIALOG") f:EnableMouse(true)
+          local function applyPanelScale()
+            local parent=UIParent:GetEffectiveScale()
+            local width,height=UIParent:GetWidth(),UIParent:GetHeight()
+            if not parent or parent<=0 or width<=0 or height<=0 then return end
+            local E=type(_G.ElvUI)=="table" and _G.ElvUI[1]
+            local root=type(E)=="table" and E.UIParent
+            local ref=parent
+            if root and type(root.GetEffectiveScale)=="function" then
+             local ok,v=pcall(root.GetEffectiveScale,root)
+             if ok and type(v)=="number" and v>0 and v<math.huge then ref=v end
+            end
+            local target=.85*math.min(ref/parent,width/1280,height/960)
+            if math.abs(f:GetScale()-target)>.00001 then f:SetScale(target) end
+           end
+           f:SetScript("OnShow",applyPanelScale)
+           local elapsed=0
+           f:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed>=.5 then elapsed=0 applyPanelScale() end
+           end)
+           applyPanelScale()
+           table.insert(UISpecialFrames,"RASPUIDesignPreview")
+           f:SetMovable(true)
+           f:SetClampedToScreen(true)
+           f:RegisterForDrag("LeftButton")
+           local moving=false
+           local function stop()
+            if moving then f:StopMovingOrSizing() moving=false end
+           end
+           f:SetScript("OnDragStart",function()
+            if not moving then f:StartMoving() moving=true end
+           end)
+           f:SetScript("OnDragStop",stop)
+           f:SetScript("OnHide",stop)
+           local search=CreateFrame("EditBox",nil,f)
+           local font="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_400Regular.ttf"
+           search:SetSize(170,24) search:SetPoint("TOPLEFT",14,-89) search:SetFont(font,14,"")
+           search:SetTextInsets(7,7,0,0) search:SetAutoFocus(false) search:SetMaxLetters(42)
+           local pools,used={},{}
+           local function take(k,x,y,w,h)
+            local p=pools[k] or {} pools[k]=p
+            local n=(used[k] or 0)+1 used[k]=n
+            local o=p[n]
+            if not o then
+             if k=="text" then o=f:CreateFontString(nil,"OVERLAY")
+             elseif k=="click" then
+              o=CreateFrame("Button",nil,f)
+              o:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+              o:GetHighlightTexture():SetVertexColor(.33,.89,.83,.09)
+             else o=f:CreateTexture(nil,"BACKGROUND",nil,k) end
+             p[n]=o
+            end
+            o:ClearAllPoints() o:SetPoint("TOPLEFT",x,-y) o:SetSize(w,h) o:Show()
+            return o
+           end
+           local function rect(x,y,w,h,c,z,finish)
+            local t=take(z or 0,x,y,w,h)
+            local r,g,b=rgb(c) t:SetColorTexture(r,g,b,1)
+            if t.SetGradient and CreateColor then
+             t:SetColorTexture(1,1,1,1)
+             t:SetGradient("HORIZONTAL",CreateColor(rgb(c)),CreateColor(rgb(finish or c)))
+            end
+           end
+           local function box(x,y,w,h,fill,border)
+            rect(x,y,w,h,border or "3b4143",1) rect(x+1,y+1,w-2,h-2,fill or "25292c",2)
+           end
+           local function art(x,y,w,h,u,v,a,b)
+            local t=take(6,x,y,w,h)
+            t:SetTexture("Interface\\AddOns\\RASPUI\\DesignAtlas.tga")
+            t:SetTexCoord((u+.5)/1024,(u+a-.5)/1024,(v+.5)/256,(v+b-.5)/256)
+           end
+           local function label(x,y,w,h,s,n,c,align,face)
+            local t=take("text",x,y,w,h)
+            t:SetFont(face or font,n or 14,"") t:SetTextColor(rgb(c or white))
+            t:SetJustifyH(align or "LEFT") t:SetJustifyV("MIDDLE") t:SetWordWrap(false) t:SetText(s)
+           end
+           local function hit(x,y,w,h,name,fn)
+            local b=take("click",x,y,w,h) b.key=name b:Enable() b:SetScript("OnClick",fn) return b
+           end
+           local function btn(x,y,w,s,fn)
+            box(x,y,w,26,"25282b","404850") label(x,y,w,26,s,14,white,"CENTER") return hit(x,y,w,26,s,fn)
+           end
+           local current,part=4,1
+           local draw,fold=nil,{}
+           local profiles=false
+           local resetPage
+           local function active(x,y,w,h)
+            rect(x,y,w,h,"224e4a",3,"1b2526") rect(x,y,3,h,mint,4)
+           end
+           local function tabs(y,items,sel,cb,sub)
+            if sub then rect(221,y,856,26,"1a1d21") end
+            rect(221,y+25,856,1,"424549",1)
+            local x=sub and 237 or 221
+            for i,s in ipairs(items) do
+             local idx=i
+             local w=math.max(30,#s*7+6)
+             label(x,y,w,25,s,14,i==sel and white or "b9c3c6")
+             if i==sel then rect(x,y+24,w,2,mint,3) end
+             hit(x,y,w,26,s,function() cb(idx) draw() end)
+             x=x+w+8
+            end
+           end
+           local function sidebar()
+            rect(1,78,198,605,"15171a")
+            box(13,88,174,26,"101317","393c3f")
+            local q=search:GetText():lower()
+            if q=="" and not search:HasFocus() then label(22,88,153,26,"Search settings",14,muted) end
+            local y=120
+            for _,g in ipairs(sections) do
+             local key=g[1]
+             local visible={}
+             for j=2,#g do
+              local i=g[j]
+              if (mods[i][2].." "..table.concat(mods[i][3]," ")):lower():find(q,1,true) then visible[#visible+1]=i end
+             end
+             if #visible>0 then
+              label(16,y,154,28,key,11,gold) label(166,y,16,28,fold[key] and "+" or "−",14,gold)
+              hit(13,y,174,28,key,function() fold[key]=not fold[key] draw() end)
+              y=y+28
+              if not fold[key] then
+               for _,id in ipairs(visible) do
+                local i=id
+                if current==i then active(13,y,174,27) end
+                if i==17 then label(22,y,18,27,"C",14,gold,"CENTER")
+                else art(22,y+4.5,18,18,(i-1)*32+1,183,28,28) end
+                label(47,y,137,27,mods[i][2],14,current==i and mint or white)
+                hit(13,y,174,27,mods[i][2],function() resetPage() profiles=false current=i part=1 search:ClearFocus() draw() end)
+                y=y+27
+               end
+              end
+             end
+            end
+            if y==120 then label(18,144,160,28,"No matches",14,muted) end
+           end
+           local keyPage,notice=nil,""
+           local host=CreateFrame("Frame",nil,f)
+           host:SetPoint("TOPLEFT",221,-119) host:SetSize(856,520)
+           host:SetClipsChildren(true)
+           local attached,cache,controls=nil,nil,{}
+           local function release()
+            local a=attached
+            if not a then return end
+            attached=nil
+            local p=a.frame
+            p:Hide()
+            p:SetParent(a.parent) p:SetScale(a.scale)
+            p:SetFrameStrata(a.strata) p:SetFrameLevel(a.level)
+            p:SetClampedToScreen(a.clamp)
+            p:ClearAllPoints()
+            for _,point in ipairs(a.points) do p:SetPoint(unpack(point,1,5)) end
+            for _,item in ipairs(a.scripts) do item[1]:SetScript(item[2],item[3]) end
+            for _,b in ipairs(a.hidden) do b:Show() end
+            if a.special then table.insert(UISpecialFrames,a.special) end
+           end
+           local function reset()
+            stop() release()
+            for _,b in pairs(controls) do b:Hide() end
+            cache=nil
+           end
+           local function dock(p)
+            if not p or p:IsProtected() then return false end
+            release()
+            local a={frame=p,parent=p:GetParent(),scale=p:GetScale(),level=p:GetFrameLevel(),strata=p:GetFrameStrata(),clamp=p:IsClampedToScreen(),points={},scripts={},hidden={}}
+            for i=1,p:GetNumPoints() do a.points[i]={p:GetPoint(i)} end
+            attached=a
+            for i,k in ipairs(UISpecialFrames) do if k==p:GetName() then a.special=table.remove(UISpecialFrames,i) break end end
+            local function bind(o,key,fn)
+             table.insert(a.scripts,{o,key,o:GetScript(key)})
+             o:SetScript(key,fn)
+            end
+            local function drag(o)
+             bind(o,"OnDragStart",f:GetScript("OnDragStart"))
+             bind(o,"OnDragStop",stop)
+            end
+            drag(p)
+            for _,child in ipairs({p:GetChildren()}) do
+             if child:GetObjectType()=="Frame" and child:GetScript("OnDragStart") then drag(child) end
+             local c=child.caption
+             if type(c)=="table" and c.GetText and (c:GetText()=="×" or c:GetText()==S.L("Inicio")) and child:IsShown() then
+              table.insert(a.hidden,child) child:Hide()
+             end
+            end
+            p:SetParent(host) p:SetFrameStrata("DIALOG") p:SetFrameLevel(host:GetFrameLevel()+2)
+            p:SetClampedToScreen(false)
+            if not p:IsShown() then p:Show() end
+            p:SetScale(math.min(1,854/math.max(1,p:GetWidth()),518/math.max(1,p:GetHeight())))
+            p:ClearAllPoints() p:SetPoint("TOP",host,"TOP",0,-1)
+            return true
+           end
+           local function field(key,x,y,w,value)
+            local e=controls[key]
+            if not e then e=S.field(host,x,y,w,"",function() end) controls[key]=e end
+            if cache~=keyPage then e:SetText(value or "") end
+            e:Show()
+            return e
+           end
+           local function line(y,s) label(240,y,817,27,tostring(s or ""),15,white) end
+           local function locked() return InCombatLockdown() end
+           local function gps()
+            local goal=RASPUI_GPSDB and RASPUI_GPSDB.active
+            local command=SlashCmdList.RASPUI_GPS
+            if not command then line(145,"GPS unavailable") return end
+            if part==2 and not goal then line(145,"No active waypoint") return end
+            local edit=part==2 and goal
+            line(144,"X") label(450,144,160,27,"Y",15)
+            local x=field("gpsX",19,55,190,edit and tostring(edit.cx))
+            local y=field("gpsY",229,55,190,edit and tostring(edit.cy))
+            line(215,"Description")
+            local name=field("gpsName",19,125,630,edit and edit.desc)
+            btn(240,302,145,"Save waypoint",function()
+             if locked() then return end
+             if edit and edit~=RASPUI_GPSDB.active then notice="Waypoint changed" reset() draw() return end
+             local function number(e) return tonumber((e:GetText():gsub(",","."))) end
+             local a,b=number(x),number(y)
+             if not a or not b or a<0 or b<0 or a>100 or b>100 then notice="Coordinates must be between 0 and 100" draw() return end
+             local ok=command((edit and ("#"..edit.id.." ") or "")..a.." "..b.." "..name:GetText())
+             notice=ok and "Waypoint saved" or "Map unavailable"
+             if ok then part=2 reset() end
+             draw()
+            end)
+            if goal then
+             line(360,goal.cx.."   "..goal.cy.."   "..(goal.desc or ""))
+             btn(402,302,145,"Clear waypoint",function()
+              if not locked() and goal==RASPUI_GPSDB.active then command("clear") part=1 reset() notice="" draw() end
+             end)
+            end
+           end
+           local index,instance=1,nil
+           local function journal()
+            if not EJ_GetInstanceByIndex then line(145,"The client does not provide encounter data.") return end
+            if instance and EJ_GetEncounterInfoByIndex then
+             btn(240,133,98,"Back",function() instance=nil draw() end)
+             label(355,133,680,26,instance.name,16,mint)
+             for i=1,15 do
+              local ok,name,desc=pcall(EJ_GetEncounterInfoByIndex,i,instance.id)
+              if not ok or not name then if i==1 then line(180,"No encounter data available") end break end
+              line(170+i*28,name.."    "..(desc or ""))
+             end
+             return
+            end
+            local count=0
+            for i=index,index+13 do
+             local ok,id,name=pcall(EJ_GetInstanceByIndex,i,part==2)
+             if not ok or not id or not name then break end
+             count=count+1
+             btn(240,105+count*32,780,name,function() instance={name=name,id=id} draw() end)
+            end
+            if count==0 then line(148,"No entries available for this category") end
+            if index>1 then btn(240,598,120,"Previous",function() index=index-14 draw() end) end
+            if count==14 then btn(380,598,120,"Next",function() index=index+14 draw() end) end
+           end
+           local frames={BiS="RASPUIBiS",Mail="RaspuMailPanel",Logs="RaspuRaidLogPanel",Farm="RaspuFarmLedger",Stats="RaspuStatsWindow",Gather="RaspuGatherInforme",Debuffs="RaspuRaidDebuffsOptions",Roster="RaspuRosterFrame",TigerGang="RASPUITigerGangPanel",Fog="RASPUIFogOptions",Profiles="RUIProfiles",Pull="RUIPull",Repair="RUIRepair",Pockets="RUIPockets",Trinkets="RUITrinkets"}
+           local function settings(id,schema)
+            if attached then
+             if attached.frame:IsShown() then btn(860,82,180,"Back to settings",function() reset() draw() end) return end
+             release()
+            end
+            for i,item in ipairs(schema.fields) do
+             local spec=item
+             local y=133+(i-1)*47
+             box(228,y,840,43,"25282b","343a3e")
+             label(246,y+8,430,27,spec[1],15)
+             local value=type(spec[2])=="function" and spec[2]() or spec[2]
+             if spec[4] then
+              local e=field(id..i,480,y-110,235,tostring(value))
+              btn(947,y+8,99,"Apply",function()
+               if locked() then return end
+               local v=e:GetText()
+               if spec[4]=="text" then v=v:gsub("|","")
+               else
+                v=tonumber(v)
+                if not v or v<spec[4] or v>spec[5] then notice=spec[4].." – "..spec[5] draw() return end
+               end
+               spec[3](v) notice="" e:ClearFocus() draw()
+              end)
+             else
+              btn(701,y+8,345,tostring(value),function()
+               if locked() then return end
+               spec[3]()
+               if id=="Repair" and spec[1]=="Gastos" and RUIGastos then dock(RUIGastos) end
+               notice="" draw()
+              end)
+             end
+            end
+            if schema.refresh then line(145+#schema.fields*47,schema.refresh()) end
+           end
+           local function content(id)
+            if S.optionsPages and S.optionsPages[id] then return settings(id,S.optionsPages[id]) end
+            if id=="GPS" then return gps() end
+            if id=="Journal" then return journal() end
+            if id=="Vuelos" then line(145,UnitOnTaxi and UnitOnTaxi("player") and "In flight" or "The timer starts automatically on takeoff.") return end
+            if id=="Alterac" then
+             local games=RASPUIAlteracHistory and RASPUIAlteracHistory.games or {}
+             if #games==0 then line(145,"No matches recorded") end
+             for i=1,math.min(14,#games) do
+              local v=games[i]
+              line(115+i*34,i.."     "..(({[1]="Victory",[0]="Defeat",[2]="Draw"})[v.result] or "—").."     Honor  "..(v.honor or "—"))
+             end
+             return
+            end
+            if id=="Crusader" then
+             local db,cmd=RaspuCrusaderTimes,SlashCmdList.RASPUCRUSADER
+             if not db or not cmd then line(145,"Crusader unavailable") return end
+             line(143,"Kills   "..(db.kills or 0).."      Intervals   "..#(db.samples or {}))
+             local function action(arg) if not locked() then cmd(arg) draw() end end
+             btn(240,191,164,db.enabled==false and "Start alerts" or "Pause alerts",function() action("alternar") end)
+             btn(419,191,164,db.timer==false and "Start timer" or "Pause timer",function() action("reloj") end)
+             btn(598,191,164,"Test alert",function() action("") end)
+             return
+            end
+            if attached and attached.frame:IsShown() then return end
+            if locked() then line(145,"Available after combat") return end
+            local name,fn=frames[id],S.moduleAction(id)
+            if id=="Profiles" then fn=S.profiles
+            elseif id=="Mail" and S.Mail and S.Mail.show then fn=function() S.Mail.show("out") end
+            elseif id=="Debuffs" and S.Debuffs and S.Debuffs.openOptions then fn=function() S.Debuffs.openOptions(part) end
+            elseif id=="TigerGang" and part==2 then name="RASPUITigerGangRadarSettings" fn=S.tigerGang and S.tigerGang.openRadarOptions
+            elseif id=="Rutas" then
+             if part==1 then
+              line(145,"Select a profession to configure your routes.")
+              btn(240,197,200,"Stop farming",function() if not locked() and S.stopRoutes then S.stopRoutes() end end)
+              return
+             elseif part==2 then name="RUIMining" fn=S.openMining
+              if RUIMining and RUIMining.tabs and RUIMining.tabs.Rutas then
+               fn=function() RUIMining.tabs.Rutas:Click() RUIMining:Show() end
+              end
+             else name=_G.RUIRoutesHerbs and "RUIRoutesHerbs" or "RUIHerbs" fn=S.openHerbs end
+            end
+            if attached and attached.frame:IsShown() then return end
+            if cache==keyPage then line(145,"Select a tab to return to its settings.") return end
+            if not name or type(fn)~="function" then line(148,"Settings unavailable") return end
+            local p=_G[name]
+            if p and p:IsShown() then p:Hide() end
+            fn("")
+            p=_G[name]
+            if not p or not p:IsShown() or not dock(p) then line(146,"No settings available for this character") end
+           end
+
+           resetPage=function()
+            reset() notice="" instance=nil index=1
+           end
+           f:SetScript("OnHide",function() stop() resetPage() end)
+           f:HookScript("OnUpdate",function()
+            if attached and not attached.frame:IsShown() then
+             release() draw()
+            end
+           end)
+           draw=function()
+            for _,list in pairs(pools) do for _,v in ipairs(list) do v:Hide() end end used={}
+            rect(0,0,1100,684,"474b4f",-3) rect(1,1,1098,682,"202327",-2)
+            rect(1,1,198,76,"35312a",0,"191b1d") rect(199,1,900,76,"27292c",0,"1c2226")
+            art(39,14,31,49,615,130,44,70)
+            label(75,13,107,34,"RASP|cff54e4d3UI|r",26)
+            label(76,46,109,16,"W O W  F O R E V E R",11)
+            rect(1,77,1098,1,"415150",4)
+            sidebar()
+            local m=mods[current]
+            local id=profiles and "Profiles" or current==11 and ({"Debuffs","Debuffs","Debuffs","Debuffs","Pull","Roster","Repair"})[part] or m[1]
+            keyPage=id..part
+            if cache and cache~=keyPage then resetPage() end
+            label(222,10,530,16,profiles and "RASPUI" or "MODULES",11,gold)
+            label(222,26,510,38,profiles and "Profiles" or m[2],22)
+            if not profiles then
+             tabs(84,m[3],part,function(i) resetPage() part=i end)
+             local on=S.cfg.active[id]==true
+             if S.moduleAvailable(id) or on then
+              btn(946,26,130,on and "Enabled" or "Disabled",function()
+               if InCombatLockdown() then return end
+               S.cfg.active[id]=not on resetPage() draw()
+              end)
+             end
+            end
+            if profiles or (S.cfg.active[id] and S.enabled(id)) then
+             local ok,err=pcall(content,id)
+             if ok then if not locked() or attached then cache=keyPage end else
+              reset() line(148,"Settings could not load")
+              print("RASPUI · "..id.." · "..tostring(err))
+             end
+            elseif not S.moduleAvailable(id) then line(145,"Install RASPUI_"..id.." with the Updater.")
+            else line(145,S.cfg.active[id] and "Reload UI to apply changes." or "Enable this module to configure it.") end
+            label(240,606,530,24,notice,14,mint)
+            rect(199,649,900,34,"101317")
+            local dirty=false
+            for _,v in ipairs(S.modules) do
+             if (S.cfg.active[v[1]]==true)~=(not not S.enabled(v[1])) then dirty=true break end
+            end
+            label(221,653,238,26,dirty and "Changes pending reload" or S.playerName() or "RASPUI",13,dirty and gold or muted)
+            btn(779,653,119,"Profiles",function() resetPage() profiles=true part=1 draw() end)
+            reload=btn(907,653,88,"Reload UI",function()
+             if InCombatLockdown() then return end
+             local fn=(C_UI and C_UI.Reload) or ReloadUI
+             if fn then fn() end
+            end)
+            reload:SetEnabled(not InCombatLockdown())
+            btn(1002,653,74,"Close",function() f:Hide() end)
+           end
+           search:SetScript("OnTextChanged",function() fold={} draw() end)
+           search:SetScript("OnEscapePressed",function() search:SetText("") search:ClearFocus() end)
+           search:SetScript("OnEditFocusGained",function() draw() end)
+           search:SetScript("OnEditFocusLost",function() draw() end)
+           f:Hide()
+           S.refreshDashboard=function() if not attached then draw() end end
+           S.dockChild=function(p)
+            if f:IsShown() and attached and attached.frame~=p and current==1 and not profiles then dock(p) end
+           end
+           S.dashboard=f
+           S.showDashboard=function() resetPage() f:Show() draw() end
+          end
+          events:RegisterEvent("PLAYER_LOGIN")
+          events:RegisterEvent("PLAYER_REGEN_DISABLED")
+          events:RegisterEvent("PLAYER_REGEN_ENABLED")
+          events:SetScript("OnEvent",function(_,ev)
+           if ev=="PLAYER_LOGIN" then init()
+           elseif reload then
+            reload:SetEnabled(ev=="PLAYER_REGEN_ENABLED" and not InCombatLockdown())
+            if ev=="PLAYER_REGEN_ENABLED" and S.dashboard:IsShown() and S.refreshDashboard then S.refreshDashboard() end
+           end
+          end)
+          CODE
+          cat > test.lua <<'CODE'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return rawget(o,"shown") end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          local S=RASPUIShared
+          S.L=function(s)return s end
+          S.cfg={active={}}
+          S.enabled=function()return true end
+          strlower=string.lower
+          UnitFullName=function()return "Raspu","Sitoh","Realm" end
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          local preview
+          methods.SetMovable=function(o,b)o.movable=b end
+          methods.SetClampedToScreen=function(o,b)o.clamped=b end
+          methods.RegisterForDrag=function(o,b)o.dragbutton=b end
+          local starts,stops=0,0
+          methods.StartMoving=function(o)assert(o==preview) starts=starts+1 end
+          methods.StopMovingOrSizing=function(o)assert(o==preview) stops=stops+1 end
+          methods.GetScale=function(o)return rawget(o,"scale") or 1 end
+          methods.GetEffectiveScale=function(o)return o:GetScale() end
+          methods.SetScale=function(o,v)o.scale=v end
+          function CreateFrame(kind,name,parent)
+           local o=obj() events=events or o
+           if parent then o.parent=parent end
+           if name then _G[name]=o end
+           if name=="RASPUIDesignPreview" then preview=o end
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          methods.SetParent=function(o,p)o.parent=p end
+          methods.GetParent=function(o)return rawget(o,"parent") end
+          methods.GetWidth=function(o)return rawget(o,"w") or 1920 end
+          methods.GetHeight=function(o)return rawget(o,"h") or 1080 end
+          methods.GetFrameLevel=function()return 10 end
+          methods.IsProtected=function()return false end
+          methods.GetChildren=function()end
+          methods.GetRegions=function()end
+          methods.GetName=function()return nil end
+          methods.GetObjectType=function()return "Frame" end
+          methods.GetScript=function(o,key)return rawget(o,key) end
+          S.cfg.layout={} S.cfg.profiles={}
+          methods.GetNumPoints=function()return 0 end
+          methods.GetFrameStrata=function()return "DIALOG" end
+          methods.IsClampedToScreen=function()return false end
+          methods.HookScript=function(o,key,fn)local old=rawget(o,key) o[key]=function(...)if old then old(...) end fn(...) end end
+          methods.Hide=function(o) if o:IsShown() then o.shown=false if rawget(o,"OnHide") then o:OnHide() end end end
+          methods.Show=function(o) if not o:IsShown() then o.shown=true if rawget(o,"OnShow") then o:OnShow() end end end
+          SlashCmdList={}
+          assert(loadfile('Hub.lua'))('RASPUI',S)
+          for _,v in ipairs(S.modules) do S.cfg.active[v[1]]=true end
+          S.cfg.active.Fog=true
+          events=nil
+          assert(loadfile('DesignPreview.lua'))('RASPUI',S)
+          events:OnEvent('PLAYER_LOGIN')
+          local find=search
+          RASPUI_GPSDB={}
+          SlashCmdList.RASPUI_GPS=function(s)
+           if s=="clear" then RASPUI_GPSDB.active=nil return true end
+           assert(s=="42.5 31.7 Camp")
+           RASPUI_GPSDB.active={cx=42.5,cy=31.7,id=68,desc="Camp"} return true
+          end
+          RASPUIMap:OnClick('LeftButton')
+          assert(preview:IsShown() and preview.movable and preview.clamped and preview.dragbutton=='LeftButton')
+          for _,o in ipairs(controls) do if o~=preview and o~=RASPUIMap then assert(not rawget(o,'OnDragStart')) end end
+          preview:OnDragStart() preview:OnDragStop()
+          preview:OnDragStart() preview:OnHide() preview:OnDragStop()
+          assert(starts==2 and stops==2)
+          RASPUIMap:OnClick('LeftButton') assert(not preview:IsShown())
+          S.home()
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1100 and b.y+b.h<=684)
+             if b.y==77 and b.h==1 and b.w==1098 then divider=true end
+            end
+           end
+           assert(divider)
+           local checks={}
+           for _,o in ipairs(controls) do
+            if rawget(o,"key") and rawget(o,"shown") then
+             for _,p in ipairs(checks) do
+              assert(o.x+o.w<=p.x or p.x+p.w<=o.x or o.y+o.h<=p.y or p.y+p.h<=o.y,o.key.." overlaps "..p.key)
+             end
+             checks[#checks+1]=o
+            end
+           end
+          end
+          local function check()
+           assert(preview:IsShown() and not get("Move") and not get("Open module") and not get("Classic"))
+           assert(not has("Settings could not load"))
+           bounds()
+          end
+          check()
+          local fields={}
+          for _,o in ipairs(controls) do if rawget(o,"OnTextChanged") and o~=find then table.insert(fields,o) end end
+          assert(#fields==3)
+          fields[1]:SetText("42,5") fields[2]:SetText("31.7") fields[3]:SetText("Camp")
+          click("Save waypoint") check() assert(RASPUI_GPSDB.active.desc=="Camp")
+          click("Clear waypoint") assert(not RASPUI_GPSDB.active)
+          print("PASS GPS create, clear, no popup")
+          local function page(id,name)
+           S["open"..id]=function()
+            local p=_G[name] or S.window(name,id,930,606)
+            p:Show()
+           end
+          end
+          for id,name in pairs({BiS="RASPUIBiS",Mail="RaspuMailPanel",Logs="RaspuRaidLogPanel",Farm="RaspuFarmLedger",Stats="RaspuStatsWindow",Gather="RaspuGatherInforme",Debuffs="RaspuRaidDebuffsOptions",Roster="RaspuRosterFrame",TigerGang="RASPUITigerGangPanel",Fog="RASPUIFogOptions",Mining="RUIMining",Herbs="RUIHerbs",Profiles="RUIProfiles"}) do page(id,name) end
+          S.profiles=S.openProfiles
+          for _,pair in ipairs({{"BiS","RASPUIBiS"},{"Mail","RaspuMailPanel"},{"Loot Tracker","RaspuFarmLedger"},{"Combat Logs","RaspuRaidLogPanel"},{"Stats","RaspuStatsWindow"},{"Gather","RaspuGatherInforme"},{"Tiger Gang","RASPUITigerGangPanel"},{"Raid Tools","RaspuRaidDebuffsOptions"},{"Fog","RASPUIFogOptions"},{"Profiles","RUIProfiles"}}) do
+           click(pair[1]) check()
+           local p=assert(_G[pair[2]]) assert(p:GetParent():GetParent()==preview and p:IsShown())
+           click("GPS") assert(p:GetParent()==UIParent and not p:IsShown())
+          end
+          click("Routes") click("Mining") check() click("Herbalism") check()
+          assert(RUIHerbs:GetParent():GetParent()==preview and not RUIMining:IsShown())
+          click("Raid Tools") click("Roster") check() assert(RaspuRosterFrame:GetParent():GetParent()==preview)
+          print("PASS attached frames and restoration")
+          local duration=5
+          S.optionsPages={Pull={fields={{"Duration",function()return duration end,function(v)duration=v end,3,60}}}}
+          click("Pull") check()
+          for _,o in ipairs(controls) do if rawget(o,"value")=="5" and o:IsShown() then o:SetText("29") end end
+          click("Apply") assert(duration==29)
+          click("Journal") assert(not has("Blackfathom Deeps") and opens==0)
+          EJ_GetInstanceByIndex=function(i) if i==1 then return 42,"Live instance" end end
+          EJ_GetEncounterInfoByIndex=function(i,id)assert(id==42)if i==1 then return "Live boss","Info" end end
+          click("Raids") click("Live instance") assert(has("Live boss    Info")) click("Back")
+          click("Crusader") check()
+          click("Flights") check() click("Battlegrounds") check()
+          find:SetText("gAtHeR") find:OnTextChanged() assert(get("Gather") and not get("GPS"))
+          find:SetText("") find:OnTextChanged()
+          click("GPS") click("Enabled") assert(not S.cfg.active.GPS) click("Disabled")
+          combat=true events:OnEvent("PLAYER_REGEN_DISABLED") click("Reload UI") assert(n==0)
+          combat=false events:OnEvent("PLAYER_REGEN_ENABLED") click("Reload UI") assert(n==1)
+          click("Mail") click("Close") assert(not preview:IsShown() and not RaspuMailPanel:IsShown())
+          print("PASS registered settings, journal, filter, combat and close")
+          assert(loadfile("Data.lua"))("RASPUI",S)
+          S.tools.me={}
+          S.Debuffs={db={markers={seconds=5}}}
+          S.tools.db={}
+          assert(loadfile("inventory/RASPUI_Pull/Main.lua"))("RASPUI_Pull",{})
+          S.home() click("Raid Tools") click("Pull")
+          assert(has("Duración (3–60 s)"))
+          for _,o in ipairs(controls) do if rawget(o,"value")=="5" and o:IsShown() then o:SetText("37") end end
+          click("Apply")
+          assert(S.tools.timer().seconds==37)
+          print("PASS released Pull timer")
+          local point
+          C_Map={GetBestMapForUnit=function()return 68 end,GetMapInfo=function()return {name="Test"}end,SetUserWaypoint=function(v)point=v end,GetUserWaypoint=function()return point end,ClearUserWaypoint=function()point=nil end}
+          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={GetXY=function()return x,y end}} end}
+          C_SuperTrack={SetSuperTrackedUserWaypoint=function()end}
+          assert(loadfile("inventory/RASPUI_GPS/GPS.lua"))("RASPUI_GPS",{})
+          click("GPS")
+          fields[1]:SetText("42,5") fields[2]:SetText("31.7") fields[3]:SetText("Camp")
+          click("Save waypoint")
+          assert(point and RASPUI_GPSDB.active.desc=="Camp" and not RUIGPSOptions)
+          fields[3]:SetText("Camp 2") click("Save waypoint")
+          assert(RASPUI_GPSDB.active.desc=="Camp 2")
+          click("Clear waypoint") assert(not point and not RASPUI_GPSDB.active and preview:IsShown())
+          print("PASS released GPS create, edit and clear")
+          local oldEvents=events
+          events=nil
+          S.live={} S.windows.RASPUIFogOptions=nil RASPUIFogOptions=nil
+          assert(loadfile("inventory/RASPUI_Fog/Fog.lua"))("RASPUI_Fog",{})
+          events:OnEvent("ADDON_LOADED","RASPUI_Fog")
+          click("Fog") assert(RASPUIFogOptions:GetParent():GetParent()==preview)
+          click("GPS") assert(RASPUIFogOptions:GetParent()==UIParent and not RASPUIFogOptions:IsShown())
+          print("PASS released Fog attached and detached")
+          CODE
+          cat > pack.py <<'CODE'
+          from pathlib import Path
+          import zipfile,hashlib
+          src=Path('base/RASPUI.zip')
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=='5007cf7d81ad49f375a7de8e4a1f401a90abdefeaa605982b4ebab1b1a64806c'
+          with zipfile.ZipFile(src) as z:
+           assert not z.testzip()
+           files={k:z.read(k) for k in z.namelist()}
+          for name in ['Hub.lua','Data.lua','DesignPreview.lua']:
+           assert 'RASPUI/'+name in files
+           files['RASPUI/'+name]=Path(name).read_bytes()
+          toc='RASPUI/RASPUI.toc'
+          files[toc]=files[toc].replace(b'## Version: 2.0.58',b'## Version: 2.0.59')
+          assert b'## Version: 2.0.59' in files[toc]
+          for s in ['Open module','Design Preview','Blackfathom Deeps','Move frame','Open Journal','Interface preview']:
+           assert s.encode() not in files['RASPUI/DesignPreview.lua']
+          with zipfile.ZipFile('RASPUI.zip','w',zipfile.ZIP_DEFLATED) as z:
+           for k,v in files.items():z.writestr(k,v)
+          with zipfile.ZipFile('RASPUI.zip') as z:
+           assert not z.testzip()
+           assert all(z.read(k)==v for k,v in files.items())
+          CODE
+          python3 pack.py
+      - name: Test reload and module routing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          luac5.1 -p Hub.lua Data.lua DesignPreview.lua
+          lua5.1 test.lua
+          sha256sum RASPUI.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-2059
+          path: |
+            RASPUI.zip
+            checksum
+  release:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-2059
+      - name: Publish only core and verify downloaded package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          tag=addon-RASPUI-v2.0.59
+          gh release create "$tag" RASPUI.zip --latest=false --target "$GITHUB_SHA" --title 'RASPUI 2.0.59' --notes 'Primera integración en una ventana. GPS, avisos y ajustes directos, vistas de módulos dentro del panel, perfiles y pestañas. Journal depende de los datos disponibles del cliente. Pruebas Lua con API simulada. Pendiente validación visual en WoW.'
+          gh release download "$tag" -p RASPUI.zip -D check
+          cmp RASPUI.zip check/RASPUI.zip
+          sha256sum check/RASPUI.zip
+
