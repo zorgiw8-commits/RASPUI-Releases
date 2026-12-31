@@ -1,0 +1,355 @@
+name: Rutas and Gather integrated panels 2.0.62
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/routes-gather-2062.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.60 -p RASPUI.zip -D base
+          gh release download addon-RASPUI_Rutas-v2.0.35 -p RASPUI_Rutas.zip -D base
+          gh release download addon-RASPUI_Gather-v2.0.39 -p RASPUI_Gather.zip -D base
+          echo '6c6c7760b9efcb9c6e198681e97b3c6ce1f834f43da4774a9af9d3f3b1f20a58  base/RASPUI.zip' | sha256sum -c -
+          unzip -qo base/RASPUI.zip
+          cat > Rutas.lua <<'CODE'
+          local _,N=...
+          local S=RASPUIShared
+          if not S or not S.registerPanel then return end
+          local chosen=1
+          local function render(u,tab)
+           local m,h=N.minePanel,N.herbPanel
+           if not m or not m.db() then return u.line(150,"Routes unavailable. Check TMB conflicts and reload.") end
+           local db=m.db()
+           local function act(fn)
+            return function() if not InCombatLockdown() then fn() u.refresh() end end
+           end
+           if tab==1 then
+            for i,r in ipairs(m.rows) do
+             local n=i
+             local y=105+i*38
+             u.btn(239,y,472,(chosen==i and "|cff54e4d3"..r[1].."|r" or r[1]),function() chosen=n u.refresh() end)
+             u.label(738,y,300,26,"Lv "..r[5].."   ·   "..r[4].."   ·   "..r[6],14)
+            end
+            u.btn(240,532,220,"Start route",act(function() m.start(m.rows[chosen]) end))
+            u.btn(476,532,220,"Show on map",act(function() local v=m.rows[chosen] if N.WorldMap then N.WorldMap:ShowFarmLocation(v[2],v[3]) end end))
+           elseif tab==2 then
+            if not h or not h.ready() then return u.line(170,"Herbalism unavailable") end
+            local function cycle(y,title,values,k)
+             u.line(y,title)
+             u.btn(530,y,52,"<",act(function() h.cycle(k,-1) end))
+             u.label(599,y,360,26,values,15,nil,"CENTER")
+             u.btn(970,y,52,">",act(function() h.cycle(k,1) end))
+            end
+            local a,b,c,running=h.info()
+            cycle(156,"Zone",a,1) cycle(214,"Plant",b,2) cycle(272,"Second plant",c,3)
+            u.btn(240,360,212,running and "Pause" or "Start herbalism",act(h.start))
+            u.btn(470,360,212,"Next node",act(h.next))
+            u.btn(700,360,212,"Change mode",act(h.mode))
+            u.line(430,"Changing zone or plant pauses the route and resets the session counters.")
+            u.line(471,h.state())
+           else
+            for i,v in ipairs({{"World map pins","worldPinsShown",N.Interface.SetWorldPins},{"Sound","sound",N.Interface.SetSound},{"Hyjal veins","showHyjalVeins",m.hyjal}}) do
+             local k,fn=v[2],v[3]
+             u.line(110+i*60,v[1])
+             u.btn(770,110+i*60,222,db[k] and "On" or "Off",act(function() fn(not db[k]) end))
+            end
+           end
+           u.btn(810,532,212,"Stop farming",act(S.stopRoutes))
+          end
+          S.registerPanel("Rutas","Routes",{"Mining","Herbalism","Settings"},render)
+          S.openRoutes=function() S.selectPanel("Rutas",1) end
+          CODE
+          cat > Gather.lua <<'CODE'
+          local _,N=...
+          local S=RASPUIShared
+          if not S or not S.registerPanel then return end
+          local person,zone,page=nil,nil,1
+          local function render(u,tab)
+           local G=N.GuildHerbs
+           if not G or not N.report or not RaspuGatherDB then return u.line(154,"Reload UI to activate Gather.") end
+           local db=RaspuGatherDB
+           if tab==1 then
+            for i,t in ipairs({{"World map","world"},{"Minimap","mini"},{"Mining nodes","ore"},{"Herbs","plants"}}) do
+             local k=t[2]
+             local y=130+i*54
+             u.line(y,t[1])
+             u.btn(840,y,188,db[k]~=false and "On" or "Off",function() db[k]=db[k]==false u.refresh() end)
+            end
+            u.line(142,"Map filters · Active professions")
+            u.line(435,"Local records   "..#(db.rows or {}))
+           elseif tab==2 then
+            local s=G.currentRecords()
+            u.line(150,G.label())
+            if s then u.btn(240,202,240,s.on and "Pause sharing" or "Resume sharing",function() G.setSharing(not s.on) u.refresh() end) end
+           else
+            local rows=N.report()
+            local function lookup(list,k) for _,v in ipairs(list) do if v.name==k then return v end end end
+            local who=lookup(rows,person)
+            local z=who and lookup(who.maps,zone)
+            local list=z and z.spots or who and who.maps or rows
+            local pages=math.max(1,math.ceil(#list/10))
+            page=math.min(pages,page)
+            u.line(131,who and (who.name..(z and "  /  "..z.name or "")) or "Characters · Guild records")
+            if person then u.btn(930,131,112,"Back",function() if zone then zone=nil else person=nil end page=1 u.refresh() end) end
+            if #list==0 then u.line(190,"No shared records yet.") end
+            for i=1,10 do
+             local v=list[(page-1)*10+i]
+             if v then
+              local y=134+i*38
+              if z then
+               local names={}
+               for k,n in pairs(v.herbs) do local plant=N.HerbData.plants[k] names[#names+1]=(plant and plant.name or tostring(k)).." ×"..n end
+               table.sort(names)
+               u.line(y,string.format("%.2f   %.2f     %s",v.x,v.y,table.concat(names,", ")))
+              else
+               u.btn(240,y,790,v.name.."    ·    "..v.n,function()
+                if who then zone=v.name else person=v.name zone=nil end page=1 u.refresh()
+               end)
+              end
+             end
+            end
+            if page>1 then u.btn(240,556,105,"Previous",function() page=page-1 u.refresh() end) end
+            u.label(380,556,100,26,page.." / "..pages,14)
+            if page<pages then u.btn(500,556,105,"Next",function() page=page+1 u.refresh() end) end
+            u.btn(882,556,148,"Refresh",u.refresh)
+           end
+          end
+          S.registerPanel("Gather","Gather",{"Map","Guild","Report"},render)
+          S.openGather=function() S.selectPanel("Gather",3) end
+          if N.report then SlashCmdList.RASPUINFORME=S.openGather end
+          CODE
+          cat > build.py <<'CODE'
+          from pathlib import Path
+          import zipfile,hashlib
+          for k,sha in [('Gather','d2a68d6f3ec88513297964495087985a387949300a7d40fe20f90a2fed59ff33'),('Rutas','a96bbb37235ecc678b9964b2cb41f50c85343fad5cd78bfcc0661173239fe749')]:
+           d=Path('RASPUI_'+k)
+           src=Path('base')/(str(d)+'.zip')
+           assert hashlib.sha256(src.read_bytes()).hexdigest()==sha
+           with zipfile.ZipFile(src) as z:
+            assert all(f.startswith(str(d)+'/') and '..' not in f for f in z.namelist())
+            z.extractall()
+           p=d/(str(d)+'.toc')
+           p.write_text(p.read_text().replace('2.0.39' if k=='Gather' else '2.0.35','2.0.62').rstrip()+'\nPanel.lua\n')
+           (d/'Panel.lua').write_bytes(Path(k+'.lua').read_bytes())
+           if k=='Gather':
+            p=d/'Pins.lua'
+            s=p.read_text().replace('return (herb and N.Herb[c]) or (mine and N.Ore[c])','local d=RaspuGatherDB or {} return (d.plants~=false and herb and N.Herb[c]) or (d.ore~=false and mine and N.Ore[c])').replace('if not w or not w:IsVisible()', 'if (RaspuGatherDB and RaspuGatherDB.world==false) or not w or not w:IsVisible()').replace('if not mm or not mm:IsVisible()', 'if (RaspuGatherDB and RaspuGatherDB.mini==false) or not mm or not mm:IsVisible()')
+            assert 'd.plants' in s and '.world==false' in s and '.mini==false' in s
+            p.write_text(s)
+           else:
+            p=d/'Interface.lua'
+            s=p.read_text()
+            a=s.index('if not chosen then return end; if chosen[3]')
+            code=s[a:s.index(' end)',a)]
+            s=s.replace('local function directory(category)','''NS.minePanel={rows=farms,db=function() return DB end,
+           hyjal=function(v) DB.showHyjalVeins=v UpdateRing() UpdatePins() RefreshWorldMap() end,
+           start=function(chosen)
+            if not DB or not chosen then return end
+            if S.stopHerbs then S.stopHerbs() end
+            '''+code.replace('DB.selectedFarm=selectedFarm;', 'DB.selectedFarm=selectedFarm; if not DB.enabled then SetMasterEnabled(true,true) end;')+'''
+           end}
+          local function directory(category)''')
+            p.write_text(s)
+            p=d/'Herbs.lua'
+            s=p.read_text()+'''
+          NS.herbPanel={
+           ready=function()return db~=nil end,
+           info=function()return map().name,herbs[kind],herbs[second] or "None",run end,
+           state=function()return status:GetText() or "" end,
+           start=function()start:Click() end, next=nextStop, mode=function()selector:Click() end,
+           cycle=function(k,d)
+            if k==1 then
+             local mi=(mapIndex-1+d)%#maps+1
+             local v=maps[mi].plants[kind] and kind or firstPlant(maps[mi])
+             if v then selectProfile(mi,v) end
+            else
+             local pool=k==3 and {0} or {}
+             for i=1,#herbs do if map().plants[i] and (k==2 or i~=kind) then pool[#pool+1]=i end end
+             for i,v in ipairs(pool) do
+              if v==(k==2 and kind or second or 0) then
+               local id=pool[(i-1+d)%#pool+1]
+               if k==2 then selectProfile(mapIndex,id,second) else selectProfile(mapIndex,kind,id) end
+               return
+              end
+             end
+            end
+           end}
+          '''
+            p.write_text(s)
+           with zipfile.ZipFile(str(d)+'.zip','w',zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(d.rglob('*')):
+             if f.is_file(): z.write(f)
+          CODE
+          cat > test.lua <<'CODE'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return rawget(o,"shown") end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          local S=RASPUIShared
+          S.L=function(s)return s end
+          S.cfg={active={}}
+          S.enabled=function()return true end
+          strlower=string.lower
+          UnitFullName=function()return "Raspu","Sitoh","Realm" end
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          local preview
+          methods.SetMovable=function(o,b)o.movable=b end
+          methods.SetClampedToScreen=function(o,b)o.clamped=b end
+          methods.RegisterForDrag=function(o,b)o.dragbutton=b end
+          local starts,stops=0,0
+          methods.StartMoving=function(o)assert(o==preview) starts=starts+1 end
+          methods.StopMovingOrSizing=function(o)assert(o==preview) stops=stops+1 end
+          methods.GetScale=function(o)return rawget(o,"scale") or 1 end
+          methods.GetEffectiveScale=function(o)return o:GetScale() end
+          methods.SetScale=function(o,v)o.scale=v end
+          function CreateFrame(kind,name,parent)
+           local o=obj() events=events or o
+           if parent then o.parent=parent end
+           if name then _G[name]=o end
+           if name=="RASPUIDesignPreview" then preview=o end
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          methods.SetParent=function(o,p)o.parent=p end
+          methods.GetParent=function(o)return rawget(o,"parent") end
+          methods.GetWidth=function(o)return rawget(o,"w") or 1920 end
+          methods.GetHeight=function(o)return rawget(o,"h") or 1080 end
+          methods.GetFrameLevel=function()return 10 end
+          methods.IsProtected=function()return false end
+          methods.GetChildren=function()end
+          methods.GetRegions=function()end
+          methods.GetName=function()return nil end
+          methods.GetObjectType=function()return "Frame" end
+          methods.GetScript=function(o,key)return rawget(o,key) end
+          S.cfg.layout={} S.cfg.profiles={}
+          methods.GetNumPoints=function()return 0 end
+          methods.GetFrameStrata=function()return "DIALOG" end
+          methods.IsClampedToScreen=function()return false end
+          methods.HookScript=function(o,key,fn)local old=rawget(o,key) o[key]=function(...)if old then old(...) end fn(...) end end
+          methods.Hide=function(o) if o:IsShown() then o.shown=false if rawget(o,"OnHide") then o:OnHide() end end end
+          methods.Show=function(o) if not o:IsShown() then o.shown=true if rawget(o,"OnShow") then o:OnShow() end end end
+          SlashCmdList={}
+          assert(loadfile('RASPUI/Hub.lua'))('RASPUI',S)
+          for _,v in ipairs(S.modules) do S.cfg.active[v[1]]=true end
+          S.cfg.active.Fog=true
+          events=nil
+          assert(loadfile('RASPUI/DesignPreview.lua'))('RASPUI',S)
+          local login=events
+          local function read(path)local f=assert(io.open(path)) local t=f:read("*a") f:close() return t end
+          local compile=loadstring or load
+          for _,path in ipairs({"RASPUI_Rutas/Interface.lua","RASPUI_Rutas/Herbs.lua","RASPUI_Gather/Pins.lua"}) do assert(loadfile(path)) end
+          local NS,DB={},{}
+          function noop()end
+          local s=read("RASPUI_Rutas/Interface.lua")
+          local farm=s:match("local farms=[^\n]+")
+          local actions=s:match("NS.minePanel=.-\n end}")
+          assert(compile("local NS,S,DB=... local browser,cacheWarning={Hide=noop},{Hide=noop} local function SetMasterEnabled(v) DB.enabled=v end local SetDisplayZone,UpdateVisibility,UpdateRing,UpdatePins,refreshUtilities=noop,noop,noop,noop,noop\n"..farm.."\n"..actions))(NS,S,DB)
+          NS.Interface={SetSound=function(v)DB.sound=v end}
+          NS.herbPanel={ready=function()return true end, info=function()return "Winterspring","A","B",false end,state=function()return "Paused" end}
+          S.stopRoutes=function()DB.enabled=false end
+          local state={id="a",logs={a={"1452,1,0,66,R,1245,5678,0,0"}},byCharacter={a={"Raspu Sitoh"}},on=true}
+          local N={GuildHerbs={currentRecords=function()return state end,fullName=function(v)return v end,label=function()return "Guild" end,setSharing=function(v)state.on=v end},HerbData={plants={{name="Dreamfoil"}}}}
+          RaspuGatherDB={rows={}}
+          C_Map={GetMapInfo=function()return {name="Winterspring"} end}
+          assert(loadfile("RASPUI_Gather/Informe.lua"))("RASPUI_Gather",N)
+          assert(loadfile("RASPUI_Gather/Panel.lua"))("RASPUI_Gather",N)
+          assert(loadfile("RASPUI_Rutas/Panel.lua"))("RASPUI_Rutas",NS)
+          login:OnEvent("PLAYER_LOGIN")
+          S.home()
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1100 and b.y+b.h<=684)
+             if b.y==77 and b.h==1 and b.w==1098 then divider=true end
+            end
+           end
+           assert(divider)
+           local checks={}
+           for _,o in ipairs(controls) do
+            if rawget(o,"key") and rawget(o,"shown") then
+             for _,p in ipairs(checks) do
+              assert(o.x+o.w<=p.x or p.x+p.w<=o.x or o.y+o.h<=p.y or p.y+p.h<=o.y,o.key.." overlaps "..p.key)
+             end
+             checks[#checks+1]=o
+            end
+           end
+          end
+          local function check()
+           assert(preview:IsShown() and not get("Move") and not get("Open module") and not get("Classic"))
+           assert(not has("Settings could not load"))
+           bounds()
+          end
+          click("Routes") check() assert(not DB.enabled)
+          click("Start route") check() assert(DB.enabled and DB.selectedFarm=="burning")
+          click("Stop farming") assert(not DB.enabled)
+          click("Herbalism") check() assert(has("Winterspring"))
+          click("Settings") check()
+          click("Gather") check() click("On") assert(RaspuGatherDB.world==false)
+          click("Guild") click("Pause sharing") assert(not state.on)
+          click("Report") check() click("Raspu Sitoh    ·    1") click("Winterspring    ·    1") check()
+          assert(has("12.45   56.78     Dreamfoil ×1"))
+          assert(not RaspuGatherInforme and not RUIRoutes)
+          print("PASS: real route selector, explicit start, report, sharing, map filters and no launcher")
+          CODE
+          python3 build.py
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          lua5.1 test.lua
+          sha256sum RASPUI_*.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modules-2062
+          path: |
+            RASPUI_*.zip
+            checksum
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: modules-2062
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in RASPUI_Rutas RASPUI_Gather; do
+            tag="addon-${name}-v2.0.62"
+            gh release create "$tag" "$name.zip" --latest=false --target "$GITHUB_SHA" --title "$name 2.0.62" --notes "Pestañas de Rutas y Gather en RASPUI 2.0.60. Pruebas simuladas. Pendiente validación dentro de WoW."
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+          done
