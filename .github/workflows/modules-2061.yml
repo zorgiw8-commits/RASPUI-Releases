@@ -1,0 +1,589 @@
+name: RASPUI 2.0.60 independent GPS and Tiger Gang
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/modules-2061.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build from pinned packages
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.59 -p RASPUI.zip -D base
+          gh release download addon-RASPUI_GPS-v2.0.0-beta1.86 -p RASPUI_GPS.zip -D base
+          gh release download addon-RASPUI_TigerGang-v2.0.51 -p RASPUI_TigerGang.zip -D base
+          cat > Tiger.lua <<'CODE'
+          local S=RASPUIShared
+          if not S or not S.registerPanel then return end
+          local function render(ui,tab)
+           local T=S.tigerGang
+           if not T then ui.line(145,"Reload UI to activate Tiger Gang.") return end
+           local c=T.cfg
+           local y=127
+           local function row(title)
+            local a=y
+            ui.box(228,a,840,41,"25282b","343a3e")
+            ui.label(244,a+7,435,27,title,15)
+            y=y+46
+            return a+7
+           end
+           local function change(fn)
+            return function()
+             if InCombatLockdown() then return end
+             fn() ui.refresh()
+            end
+           end
+           local function toggle(title,key,callback)
+            local a=row(title)
+            ui.btn(853,a,192,c[key] and "|cff54e4d3On|r" or "Off",change(function()
+             c[key]=not c[key]
+             if callback then callback() end
+            end))
+           end
+           local function step(title,key,min,max,delta,suffix,callback)
+            local a=row(title)
+            local function adjust(n)
+             return change(function()
+              c[key]=math.min(max,math.max(min,c[key]+n))
+              if callback then callback() end
+             end)
+            end
+            ui.btn(853,a,36,"−",adjust(-delta))
+            ui.label(890,a,118,26,tostring(c[key])..suffix,15,nil,"CENTER")
+            ui.btn(1009,a,36,"+",adjust(delta))
+           end
+           local function action(title,caption,fn)
+            local a=row(title)
+            if fn then ui.btn(755,a,290,caption,change(fn)) end
+           end
+           local function message(title,key,channels)
+            local a=row(title)
+            ui.btn(755,a,290,channels[c[key]] or channels[1],change(function() c[key]=c[key]%#channels+1 end))
+           end
+           local function edit(key)
+            local e=ui.field(key,20,y-111,648,c[key])
+            e:SetMaxLetters(125)
+            ui.btn(900,y+8,145,"Save",change(function()
+             c[key]=e:GetText():gsub("[|%c]","")
+             e:SetText(c[key]) e:ClearFocus() ui.status("Saved")
+            end))
+            y=y+46
+           end
+           if tab==1 then
+            toggle("Automatic Free for All","autoFFA",T.reevaluate)
+            toggle("Only in Winterspring","onlyWinter",T.reevaluate)
+            toggle("Announce loot changes","ffaNotice")
+            toggle("Show reputation bar","repEnabled",T.refreshRep)
+            action("Reputation bar","Center at top",T.resetRep)
+            toggle("Equip Rak’shiri gloves while mounted","autoGloves",T.updateHands)
+            ui.line(y+12,"Hold Shift at Rivern Frostwind to handle quests manually.")
+           elseif tab==2 then
+            toggle("Show party progress","partyProgress",T.refreshProgress)
+            action("Party progress","Reset position",T.resetProgress)
+            toggle("Everyone at the village","announceVillage")
+            message("Village channel","villageChannel",{"Party","Only me"})
+            edit("villageMessage")
+            toggle("Party quest complete","announceDone")
+            message("Completion channel","doneChannel",{"Party","Guild","Officers","Only me"})
+            edit("doneMessage")
+            ui.line(y+10,"Only one party member should enable announcements.")
+           elseif tab==3 then
+            toggle("Show radar in Winterspring","radarEnabled",T.refreshRadar)
+            toggle("Share Hearthstone cooldown with party","radarSyncEnabled",T.refreshRadar)
+            step("Radar size","radarScale",65,160,5,"%",T.refreshRadar)
+            action("Party radar","Reset position and size",T.resetRadar)
+            ui.line(y+12,"The radar hides while Craydar is visible.")
+           elseif tab==4 or tab==5 then
+            local ready=tab==4
+            local k=ready and "ready" or "eko"
+            toggle("On-screen alert",k.."Screen")
+            toggle("Party message",k.."Chat")
+            toggle("Sound",k.."Sound")
+            step("Duration",k.."Duration",1,10,1," s")
+            if not ready then
+             toggle("Arrow and sync","ekoArrow")
+             step("Icon size","iconSize",40,128,8," px")
+            end
+            action("Preview",ready and "Test Ready" or "Test E’ko",ready and T.testReady or (not ready and T.testEko))
+           else
+            step("Horizontal","positionX",-600,600,20,"")
+            step("Vertical","positionY",-350,350,20,"")
+            action("Reset all Tiger Gang settings","Restore defaults",T.reset)
+           end
+          end
+          S.registerPanel("TigerGang","Tiger Gang",{"General","Party","Radar","Ready","E’ko","Position"},render)
+          S.openTigerGang=function() S.selectPanel("TigerGang",1) end
+          if S.tigerGang then
+           S.tigerGang.open=S.openTigerGang
+           S.tigerGang.openRadarOptions=function() S.selectPanel("TigerGang",3) end
+          end
+          CODE
+          cat > build.py <<'CODE'
+          from pathlib import Path
+          import zipfile,hashlib,re
+          names=['RASPUI','RASPUI_GPS','RASPUI_TigerGang']
+          for n,h in zip(names,['2aaff4069bc88c1fffb9767f1b990abc7eecd08c59bf39a48f89a8d5094a4774','2031274ad2698e98277b024be440e421770e450fa3670b1baa521bb21df8883b','a51a017aa5b2afd55119cd428c7d116580cc2118960e15625ba031cffc161c12']):
+           p=Path('base/'+n+'.zip')
+           assert hashlib.sha256(p.read_bytes()).hexdigest()==h
+           with zipfile.ZipFile(p) as z:
+            assert all(k.startswith(n+'/') and '..' not in k for k in z.namelist())
+            z.extractall()
+           toc=Path(n+'/'+n+'.toc')
+           t=re.sub('(?m)^## Version: .*','## Version: 2.0.60',toc.read_text())
+           if n!='RASPUI': t=t.rstrip()+'\nPanel.lua\n'
+           toc.write_text(t)
+          p=Path('RASPUI/DesignPreview.lua')
+          s=p.read_text()
+          a=s.index(' local function gps()')
+          b=s.index(' local index,instance',a)
+          gps=s[a:b].replace(' local function gps()', '''local S=RASPUIShared
+          if not S or not S.registerPanel then return end
+          S.registerPanel("GPS","GPS",{"New waypoint","Active waypoint"},function(ui,part)
+            local field,line,btn,label,locked=ui.field,ui.line,ui.btn,ui.label,InCombatLockdown''').replace('notice="Waypoint changed" reset() draw()', 'ui.select(2,"Waypoint changed")').replace('notice="Coordinates must be between 0 and 100" draw()', 'ui.status("Coordinates must be between 0 and 100") ui.refresh()').replace('notice=ok and "Waypoint saved" or "Map unavailable"\n   if ok then part=2 reset() end\n   draw()', 'if ok then ui.select(2,"Waypoint saved") else ui.status("Map unavailable") ui.refresh() end').replace('part=1 reset() notice="" draw()', 'ui.select(1)')
+          gps=gps.rstrip()[:-3]+'''end)
+          S.openGPS=function(edit) S.selectPanel("GPS",edit==true and 2 or 1) end
+          '''
+          Path('RASPUI_GPS/Panel.lua').write_text(gps)
+          Path('RASPUI_TigerGang/Panel.lua').write_bytes(Path('Tiger.lua').read_bytes())
+          s=s[:a]+s[b:]
+          s=s.replace('local function init()', '''local panels={}
+          function S.registerPanel(id,title,tabs,render)
+           if type(id)~="string" or type(title)~="string" or type(tabs)~="table" or #tabs==0 or type(render)~="function" then return end
+           local index
+           for i,m in ipairs(mods) do if m[1]==id then index=i break end end
+           if not index then
+            index=#mods+1
+            table.insert(sections[2],index)
+           end
+           mods[index]={id,title,tabs}
+           panels[id]={index=index,render=render}
+          end
+          local function visible(i)
+           local id=mods[i][1]
+           if panels[id] then return true end
+           if id=="Debuffs" then
+            for _,key in ipairs({"Pull","Repair","Roster"}) do if S.moduleAvailable(key) then return true end end
+           end
+           return S.moduleAvailable(id)
+          end
+          local function init()''')
+          s=s.replace('local current,part=4,1','''local current,part=4,1
+           if not visible(current) then
+            current=nil
+            for i=1,#mods do if visible(i) then current=i break end end
+           end''').replace('local profiles=false','local profiles=not current')
+          s=s.replace('if (mods[i][2]', 'if visible(i) and (mods[i][2]').replace('if i==17 then','if i>=17 then').replace('27,"C",14','27,mods[i][2]:sub(1,1),14')
+          s=s.replace('if id=="GPS" then return gps() end','''if panels[id] then
+             local api={btn=btn,box=box,label=label,line=line,refresh=draw,
+              status=function(v) notice=v end,
+              select=function(i,v) resetPage() part=i notice=v or "" draw() end,
+              field=function(k,...) return field(id.."."..k,...) end}
+             return panels[id].render(api,part)
+            end
+            if id=="GPS" then line(145,"Update GPS in RASPUI Updater.") return end''')
+          s=s.replace(' S.dashboard=f',''' S.selectPanel=function(id,i)
+            local page=panels[id]
+            if not page or not mods[page.index][3][i or 1] then return end
+            resetPage() current=page.index part=i or 1 profiles=false
+            S.home()
+           end
+           S.dashboard=f''')
+          s=s.replace('if current==i then active','if not profiles and current==i then active').replace('if ok then if not locked() or attached','if ok then if panels[id] or not locked() or attached')
+          s=s.replace('if S.moduleAvailable(id) or on then','if panels[id] or S.moduleAvailable(id) or on then')
+          s=s.replace('GPS={"New waypoint","Active waypoint"},','').replace('{"GPS","GPS",{"Arrow","Waypoint"}}','{"GPS","GPS",{"Settings"}}')
+          s=s.replace("visible(","isListed(")
+          p.write_text(s)
+          for n in names:
+           with zipfile.ZipFile(n+'.zip','w',zipfile.ZIP_DEFLATED) as out:
+            for f in sorted(Path(n).rglob('*')):
+             if f.is_file(): out.write(f)
+           with zipfile.ZipFile(n+'.zip') as z: assert z.testzip() is None
+          CODE
+          cat > test.lua <<'CODE'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return rawget(o,"shown") end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          local S=RASPUIShared
+          S.L=function(s)return s end
+          S.cfg={active={}}
+          S.enabled=function()return true end
+          strlower=string.lower
+          UnitFullName=function()return "Raspu","Sitoh","Realm" end
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          local preview
+          methods.SetMovable=function(o,b)o.movable=b end
+          methods.SetClampedToScreen=function(o,b)o.clamped=b end
+          methods.RegisterForDrag=function(o,b)o.dragbutton=b end
+          local starts,stops=0,0
+          methods.StartMoving=function(o)assert(o==preview) starts=starts+1 end
+          methods.StopMovingOrSizing=function(o)assert(o==preview) stops=stops+1 end
+          methods.GetScale=function(o)return rawget(o,"scale") or 1 end
+          methods.GetEffectiveScale=function(o)return o:GetScale() end
+          methods.SetScale=function(o,v)o.scale=v end
+          function CreateFrame(kind,name,parent)
+           local o=obj() events=events or o
+           if parent then o.parent=parent end
+           if name then _G[name]=o end
+           if name=="RASPUIDesignPreview" then preview=o end
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          methods.SetParent=function(o,p)o.parent=p end
+          methods.GetParent=function(o)return rawget(o,"parent") end
+          methods.GetWidth=function(o)return rawget(o,"w") or 1920 end
+          methods.GetHeight=function(o)return rawget(o,"h") or 1080 end
+          methods.GetFrameLevel=function()return 10 end
+          methods.IsProtected=function()return false end
+          methods.GetChildren=function()end
+          methods.GetRegions=function()end
+          methods.GetName=function()return nil end
+          methods.GetObjectType=function()return "Frame" end
+          methods.GetScript=function(o,key)return rawget(o,key) end
+          S.cfg.layout={} S.cfg.profiles={}
+          methods.GetNumPoints=function()return 0 end
+          methods.GetFrameStrata=function()return "DIALOG" end
+          methods.IsClampedToScreen=function()return false end
+          methods.HookScript=function(o,key,fn)local old=rawget(o,key) o[key]=function(...)if old then old(...) end fn(...) end end
+          methods.Hide=function(o) if o:IsShown() then o.shown=false if rawget(o,"OnHide") then o:OnHide() end end end
+          methods.Show=function(o) if not o:IsShown() then o.shown=true if rawget(o,"OnShow") then o:OnShow() end end end
+          SlashCmdList={}
+          assert(loadfile('RASPUI/Hub.lua'))('RASPUI',S)
+          for _,v in ipairs(S.modules) do S.cfg.active[v[1]]=true end
+          S.cfg.active.Fog=true
+          events=nil
+          assert(loadfile('RASPUI/DesignPreview.lua'))('RASPUI',S)
+          local installed={GPS=arg[1]=="gps" or arg[1]=="both",TigerGang=arg[1]=="tiger" or arg[1]=="both"}
+          S.moduleAvailable=function(id)return installed[id]==true end
+          S.cfg.active=installed
+          S.db={winterspring={readyDuration=6}}
+          S.locale="enUS"
+          S.profiles=function() local p=RUIProfiles or S.window("RUIProfiles","Profiles",488,195) p:Show() end
+          local find,login=search,events
+          local point
+          C_Map={GetBestMapForUnit=function()return 68 end,GetMapInfo=function()return {name="Test"}end,SetUserWaypoint=function(v)point=v end,GetUserWaypoint=function()return point end,ClearUserWaypoint=function()point=nil end}
+          UiMapPoint={CreateFromCoordinates=function(id,x,y)return {uiMapID=id,position={GetXY=function()return x,y end}} end}
+          C_SuperTrack={SetSuperTrackedUserWaypoint=function()end}
+          RASPUI_GPSDB={}
+          if installed.GPS then
+           assert(loadfile("RASPUI_GPS/GPS.lua"))("RASPUI_GPS",{})
+           assert(loadfile("RASPUI_GPS/Panel.lua"))()
+          end
+          if installed.TigerGang then
+           assert(loadfile("RASPUI_TigerGang/Config.lua"))()
+           assert(loadfile("RASPUI_TigerGang/Panel.lua"))()
+          end
+          login:OnEvent("PLAYER_LOGIN")
+          find=search
+          S.home()
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1100 and b.y+b.h<=684)
+             if b.y==77 and b.h==1 and b.w==1098 then divider=true end
+            end
+           end
+           assert(divider)
+           local checks={}
+           for _,o in ipairs(controls) do
+            if rawget(o,"key") and rawget(o,"shown") then
+             for _,p in ipairs(checks) do
+              assert(o.x+o.w<=p.x or p.x+p.w<=o.x or o.y+o.h<=p.y or p.y+p.h<=o.y,o.key.." overlaps "..p.key)
+             end
+             checks[#checks+1]=o
+            end
+           end
+          end
+          local function check()
+           assert(preview:IsShown() and not get("Move") and not get("Open module") and not get("Classic"))
+           assert(not has("Settings could not load"))
+           bounds()
+          end
+          check()
+          assert((get("GPS")~=nil)==installed.GPS)
+          assert((get("Tiger Gang")~=nil)==installed.TigerGang)
+          if installed.GPS then
+           click("GPS")
+          local fields={}
+          for _,o in ipairs(controls) do if rawget(o,"OnTextChanged") and o~=find then table.insert(fields,o) end end
+          assert(#fields==3)
+           fields[1]:SetText("42,5") fields[2]:SetText("31.7") fields[3]:SetText("Camp")
+           click("Save waypoint") assert(point and RASPUI_GPSDB.active.desc=="Camp")
+           S.openGPS(true) check() assert(not RUIGPSOptions)
+           fields[3]:SetText("Camp2") click("Save waypoint") assert(RASPUI_GPSDB.active.desc=="Camp2")
+           click("Clear waypoint") assert(not point)
+          end
+          if installed.TigerGang then
+           click("Tiger Gang")
+           for _,tab in ipairs({"General","Party","Radar","Ready","E’ko","Position"}) do click(tab) check() end
+           click("Ready") assert(S.tigerGang.cfg.readyDuration==6) click("+") assert(S.db.winterspring.readyDuration==7)
+           click("Radar") click("+") assert(S.tigerGang.cfg.radarScale==105)
+           click("Party") click("|cff54e4d3On|r") assert(not S.tigerGang.cfg.partyProgress)
+           assert(not RASPUITigerGangPanel and not RASPUITigerGangRadarSettings)
+           if installed.GPS then click("GPS") assert(get("Save waypoint") and not get("Radar")) end
+          end
+          click("Profiles") check()
+          print("PASS",arg[1])
+          CODE
+          cat > layer <<'CODE'
+          setting("useMinimap",true)
+          local overlay,ringLayer,ringSize
+          local pointers={}
+          local function segment(parent)
+           local l=parent:CreateLine(nil,"OVERLAY")
+           l:SetThickness(2)
+           return l
+          end
+          local function plot(l,x,y,a,b,r,g,blue,alpha)
+           l:SetStartPoint("CENTER",overlay,x,y)
+           l:SetEndPoint("CENTER",overlay,a,b)
+           l:SetColorTexture(r,g,blue,alpha)
+           l:Show()
+          end
+          local function setup(mm)
+           if overlay then overlay:Hide() end
+           overlay=CreateFrame("Frame",nil,mm)
+           overlay:SetAllPoints(mm)
+           overlay:EnableMouse(false)
+           overlay:SetFrameLevel(mm:GetFrameLevel()+3)
+           T.minimapRadar=overlay
+           ringSize=nil
+           ringLayer=CreateFrame("Frame",nil,overlay)
+           ringLayer:SetAllPoints(overlay)
+           ringLayer:EnableMouse(false)
+           ringLayer.parts={}
+           for i=1,72 do
+            local l=segment(ringLayer)
+            l:SetThickness(1)
+            ringLayer.parts[i]=l
+           end
+           for i=1,4 do
+            local p=CreateFrame("Frame",nil,overlay)
+            p:SetAllPoints(overlay)
+            p:EnableMouse(false)
+            p.left=segment(p) p.right=segment(p)
+            p.text=p:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+            style(p.text,11)
+            pointers[i]=p
+           end
+          end
+          local function mapRender(map)
+           local mm=Minimap
+           if not mm or not read(mm.IsVisible,mm) then if overlay then overlay:Hide() end return end
+           local w,h=read(mm.GetWidth,mm),read(mm.GetHeight,mm)
+           if not numeric(w) or not numeric(h) or math.min(w,h)<55 then if overlay then overlay:Hide() end return end
+           local width,height=read(C_Map.GetMapWorldSize,map)
+           local px,py=coord(map,"player")
+           if not px or not numeric(width) or not numeric(height) or width<=0 or height<=0 then if overlay then overlay:Hide() end return end
+           if not overlay or overlay:GetParent()~=mm then setup(mm) end
+           local size=math.min(w,h)*.5
+           local yards=read(C_Minimap and C_Minimap.GetViewRadius)
+           local r=numeric(yards) and yards>1 and size*radius/yards
+           if r and r>2 and r<=size-1 then
+            if ringSize~=r then
+             for i,l in ipairs(ringLayer.parts) do
+              local a,b=(i-1)*math.pi/36,i*math.pi/36
+              plot(l,r*math.cos(a),r*math.sin(a),r*math.cos(b),r*math.sin(b),.33,.89,.83,.62)
+             end
+             ringSize=r
+            end
+            ringLayer:Show()
+           else ringLayer:Hide() end
+           local rot=read(C_CVar and C_CVar.GetCVarBool or GetCVarBool,"rotateMinimap")
+           local angle=0
+           if rot then angle=read(GetPlayerFacing) end
+           local square=read(GetMinimapShape)=="SQUARE"
+           local used={}
+           for i=1,4 do
+            local p,u=pointers[i],units[i]
+            p:Hide()
+            if numeric(angle) and rot~=nil and read(UnitExists,u) and (not UnitIsConnected or read(UnitIsConnected,u)) then
+             local x,y=coord(map,u)
+             if x then
+              local dx,dy=(x-px)*width,(py-y)*height
+              local d=math.sqrt(dx*dx+dy*dy)
+              if d>radius+.000001 then
+               local c,s=math.cos(angle),math.sin(angle)
+               local a,b=(dx*c+dy*s)/d,(dy*c-dx*s)/d
+               local edge=square and 1/math.max(math.abs(a)/(w*.5-6),math.abs(b)/(h*.5-6)) or size-6
+               local j=0
+               for _,v in ipairs(used) do if a*v[1]+b*v[2]>.975 then j=j+1 end end
+               used[#used+1]={a,b}
+               local t=math.max(13,edge-j*18)
+               local tx,ty=t*a,t*b
+               local _,class=read(UnitClass,u)
+               local color=class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+               local red,green,blue=1,.77,.32
+               if color then red,green,blue=color.r,color.g,color.b end
+               plot(p.left,tx,ty,tx-9*a-5*b,ty-9*b+5*a,red,green,blue,1)
+               plot(p.right,tx,ty,tx-9*a+5*b,ty-9*b-5*a,red,green,blue,1)
+               p.text:ClearAllPoints()
+               p.text:SetPoint("CENTER",overlay,"CENTER",a*math.max(0,t-29),b*math.max(0,t-29))
+               p.text:SetText(tostring(math.floor(d+.5)))
+               p.text:SetShown(j==0)
+               p:Show()
+              end
+             end
+            end
+           end
+           overlay:Show()
+          end
+          CODE
+          cat > patch.py <<'CODE'
+          from pathlib import Path
+          p=Path('RASPUI_TigerGang/Radar.lua')
+          s=p.read_text()
+          s=s.replace('local function hide()\n',Path('layer').read_text()+'''
+          local function hide()
+              if overlay then overlay:Hide() end
+          ''')
+          s=s.replace('    if duplicate(now,force) then return hide() end','''    local busyAura=duplicate(now,force)
+              if cfg.useMinimap then
+                  if hud:IsShown() then stop() leave() hud:Hide() end
+                  sync(not busyAura and cfg.radarSyncEnabled==true)
+                  return mapRender(map)
+              end
+              if overlay then overlay:Hide() end
+              if busyAura then return hide() end''').replace('hud:IsShown() and .06 or .5','hud:IsShown() and .06 or cfg.useMinimap and .12 or .5')
+          s=s.replace('    if overlay then overlay:Hide() end\n local','    if overlay then overlay:Hide() end\n local')
+          p.write_text(s)
+          p=Path('RASPUI_TigerGang/Panel.lua')
+          s=p.read_text().replace('  step("Radar size"', '''  toggle("Use minimap","useMinimap",T.refreshRadar)
+            if c.useMinimap then
+             ui.line(y+12,"175 yd · Arrows show distant party members. The circle appears when it fits at the current zoom.")
+             return
+            end
+            step("Radar size"''')
+          p.write_text(s)
+          CODE
+          cat > radartest.lua <<'CODE'
+          local method={}
+          local function obj(p)
+           local f=setmetatable({parent=p,shown=true,children={},lines={}},{__index=function(_,k)return method[k] or function()end end})
+           if p then table.insert(p.children,f) end
+           return f
+          end
+          function CreateFrame(_,__,p)return obj(p)end
+          function method:GetParent()return self.parent end
+          function method:GetFrameLevel()return 1 end
+          function method:CreateTexture()return obj()end
+          function method:CreateFontString()return obj()end
+          function method:CreateLine() local l=obj() table.insert(self.lines,l)return l end
+          function method:SetStartPoint(_,__,x,y)self.x=x self.y=y end
+          function method:Hide()self.shown=false end
+          function method:Show()self.shown=true end
+          function method:IsShown()return self.shown end
+          function method:IsVisible()return self.shown end
+          function method:GetWidth()return 200 end
+          function method:GetHeight()return 200 end
+          local T={cfg={}}
+          RASPUIShared={tigerGang=T}
+          UIParent=obj() Minimap=obj(UIParent)
+          local d,view,rot,shape,missing=175,250,false,"SQUARE",false
+          function GetTime()return 50 end
+          function IsInGroup()return true end
+          function IsInRaid()return false end
+          function IsInInstance()return false end
+          function GetCVarBool()return rot end
+          function GetMinimapShape()return shape end
+          function GetPlayerFacing()return math.pi/2 end
+          function UnitExists(u)return u=="party1" end
+          C_Map={GetBestMapForUnit=function()return 1452 end,GetMapWorldSize=function()return 1000,1000 end,
+          GetPlayerMapPosition=function(_,u)if missing then return end return {x=.5+(u=="party1" and d/1000 or 0),y=.5}end}
+          C_Minimap={GetViewRadius=function()return view end}
+          local sync
+          T.radarSync={setEnabled=function(value)sync=value end}
+          dofile("RASPUI_TigerGang/Radar.lua")
+          local function run() T.refreshRadar() assert(not T.radarError,T.radarError) end
+          run()
+          local o=T.minimapRadar
+          local ring,p=o.children[1],o.children[2]
+          assert(o.shown and not T.radarFrame.shown and not p.shown and sync)
+          assert(ring.shown and ring.lines[1].x==70)
+          d=200 run() assert(p.shown and p.lines[1].x==94)
+          rot=true run() assert(math.abs(p.lines[1].y+94)<.001)
+          view=120 run() assert(not ring.shown and p.shown)
+          shape="ROUND" view=nil run() assert(not ring.shown and p.shown)
+          ForeverAuras={GetRegion=function()return {_craydarHud=obj()} end}
+          run() assert(not sync and o.shown and p.shown)
+          missing=true run() assert(not o.shown)
+          missing=false d=150 run() assert(o.shown and not p.shown)
+          T.cfg.radarEnabled=false run() assert(not o.shown and not T.radarFrame.shown)
+          print("PASS radius rotation edge missing data Craydar visibility and threshold")
+          CODE
+          python3 build.py
+          python3 patch.py
+          sed -i 's/^## Version:.*/## Version: 2.0.61/' RASPUI_TigerGang/RASPUI_TigerGang.toc
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile('RASPUI_TigerGang.zip','w',zipfile.ZIP_DEFLATED) as z:
+           for f in sorted(Path('RASPUI_TigerGang').glob('*')):z.write(f)
+          PY
+      - name: Test four installation combinations
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          luac5.1 -p RASPUI/DesignPreview.lua RASPUI_GPS/Panel.lua RASPUI_TigerGang/Panel.lua
+          for mode in none gps tiger both; do lua5.1 test.lua "$mode"; done
+          lua5.1 radartest.lua
+          sha256sum RASPUI*.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modules-2061
+          path: |
+            RASPUI*.zip
+            checksum
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: modules-2061
+      - name: Publish and compare the three independent downloads
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in RASPUI_GPS RASPUI_TigerGang RASPUI; do
+            version=2.0.60
+            if [ "$name" = RASPUI_TigerGang ]; then version=2.0.61; fi
+            tag="addon-${name}-v${version}"
+            gh release create "$tag" "$name.zip" --latest=false --target "$GITHUB_SHA" --title "$name $version" --notes "GPS y Tiger Gang independientes. Radar de minimapa de Tiger Gang en pruebas en Winterspring. Usa el núcleo 2.0.60. Pruebas simuladas, pendiente validación dentro de WoW."
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+          done
