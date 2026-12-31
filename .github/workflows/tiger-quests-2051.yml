@@ -1,0 +1,131 @@
+name: Tiger Gang 2.0.51 · Mensaje de misiones restantes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/tiger-quests-2051.yml']
+permissions: {}
+jobs:
+  quests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Descargar Tiger Gang 2.0.50
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download addon-RASPUI_TigerGang-v2.0.50 -p RASPUI_TigerGang.zip -D before
+      - name: Probar clics y comparar archivos
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          echo '56e4293ac79d3a1154ab9838a48f10934cd3755566707169303f568b65c4cbb9  before/RASPUI_TigerGang.zip' | sha256sum -c
+          unzip -qo before/RASPUI_TigerGang.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("RASPUI_TigerGang/Reputation.lua")
+          s=p.read_text()
+          a=s.index('    local msg=ranks[r]',s.index('f:SetScript("OnMouseUp"'))
+          b=s.index('    local send=',a)
+          assert 'math.ceil(remaining*n/gained)' in s[a:b]
+          s=s[:a]+'''    local left
+              if total>=42000 then
+                  left=0
+              elseif n and n>0 and gained>0 then
+                  left=math.ceil((42000-total)*n/gained)
+              end
+              local msg
+              if not left then
+                  msg=tr("Estimación pendiente de una entrega","Estimate pending a turn-in")
+              elseif left==1 then
+                  msg=tr("Me falta 1 quest","1 quest remaining")
+              else
+                  msg=tr("Me faltan "..left.." quests",left.." quests remaining")
+              end
+          '''+s[b:]
+          p.write_text(s)
+          p=Path("RASPUI_TigerGang/RASPUI_TigerGang.toc")
+          s=p.read_text()
+          assert s.count("## Version: 2.0.50")==1
+          p.write_text(s.replace("## Version: 2.0.50","## Version: 2.0.51"))
+          PY
+          luac5.1 -p RASPUI_TigerGang/Reputation.lua
+          cat > check.lua <<'LUA'
+          local t,here,afk,rep,shift,quest=0,true,false,6200,false,true
+          local frames,chat={},{}
+          local methods={SetScript=function(s,k,f)s.scripts[k]=f end,IsMouseOver=function()return true end,IsVisible=function()return true end,GetCenter=function()return 100,100 end,GetEffectiveScale=function()return 1 end,GetHeight=function()return 900 end,GetStringWidth=function()return 96 end,Show=function(s)s.visible=true end,Hide=function(s)s.visible=false end}
+          local function obj() return setmetatable({scripts={}},{__index=function(_,k)return methods[k] or function()end end}) end
+          methods.CreateTexture=obj;methods.CreateFontString=obj
+          UIParent=obj()
+          function CreateFrame()local f=obj();frames[#frames+1]=f;return f end
+          RASPUIShared={locale=arg[1],tigerGang={cfg={},inWinter=function()return here end,say=function()end}}
+          function GetTime()return t end
+          function UnitIsAFK()return afk end
+          function IsShiftKeyDown()return shift end
+          local group=true
+          function IsInGroup()return group end
+          function SendChatMessage(m,c)assert(c=="PARTY");chat[#chat+1]=m end
+          C_Reputation={GetFactionDataByID=function() return {reaction=rep>=42000 and 8 or 5,currentReactionThreshold=3000,nextReactionThreshold=9000,currentStanding=rep} end}
+          local done=false
+          C_QuestLog={IsOnQuest=function(id)return quest and id==5201 end,IsComplete=function(id)return done and id==5201 end}
+          dofile("RASPUI_TigerGang/Reputation.lua")
+          local f=frames[1]
+          local function fire(e,id)f.scripts.OnEvent(f,e,id)end
+          local function click()f.scripts.OnMouseDown(f,"LeftButton");f.scripts.OnMouseUp(f,"LeftButton")end
+          fire("PLAYER_ENTERING_WORLD");fire("QUEST_ACCEPTED",5201)
+          t=15;here=false;fire("ZONE_CHANGED_NEW_AREA")
+          t=915;here=true;fire("ZONE_CHANGED_NEW_AREA")
+          t=930;afk=true;fire("PLAYER_FLAGS_CHANGED")
+          t=1930;afk=false;fire("PLAYER_FLAGS_CHANGED")
+          t=1960;rep=6300;fire("UPDATE_FACTION");fire("QUEST_TURNED_IN",5201)
+          local function expected(k)
+           if arg[1]=="esES" then return k==1 and "Me falta 1 quest" or "Me faltan "..k.." quests" end
+           return k==1 and "1 quest remaining" or k.." quests remaining"
+          end
+          local function check(value,k)
+           rep=value;fire("UPDATE_FACTION");click()
+           assert(#chat==k and chat[k]==expected(math.ceil((42000-value)/100)),tostring(chat[k]))
+           print(chat[k])
+          end
+          check(6300,1)
+          shift=true;click();shift=false;assert(#chat==1)
+          check(38300,2)
+          check(41899,3)
+          check(41900,4)
+          check(42000,5)
+          group=false
+          local log=print
+          local solo={}
+          print=function(m)solo[#solo+1]=m end
+          click()
+          print=log
+          assert(#chat==5 and #solo==1 and solo[1]==expected(0))
+          print("PASS "..arg[1].." party, solo, shift, rounding, singular, plural and zero")
+          LUA
+          lua5.1 check.lua esES
+          lua5.1 check.lua enUS
+          zip -qr RASPUI_TigerGang.zip RASPUI_TigerGang
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          def files(f):
+              with ZipFile(f) as z:
+                  assert z.testzip() is None
+                  return {k:z.read(k) for k in z.namelist() if not k.endswith('/')}
+          before=files('before/RASPUI_TigerGang.zip')
+          after=files('RASPUI_TigerGang.zip')
+          assert before.keys()==after.keys()
+          assert {k for k in before if before[k]!=after[k]}=={'RASPUI_TigerGang/Reputation.lua','RASPUI_TigerGang/RASPUI_TigerGang.toc'}
+          PY
+      - name: Publicar solo Tiger Gang y comprobar la descarga
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=addon-RASPUI_TigerGang-v2.0.51
+          gh release create "$tag" RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title "Tiger Gang 2.0.51" --notes "El clic en la barra de reputación indica únicamente las misiones restantes, en español o inglés. Se conservan la barra, el cálculo y el destino del mensaje."
+          gh release download "$tag" -p RASPUI_TigerGang.zip -D checked
+          cmp RASPUI_TigerGang.zip checked/RASPUI_TigerGang.zip
+          echo "PASS Tiger Gang 2.0.51"
