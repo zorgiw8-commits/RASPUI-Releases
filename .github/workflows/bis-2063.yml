@@ -1,0 +1,461 @@
+name: Native BiS and core switches 2.0.63
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bis-2063.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.60 -p RASPUI.zip -D base
+          gh release download addon-RASPUI_BiS-v2.0.1 -p RASPUI_BiS.zip -D base
+          cat > native <<'CODE'
+          -- Module-owned views. Keep legacy entry points for installations on older cores.
+          if not S.registerPanel then return end
+          local active,page,query,statsPage=1,1,"",1
+          local temp,session
+          local function copy(t) local a={} for k,v in pairs(t) do a[k]=v end return a end
+          local function itemColor(it)
+           local r,g,b=S.bisQuality(it.id or it.name)
+           return string.format("%02x%02x%02x",math.floor(255*r+.5),math.floor(255*g+.5),math.floor(255*b+.5))
+          end
+          local function render(u,tab)
+           if not T.me then return u.line(150,"Character data unavailable") end
+           local _,class=UnitClass("player")
+           T.me.bis=T.me.bis or {class=class,index=1}
+           local d=temp or T.me.bis
+           d.checked=d.checked or {} d.last=d.last or {} d.plans=d.plans or {}
+           if not S.bisLists[d.class] then d.class="ROGUE" end
+           local list=S.bisLists[d.class]
+           if not list[d.index] then d.index=1 end
+           local spec,phase=S.bisPhase(list[d.index],d)
+           local key=spec.slug
+           if session~=key then session=key active=1 page=1 statsPage=1 query="" end
+           local base={}
+           for _,v in ipairs(spec.items) do
+            base[v[1]]={name=v[2],id=v[7] or S.bisIDs[v[2]],source=(v[3] or "").." "..(v[4] or ""),enchant=v[5]}
+           end
+           if base[15] and not base[16] then base[15].two=true end
+           local plan=d.plans[key] or base
+           local equipped=S.bisEquippedPlan(spec)
+           local function repaint(msg) u.status(msg or "") u.refresh() end
+           local function choose(k,it)
+            local set=copy(plan)
+            local v=copy(it)
+            if not v.link and not v.enchant and not v.enchantID and base[k] then v.enchant=base[k].enchant end
+            set[k]=v
+            if k==15 and (v.two or S.bisKind(v.id)=="INVTYPE_2HWEAPON") then set[16]=nil end
+            if k==16 and set[15] and (set[15].two or S.bisKind(set[15].id)=="INVTYPE_2HWEAPON") then set[15]=nil end
+            d.plans[key]=set repaint("Saved")
+           end
+           local function item(x,y,w,k,it,fn)
+            if not it then return u.btn(x,y,w,slots[k].."   —",fn) end
+            local hex=itemColor(it)
+            local name,link,_,level=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,it.id or it.name)
+            local b=u.btn(x,y,w,"",fn)
+            u.box(x,y,w,26,"25282b",hex)
+            u.label(x+8,y,w-52,26,name or it.name or tostring(it.id),14,hex)
+            u.label(x+w-48,y,40,26,level and tostring(level) or "",13,nil,"RIGHT")
+            b:SetScript("OnEnter",function(self)
+             if not GameTooltip then return end
+             GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+             if it.id then GameTooltip:SetHyperlink(it.link or link or "item:"..it.id) else GameTooltip:SetText(it.name or "") end
+             if it.source then GameTooltip:AddLine(it.source,.34,.86,.8,true) end
+             GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+           end
+           local ci=1
+           for i,v in ipairs(classes) do if v[1]==d.class then ci=i end end
+           u.btn(227,122,165,colored(d.class,classes[ci][2]),function()
+            if temp then return end
+            d.class=classes[ci%#classes+1][1] d.index=d.last[d.class] or 1 u.select(tab)
+           end)
+           u.btn(400,122,212,LL(spec.title),function()
+            d.index=d.index%#list+1 d.last[d.class]=d.index u.select(tab)
+           end)
+           u.btn(620,122,164,phase,function() S.bisPhase(list[d.index],d,true) u.select(tab) end)
+           u.btn(792,122,276,temp and "Back · "..temp.inspectName or "Inspect target",function()
+            if temp then temp=nil u.select(1) return end
+            local inspect={}
+            S.requestBiSInspect(function(c)
+             local l=S.bisLists[c] if not l then return end
+             inspect={class=c,index=c==d.class and d.index or d.last[c] or 1,phase=d.phase,plans={}}
+             if not l[inspect.index] then inspect.index=1 end
+             return S.bisPhase(l[inspect.index],inspect)
+            end,function(set,req)
+             local sp=S.bisPhase(S.bisLists[inspect.class][inspect.index],inspect)
+             inspect.plans[sp.slug]=set inspect.inspectName=req.name temp=inspect
+             if S.dashboard:IsShown() and S.activePanel=="BiS" then S.selectPanel("BiS",1) end
+            end,T.say)
+           end)
+           if tab==1 then
+            local worn={}
+            for _,v in pairs(equipped) do if v.id then worn[v.id]=(worn[v.id] or 0)+1 end end
+            local count,display=0,0
+            for i=1,17 do
+             local k=i==17 and (base[18] or plan[18]) and 18 or i
+             local v=plan[k]
+             local token=key..":"..k..":"..(v and v.name or "")
+             local have=v and v.id and (worn[v.id] or 0)>0
+             if have then worn[v.id]=worn[v.id]-1 end
+             local done=have or d.checked[token]
+             if v and done then count=count+1 end
+             if not d.missing or (v and not done) then
+             local x=226+429*math.floor(display/9)
+             local y=167+42*(display%9)
+             display=display+1
+             u.label(x,y,91,26,slots[k],12,"b9c3c6")
+             item(x+93,y,283,k,v,function() active=k page=1 query="" u.select(2) end)
+             if v then u.btn(x+381,y,30,done and "|cff54e4d3+|r" or "–",function() d.checked[token]=not d.checked[token] or nil repaint() end) end
+             end
+            end
+            u.btn(227,558,186,"Equipped",function()
+             if next(equipped) and class==d.class and not temp then d.plans[key]=equipped repaint("Equipped items loaded") else repaint("Select your character class first") end
+            end)
+            u.btn(423,558,186,"Reset to BiS",function() d.plans[key]=nil repaint() end)
+            u.btn(620,558,170,d.missing and "Show all" or "Missing only",function() d.missing=not d.missing repaint() end)
+            u.label(814,558,205,26,count.." collected",14)
+           elseif tab==2 then
+            local k=active
+            local function move(delta)
+             local n=((math.min(17,k)-1+delta)%17)+1
+             active=n==17 and base[18] and 18 or n page=1 query="" u.select(2)
+            end
+            u.btn(226,168,34,"<",function() move(-1) end)
+            u.label(262,168,155,26,slots[k],14,nil,"CENTER")
+            u.btn(419,168,34,">",function() move(1) end)
+            item(468,168,598,k,plan[k],function()end)
+            local e=u.field("item",5,94,550,query)
+            e:SetMaxLetters(350)
+            local choices,seen={},{}
+            local function add(v)
+             if not v or not v.name or seen[v.id or v.name] then return end
+             seen[v.id or v.name]=true choices[#choices+1]=v
+            end
+            if query=="" then
+             add(base[k]) add(equipped[k])
+             for _,r in ipairs(spec.options and spec.options[k] or {}) do add({id=r[1],name=r[2],source=r[3]}) end
+             for _,r in ipairs(spec.items) do if r[1]==k and r[6] and r[6]~="" then add({id=S.bisIDs[r[6]],name=r[6]}) end end
+            else
+             local id=tonumber(query:match("item:(%d+)") or query)
+             if id then
+              local name=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,id)
+              if S.bisAccepts(k,S.bisKind(id)) then add({name=name or "Item "..id,id=id,link=query:match("item:") and query or nil}) end
+             else
+              for _,v in ipairs(S.bisSearch(query,k,equipped)) do add(v) end
+             end
+            end
+            u.btn(785,212,176,"Name / ID / link",function() query=e:GetText():match("^%s*(.-)%s*$") page=1 repaint() end)
+            u.btn(968,212,98,"Clear",function() query="" page=1 u.select(2) end)
+            if #choices==0 then u.line(265,"No matching item for this slot. Check the ID or retry after item data loads.") end
+            for i=1,7 do
+             local v=choices[(page-1)*7+i]
+             if v then
+              local y=218+36*i
+              item(226,y,442,k,v,function() choose(k,v) end)
+              u.label(681,y,385,26,v.source or "",13)
+             end
+            end
+            if page>1 then u.btn(227,512,110,"Previous",function()page=page-1 repaint()end) end
+            if page*7<#choices then u.btn(354,512,110,"Next",function()page=page+1 repaint()end) end
+            if plan[k] and S.bisCanEnchant(plan[k],k,d.class) then
+             local enc=u.field("enchant",6,440,378,"")
+             local function apply(q)
+              local id,name=S.bisEnchantSelection(q,k,plan[k],d.class)
+              if not id then return repaint(name) end
+              local it=copy(plan[k]) it.enchantID=id it.enchant=name choose(k,it)
+             end
+             u.btn(615,558,150,"Apply enchant",function()apply(enc:GetText())end)
+             u.btn(775,558,150,"Recommended",function()apply(base[k] and base[k].enchant or "")end)
+             u.btn(935,558,130,"Remove",function()apply("0")end)
+             u.label(490,512,570,26,S.bisEnchantInfo(plan[k],k,d.class) or "",14)
+            end
+           elseif tab==3 then
+            local a,n,total,unknown,procs=S.bisSumGear(plan,d.class)
+            local b,known,worn=S.bisSumGear(equipped,class)
+            local keys,seen={},{}
+            for _,t in ipairs({a,b}) do for k in pairs(t) do if not seen[k] then keys[#keys+1]=k seen[k]=true end end end
+            table.sort(keys)
+            statsPage=math.min(statsPage,math.max(1,math.ceil(#keys/11)))
+            u.line(164,"Item stats    ·    Plan "..n.."/"..total.."    ·    Equipped "..known.."/"..worn.."    ·    Unresolved enchants "..unknown.."    ·    Procs "..procs)
+            for i,t in ipairs({"Attribute","Equipped","Plan","Difference"}) do u.label(({231,608,765,921})[i],200,150,26,t,14,"54e4d3") end
+            for i=1,11 do
+             local k=keys[11*(statsPage-1)+i]
+             if k then
+              local y=200+30*i
+              local v,w=a[k] or 0,b[k] or 0
+              u.label(231,y,365,26,S.bisStatLabel(k),14)
+              u.label(608,y,145,26,tostring(w),14)
+              u.label(765,y,145,26,tostring(v),14)
+              u.label(921,y,145,26,string.format("%+.2f",v-w),14,v>=w and "54e4d3" or "ff8277")
+             end
+            end
+            u.btn(230,563,125,"Refresh",u.refresh)
+            if statsPage>1 then u.btn(636,563,125,"Previous",function()statsPage=statsPage-1 repaint()end) end
+            if statsPage*11<#keys then u.btn(772,563,125,"Next",function()statsPage=statsPage+1 repaint()end) end
+           else
+            u.line(180,"WoWSims · Equipment JSON")
+            local e=u.field("json",10,176,830,"")
+            e:SetMaxLetters(32000)
+            local function export(real)
+             local gear,missing,ench=S.bisExportItems(d,spec,real)
+             e:SetText("") e:ClearFocus()
+             if #missing>0 then return repaint("Missing IDs: "..table.concat(missing,", ")) end
+             if not next(gear) then return repaint("No equipment available") end
+             e:SetText(S.bisGearJSON(gear)) e:SetFocus() e:HighlightText()
+             repaint(#ench>0 and ("Unresolved enchantments: "..#ench) or "Ctrl+C · Import > JSON")
+            end
+            u.btn(230,235,220,"Equipped",function()export(true)end)
+            u.btn(461,235,220,"Selected BiS",function()export(false)end)
+            u.btn(694,235,220,"Select text",function() e:SetFocus() e:HighlightText() end)
+            u.line(348,"Copy the selected gear with Ctrl+C and import it in WoWSims. Configure talents and race separately.")
+           end
+          end
+          S.registerPanel("BiS","BiS",{"Equipment","Alternatives","Statistics","Export"},render)
+          S.openBiS=function() S.selectPanel("BiS",1) end
+          CODE
+          cat > switches <<'CODE'
+           local function switch(x,y,w,on,fn)
+            local left=x+w-42
+            local function dot(a,sz,layer,r,g,b)
+             local t=take(layer,a,y+(26-sz)/2,sz,sz)
+             t:SetTexture("Interface\\AddOns\\RASPUI\\Circle")
+             t:SetVertexColor(r,g,b,1)
+            end
+            local r,g,b=.29,.32,.36
+            if on then r,g,b=.14,.76,.68 end
+            dot(left,22,6,r,g,b)
+            dot(left+20,22,6,r,g,b)
+            local mid=take(6,left+11,y+2,20,22)
+            mid:SetColorTexture(r,g,b,1) mid:SetVertexColor(1,1,1,1)
+            dot(left+(on and 22 or 2),18,7,1,1,1)
+            return hit(left-2,y,46,26,"toggle-"..x.."-"..y,fn)
+           end
+           local function btn(x,y,w,s,fn)
+            local plain=s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+            if plain=="On" or plain=="Off" or plain=="Enabled" or plain=="Disabled" or plain==S.L("Activado") or plain==S.L("Desactivado") then
+             return switch(x,y,w,plain=="On" or plain=="Enabled" or plain==S.L("Activado"),fn)
+            end
+          CODE
+          cat > build.py <<'CODE'
+          from pathlib import Path
+          import zipfile,hashlib
+          for n,sha in [('RASPUI','6c6c7760b9efcb9c6e198681e97b3c6ce1f834f43da4774a9af9d3f3b1f20a58'),('RASPUI_BiS','6217f898af34383809da40c651e9fb9a15ec8ae822fe82e21a02b18c7a13388e')]:
+           p=Path('base/'+n+'.zip')
+           assert hashlib.sha256(p.read_bytes()).hexdigest()==sha
+           with zipfile.ZipFile(p) as z:
+            assert all(k.startswith(n+'/') and '..' not in k for k in z.namelist())
+            z.extractall()
+           p=Path(n+'/'+n+'.toc')
+           p.write_text(p.read_text().replace('## Version: 2.0.60','## Version: 2.0.63').replace('## Version: 2.0.1\n','## Version: 2.0.63\n'))
+          p=Path('RASPUI/DesignPreview.lua')
+          s=p.read_text().replace(' local function btn(x,y,w,s,fn)\n',Path('switches').read_text())
+          s=s.replace('b.key=name b:Enable()', 'b:SetScript("OnEnter",nil) b:SetScript("OnLeave",nil) b.key=name b:Enable()')
+          s=s.replace('local t=take(6,x,y,w,h)','local t=take(6,x,y,w,h) t:SetVertexColor(1,1,1,1)')
+          s=s.replace('t:SetTexture("Interface\\\\AddOns\\\\RASPUI\\\\Circle")','t:SetTexCoord(0,1,0,1) t:SetTexture("Interface\\\\AddOns\\\\RASPUI\\\\Circle")')
+          s=s.replace('local mid=take(6,left+11,y+2,20,22)','local mid=take(6,left+11,y+2,20,22) mid:SetTexCoord(0,1,0,1)')
+          s=s.replace('btn(946,26,130,on and "Enabled" or "Disabled",function()', 'switch(1034,26,42,on,function()')
+          s=s.replace('  keyPage=id..part','  S.activePanel=id\n  keyPage=id..part')
+          p.write_text(s)
+          p=Path('RASPUI_BiS/BiS/Planner.lua')
+          s=p.read_text()
+          a=s.index(' local function findByName(query)')
+          b=s.index(' local function custom()',a)
+          p.write_text(s+'\nS.bisKind=kind S.bisAccepts=accepts S.bisStatLabel=label\n'+s[a:b].replace('local function findByName(query)','function S.bisSearch(query,active,player)'))
+          p=Path('RASPUI_BiS/BiS/Panel.lua')
+          p.write_text(p.read_text()+'\n'+Path('native').read_text())
+          for n in ('RASPUI','RASPUI_BiS'):
+           with zipfile.ZipFile(n+'.zip','w',zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(Path(n).rglob('*')):
+             if f.is_file():z.write(f)
+          CODE
+          cat > test.lua <<'CODE'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return rawget(o,"shown") end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          local S=RASPUIShared
+          S.L=function(s)return s end
+          S.cfg={active={}}
+          S.enabled=function()return true end
+          strlower=string.lower
+          UnitFullName=function()return "Raspu","Sitoh","Realm" end
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          local preview
+          methods.SetMovable=function(o,b)o.movable=b end
+          methods.SetClampedToScreen=function(o,b)o.clamped=b end
+          methods.RegisterForDrag=function(o,b)o.dragbutton=b end
+          local starts,stops=0,0
+          methods.StartMoving=function(o)assert(o==preview) starts=starts+1 end
+          methods.StopMovingOrSizing=function(o)assert(o==preview) stops=stops+1 end
+          methods.GetScale=function(o)return rawget(o,"scale") or 1 end
+          methods.GetEffectiveScale=function(o)return o:GetScale() end
+          methods.SetScale=function(o,v)o.scale=v end
+          function CreateFrame(kind,name,parent)
+           local o=obj() events=events or o
+           if parent then o.parent=parent end
+           if name then _G[name]=o end
+           if name=="RASPUIDesignPreview" then preview=o end
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          methods.SetParent=function(o,p)o.parent=p end
+          methods.GetParent=function(o)return rawget(o,"parent") end
+          methods.GetWidth=function(o)return rawget(o,"w") or 1920 end
+          methods.GetHeight=function(o)return rawget(o,"h") or 1080 end
+          methods.GetFrameLevel=function()return 10 end
+          methods.IsProtected=function()return false end
+          methods.GetChildren=function()end
+          methods.GetRegions=function()end
+          methods.GetName=function()return nil end
+          methods.GetObjectType=function()return "Frame" end
+          methods.GetScript=function(o,key)return rawget(o,key) end
+          S.cfg.layout={} S.cfg.profiles={}
+          methods.GetNumPoints=function()return 0 end
+          methods.GetFrameStrata=function()return "DIALOG" end
+          methods.IsClampedToScreen=function()return false end
+          methods.HookScript=function(o,key,fn)local old=rawget(o,key) o[key]=function(...)if old then old(...) end fn(...) end end
+          methods.Hide=function(o) if o:IsShown() then o.shown=false if rawget(o,"OnHide") then o:OnHide() end end end
+          methods.Show=function(o) if not o:IsShown() then o.shown=true if rawget(o,"OnShow") then o:OnShow() end end end
+          SlashCmdList={}
+          assert(loadfile('RASPUI/Hub.lua'))('RASPUI',S)
+          for _,v in ipairs(S.modules) do S.cfg.active[v[1]]=true end
+          S.db={}
+          S.locale="enUS"
+          UnitClass=function()return "Rogue","ROGUE" end
+          GetItemInfo=function(i)return nil end
+          GetItemStats=function(i)return {ITEM_MOD_AGILITY_SHORT=12}end
+          assert(loadfile("RASPUI/Data.lua"))("RASPUI",S)
+          S.tools.me={}
+          events=nil
+          assert(loadfile("RASPUI/DesignPreview.lua"))("RASPUI",S)
+          local login=events
+          for name in io.lines("RASPUI_BiS/RASPUI_BiS.toc") do
+           if name:match("%.lua$") then assert(loadfile("RASPUI_BiS/"..name))("RASPUI_BiS",{}) end
+          end
+          login:OnEvent("PLAYER_LOGIN")
+          S.home()
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1100 and b.y+b.h<=684)
+             if b.y==77 and b.h==1 and b.w==1098 then divider=true end
+            end
+           end
+           assert(divider)
+           local checks={}
+           for _,o in ipairs(controls) do
+            if rawget(o,"key") and rawget(o,"shown") then
+             for _,p in ipairs(checks) do
+              assert(o.x+o.w<=p.x or p.x+p.w<=o.x or o.y+o.h<=p.y or p.y+p.h<=o.y,o.key.." overlaps "..p.key)
+             end
+             checks[#checks+1]=o
+            end
+           end
+          end
+          local function check()
+           assert(preview:IsShown() and not get("Move") and not get("Open module") and not get("Classic"))
+           assert(not has("Settings could not load"))
+           bounds()
+          end
+          click("BiS") check()
+          assert(not RASPUIBiS and not get("Enabled") and not get("Disabled"))
+          click("toggle-1034-26") assert(not S.cfg.active.BiS) click("toggle-1034-26") assert(S.cfg.active.BiS)
+          click("Alternatives") check() click(">") check() click("<")
+          click("Statistics") check()
+          click("Export") check() click("Selected BiS") check()
+          local function json()
+           for _,v in ipairs(controls) do if rawget(v,"value") and tostring(v.value):find('"equipment"') then return v.value end end
+          end
+          assert(json())
+          click("Equipment") check()
+          local d=S.tools.me.bis
+          local gear=S.bisEquippedPlan
+          S.bisEquippedPlan=function() return {[1]={id=123,name="Test"}} end
+          click("Equipment")
+          click("Equipped")
+          local sp,phase=S.bisPhase(S.bisLists[d.class][d.index],d)
+          assert(d.plans[sp.slug][1].id==123)
+          click(phase) check()
+          assert(d.plans[sp.slug][1].id==123)
+          S.bisEquippedPlan=gear
+          print("PASS BiS, switch, saved phase plans, JSON")
+          local num=0
+          for c,list in pairs(S.bisLists) do
+           for i,v in ipairs(list) do
+            d.class=c d.index=i d.phase=nil
+            for _,tab in ipairs({"Equipment","Alternatives","Statistics","Export"}) do click(tab) check() end
+            num=num+1
+           end
+          end
+          print("PASS",num,"specs")
+          S.registerPanel("Gather","Gather",{"Map"},function(u)
+           u.btn(840,184,188,"Off",function() end)
+           u.btn(840,240,188,"|cff54e4d3On|r",function() end)
+          end)
+          click("Gather") check()
+          assert(get("toggle-840-184") and get("toggle-840-240") and not get("Off") and not get("|cff54e4d3On|r"))
+          print("PASS shared switches")
+          CODE
+          python3 build.py
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          lua5.1 test.lua
+          sha256sum RASPUI*.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modules-2063
+          path: |
+            RASPUI*.zip
+            checksum
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: modules-2063
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in RASPUI RASPUI_BiS; do
+            tag="addon-${name}-v2.0.63"
+            gh release create "$tag" "$name.zip" --latest=false --target "$GITHUB_SHA" --title "$name 2.0.63" --notes "Interruptores tipo iOS. BiS integrado con equipo, alternativas, estadísticas y exportación JSON para WoWSims. Pruebas simuladas. Pendiente validación dentro de WoW."
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+          done
