@@ -1,0 +1,23 @@
+name: Check Pockets base for 2.0.65
+on:
+  push:
+    paths: ['.github/workflows/pockets-base-2065.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' --jq '.[] | select(.draft==false) | .tag_name as $t | .assets[] | select(.name=="RASPUI_Pockets.zip") | $t' > tags
+          head tags
+          gh release download "$(head -1 tags)" -p RASPUI_Pockets.zip
+          unzip -qo RASPUI_Pockets.zip
+          sha256sum RASPUI_Pockets/*
+          cat RASPUI_Pockets/*.toc
+          head -10 RASPUI_Pockets/Main.lua
+          tail -65 RASPUI_Pockets/Main.lua
