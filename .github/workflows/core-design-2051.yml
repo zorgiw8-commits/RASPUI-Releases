@@ -1,0 +1,217 @@
+name: RASPUI core 2.0.51 optional design panel
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/core-design-2051.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch pinned core and prepare UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.50 -p RASPUI.zip -D base
+          cat > Panel.lua <<'PANEL'
+          local _,S=...
+          if not S then return end
+          local groups={
+           {"RAID",{"Debuffs","Raid Tools"},{"Logs","Combat Logs"},{"Alterac","Battlegrounds"}},
+           {"ADVENTURE",{"Journal","Journal"},{"BiS","BiS"},{"TigerGang","Tiger Gang"},{"Gather","Gather"},{"Rutas","Routes"},{"GPS","GPS"},{"Vuelos","Flights"}},
+           {"CHARACTER",{"Farm","Loot Tracker"},{"Mail","Mail"},{"Trinkets","Trinkets"},{"Stats","Stats"},{"Pockets","Pick Pocket"},{"Fog","Fog"}}}
+          local alias={Wintersaber="TigerGang",Brujula="GPS",Mining="Rutas"}
+          local events=CreateFrame("Frame")
+          events:RegisterEvent("PLAYER_LOGIN")
+          events:RegisterEvent("PLAYER_REGEN_DISABLED")
+          events:RegisterEvent("PLAYER_REGEN_ENABLED")
+          local reload
+          local function init()
+           local w=S.widgets
+           if not w or not w.button or not w.rect or not w.text then print("RASPUI Design: incompatible core") return end
+           local button,rect,text=w.button,w.rect,w.text
+           local db={}
+           local f=CreateFrame("Frame","RASPUIDesignPreview",UIParent)
+           f:SetSize(798,595) f:SetPoint("CENTER") f:SetFrameStrata("DIALOG") f:EnableMouse(true)
+           f:SetScale(math.min(1,UIParent:GetWidth()/810,UIParent:GetHeight()/610))
+           table.insert(UISpecialFrames,"RASPUIDesignPreview")
+           rect(f,0,0,798,595,.095,.105,.125)
+           rect(f,1,1,181,593,.075,.08,.096)
+           rect(f,0,57,798,1,.33,.89,.83)
+           rect(f,182,550,616,1,.26,.28,.31)
+           text(f,16,10,155,"RASP|cff54e4d3UI|r",21,true)
+           text(f,16,34,150,"|cffffd181WOW FOREVER|r",11)
+           local title=text(f,207,15,400,"Journal",20,true)
+           local status=text(f,201,564,370,"Design Preview",13)
+           local function safe(fn)
+            if InCombatLockdown() then status:SetText("Unavailable during combat") return end
+            if type(fn)~="function" then status:SetText("Not available in this build") return end
+            f:Hide()
+            local ok,err=pcall(fn,"")
+            if not ok then f:Show() status:SetText("Unable to open module") geterrorhandler()(err) end
+           end
+           button(f,684,16,98,"Move",function() safe(S.edit) end)
+           button(f,688,560,94,"Close",function() f:Hide() end)
+           reload=button(f,586,560,94,"Reload UI",function()
+            if InCombatLockdown() then return end
+            local fn=(C_UI and C_UI.Reload) or ReloadUI
+            if type(fn)=="function" then fn() else status:SetText("Reload unavailable") end
+           end)
+           reload:SetEnabled(not InCombatLockdown())
+           local pages,keys={},{}
+           for _,v in ipairs(S.modules or {}) do
+            local k=alias[v[1]] or v[1]
+            pages[k]=v
+           end
+           local function resolve(k)
+            local v=pages[k]
+            return S["open"..k] or (v and (S["open"..v[1]] or SlashCmdList[v[5]]))
+           end
+           local current,rows="Journal",{}
+           local sub={}
+           local options={{"Debuffs","Debuffs & Marks"},{"Pull","Pull"},{"Roster","Roster"},{"Repair","Auto Repair"}}
+           for i,item in ipairs(options) do
+            local k=item[1]
+            sub[i]=button(f,207+(i-1)*142,187,136,item[2],function() safe(resolve(k)) end)
+           end
+           rect(f,207,106,565,1,.22,.25,.27)
+           text(f,207,74,360,"|cff54e4d3Module|r",15,true)
+           local desc=text(f,207,129,550,"",16)
+           button(f,207,155,136,"Open module",function() safe(resolve(current)) end)
+           button(f,352,155,136,"Display",function() safe(S.profiles) end)
+           local function selectPage(k)
+            current=k db.current=k
+            title:SetText(keys[k])
+            for id,b in pairs(rows) do
+             if b.caption then b.caption:SetTextColor(id==k and .33 or .91,id==k and .89 or .92,id==k and .83 or .94) end
+            end
+            for _,b in ipairs(sub) do b:SetShown(k=="Debuffs") end
+            desc:SetText(resolve(k) and "|cff54e4d3Ready|r" or "Module unavailable or not loaded")
+            status:SetText("Design Preview")
+           end
+           local y=65
+           for _,g in ipairs(groups) do
+            text(f,13,y,163,"|cffffd181"..g[1].."|r",12,true) y=y+22
+            for i=2,#g do
+             local id,label=g[i][1],g[i][2]
+             keys[id]=label
+             rows[id]=button(f,10,y,162,label,function() selectPage(id) end)
+             y=y+28
+            end
+           end
+           selectPage(keys[db.current] and db.current or "Journal")
+           f:Hide()
+           local launcher
+           local function attach()
+            local home=_G.RASPUIHome
+            if launcher or not home then return end
+            launcher=button(home,0,0,126,"Design Preview",function()
+             home:Hide()
+             selectPage(current)
+             f:Show()
+            end)
+            launcher:ClearAllPoints()
+            launcher:SetPoint("BOTTOMRIGHT",home,"TOPRIGHT",0,2)
+            launcher:SetFrameStrata("DIALOG")
+           end
+           if type(S.home)=="function" then hooksecurefunc(S,"home",attach) end
+           attach()
+          end
+          events:SetScript("OnEvent",function(_,ev)
+           if ev=="PLAYER_LOGIN" then init()
+           elseif reload then reload:SetEnabled(ev=="PLAYER_REGEN_ENABLED" and not InCombatLockdown()) end
+          end)
+          PANEL
+          cat > test.lua <<'TEST'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return o.shown end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          assert(loadfile('widgets.lua'))('RASPUI',RASPUIShared)
+          local w=RASPUIShared.widgets
+          local orig=w.button
+          w.button=function(p,x,y,width,s,fn)local o=orig(p,x,y,width,s,fn) buttons[s]=o return o end
+          RASPUIHome=obj()
+          assert(loadfile('Panel.lua'))('RASPUI',RASPUIShared)
+          events:OnEvent('PLAYER_LOGIN')
+          local r=buttons['Reload UI']
+          assert(r.enabled)
+          buttons.Close:OnClick() assert(n==0)
+          buttons['Design Preview']:OnClick()
+          buttons['Open module']:OnClick() buttons.Move:OnClick() assert(opens==1 and moves==1)
+          r:OnClick() assert(n==1)
+          combat=true events:OnEvent('PLAYER_REGEN_DISABLED') assert(not r.enabled) r:OnClick() assert(n==1)
+          combat=false events:OnEvent('PLAYER_REGEN_ENABLED') assert(r.enabled and n==1)
+          C_UI={Reload=function()n=n+2 end} r:OnClick() assert(n==3)
+          buttons.Gather:OnClick() assert(not RASPUIHome:IsShown())
+          print('PASS reload, legacy fallback, combat guard, no queued reload, close, Move, module navigation')
+          TEST
+          python3 - <<'PY'
+          import re,zipfile,hashlib
+          from pathlib import Path
+          src=Path('base/RASPUI.zip')
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=='3e4fd6bcc97484dd5bdfa4cc9cfec41887f399837f0026a2802b499dbf909a97'
+          with zipfile.ZipFile(src) as z:
+           assert z.testzip() is None
+           files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
+          assert all(n.startswith('RASPUI/') and '..' not in n and '\\' not in n for n in files)
+          toc='RASPUI/RASPUI.toc'
+          panel='RASPUI/DesignPreview.lua'
+          assert panel not in files
+          hub=files['RASPUI/Hub.lua'].decode('utf-8-sig')
+          assert 'RASPUIHome' in hub and 'function S.home(' in hub
+          a=hub.index('S.widgets=')
+          Path('widgets.lua').write_text(hub[:hub.index('\n',a)])
+          data,n=re.subn(rb'(?m)^(##[ \t]*Version:[ \t]*)2\.0\.50(?=\r?$)',rb'\g<1>2.0.51',files[toc])
+          assert n==1
+          files[toc]=data.rstrip()+b'\r\nDesignPreview.lua\r\n'
+          files[panel]=Path('Panel.lua').read_bytes()
+          with zipfile.ZipFile('RASPUI.zip','w',zipfile.ZIP_DEFLATED) as out:
+           for name,data in files.items():out.writestr(name,data)
+          with zipfile.ZipFile('RASPUI.zip') as out,zipfile.ZipFile(src) as old:
+           assert out.testzip() is None and all(out.read(k)==old.read(k) for k in files if k not in (toc,panel))
+          print('PASS core 2.0.50 -> 2.0.51, preserved original modules')
+          PY
+      - name: Test reload and module routing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          luac5.1 -p Panel.lua
+          lua5.1 test.lua
+          sha256sum RASPUI.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-2051
+          path: |
+            RASPUI.zip
+            checksum
+  release:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-2051
+      - name: Publish only core and verify downloaded package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          tag=addon-RASPUI-v2.0.51
+          gh release create "$tag" RASPUI.zip --latest=false --target "$GITHUB_SHA" --title 'RASPUI 2.0.51' --notes 'Vista opcional desde RASPUI > Design Preview. Reload UI se desactiva en combate. Mantiene el panel clásico, los módulos y los perfiles. Prueba pendiente dentro del juego.'
+          gh release download "$tag" -p RASPUI.zip -D check
+          cmp RASPUI.zip check/RASPUI.zip
+          sha256sum check/RASPUI.zip
