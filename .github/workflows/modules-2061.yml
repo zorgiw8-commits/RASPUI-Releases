@@ -16,7 +16,7 @@ jobs:
         run: |
           set -eu
           gh release download addon-RASPUI-v2.0.59 -p RASPUI.zip -D base
-          gh release download addon-RASPUI_GPS-v2.0.0-beta1.86 -p RASPUI_GPS.zip -D base
+          gh release download addon-v2.0.0-beta1.86 -p RASPUI_GPS.zip -D base
           gh release download addon-RASPUI_TigerGang-v2.0.51 -p RASPUI_TigerGang.zip -D base
           cat > Tiger.lua <<'CODE'
           local S=RASPUIShared
