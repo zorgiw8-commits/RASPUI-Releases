@@ -1,0 +1,449 @@
+name: RASPUI core 2.0.52 optional design panel
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/core-design-2052.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: packages/core-2.0.52
+      - name: Fetch pinned core and prepare UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.51 -p RASPUI.zip -D base
+          cat > Panel.lua <<'PANEL'
+          local _,S=...
+          if not S then return end
+          local mods={
+          {"TigerGang","Tiger Gang",{"Radar","Reputation","Party progress"}},
+          {"Gather","Gather",{"Map","Report"}},
+          {"Rutas","Routes",{"Arrow","Respawns"}},
+          {"GPS","GPS",{"Arrow","Waypoint"}},
+          {"Vuelos","Flights",{"Flight timer"}},
+          {"BiS","BiS",{"Equipment"}},
+          {"Mail","Mail",{"Inbox"}},
+          {"Alterac","Battlegrounds",{"Tactical map","Objectives"}},
+          {"Farm","Loot Tracker",{"Session"}},
+          {"Logs","Combat Logs",{"Recording"}},
+          {"Debuffs","Raid Tools",{"Debuffs","Markers","Pull","Roster","Auto Repair"}},
+          {"Trinkets","Trinkets",{"Trinkets"}},
+          {"Stats","Stats",{"Stats"}},
+          {"Pockets","Pick Pocket",{"Pick Pocket"}},
+          {"Journal","Journal",{"Dungeons","Raids"}},
+          {"Fog","Fog",{"Visibility"}},}
+          local sections={{"RAID TOOLS",11,10,8},{"ADVENTURE",15,6,1,2,3,4,5},{"CHARACTER",9,7,12,13,14,16}}
+          local bosses={"Trash drops","Ghamoo-ra","Lady Sarevess","Gelihast","Baron Aquanis","Twilight Lord Kelris","Old Serra’kis","Aku’mai"}
+          local count={9,3,4,4,2,8,5,7}
+          local white,mint,gold,muted="f6f7fa","54e4d3","ffd181","a7b3bd"
+          local function rgb(s) return tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255 end
+          local events=CreateFrame("Frame")
+          local reload
+          local function init()
+           local f=CreateFrame("Frame","RASPUIDesignPreview",UIParent)
+           f:SetSize(1260,940) f:SetPoint("CENTER") f:SetFrameStrata("DIALOG") f:EnableMouse(true)
+           f:SetScale(math.min(1,UIParent:GetWidth()/1280,UIParent:GetHeight()/960))
+           table.insert(UISpecialFrames,"RASPUIDesignPreview")
+           local search=CreateFrame("EditBox",nil,f)
+           local font="Interface\\AddOns\\RASPUI\\Fonts\\Oswald_400Regular.ttf"
+           search:SetSize(170,32) search:SetPoint("TOPLEFT",14,-91) search:SetFont(font,14,"")
+           search:SetTextInsets(7,7,0,0) search:SetAutoFocus(false) search:SetMaxLetters(42)
+           local pools,used={},{}
+           local function take(k,x,y,w,h)
+            local p=pools[k] or {} pools[k]=p
+            local n=(used[k] or 0)+1 used[k]=n
+            local o=p[n]
+            if not o then
+             if k=="text" then o=f:CreateFontString(nil,"OVERLAY")
+             elseif k=="click" then
+              o=CreateFrame("Button",nil,f)
+              o:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+              o:GetHighlightTexture():SetVertexColor(.33,.89,.83,.09)
+             else o=f:CreateTexture(nil,"BACKGROUND",nil,k) end
+             p[n]=o
+            end
+            o:ClearAllPoints() o:SetPoint("TOPLEFT",x,-y) o:SetSize(w,h) o:Show()
+            return o
+           end
+           local function rect(x,y,w,h,c,z,finish)
+            local t=take(z or 0,x,y,w,h)
+            local r,g,b=rgb(c) t:SetColorTexture(r,g,b,1)
+            if t.SetGradient and CreateColor then
+             t:SetColorTexture(1,1,1,1)
+             t:SetGradient("HORIZONTAL",CreateColor(rgb(c)),CreateColor(rgb(finish or c)))
+            end
+           end
+           local function box(x,y,w,h,fill,border)
+            rect(x,y,w,h,border or "3b4143",1) rect(x+1,y+1,w-2,h-2,fill or "25292c",2)
+           end
+           local function art(x,y,w,h,u,v,a,b)
+            local t=take(6,x,y,w,h)
+            t:SetTexture("Interface\\AddOns\\RASPUI\\DesignAtlas.tga")
+            t:SetTexCoord((u+.5)/1024,(u+a-.5)/1024,(v+.5)/256,(v+b-.5)/256)
+           end
+           local function label(x,y,w,h,s,n,c,align,face)
+            local t=take("text",x,y,w,h)
+            t:SetFont(face or font,n or 14,"") t:SetTextColor(rgb(c or white))
+            t:SetJustifyH(align or "LEFT") t:SetJustifyV("MIDDLE") t:SetWordWrap(false) t:SetText(s)
+           end
+           local function hit(x,y,w,h,name,fn)
+            local b=take("click",x,y,w,h) b.key=name b:Enable() b:SetScript("OnClick",fn) return b
+           end
+           local function btn(x,y,w,s,fn)
+            box(x,y,w,34,"25282b","404850") label(x,y,w,34,s,14,white,"CENTER") return hit(x,y,w,34,s,fn)
+           end
+           local current,cat,view,boss,star,part=15,1,1,2,false,1
+           local draw,fold,styles=nil,{},{}
+           local function open(fn)
+            if InCombatLockdown() or type(fn)~="function" then return end
+            f:Hide() fn("")
+           end
+           local function active(x,y,w,h)
+            rect(x,y,w,h,"224e4a",3,"1b2526") rect(x,y,3,h,mint,4)
+           end
+           local function tabs(y,items,sel,cb,sub)
+            if sub then rect(221,y,1016,40,"1a1d21") end
+            rect(221,y+39,1016,1,"424549",1)
+            local x=sub and 237 or 221
+            for i,s in ipairs(items) do
+             local idx=i
+             local w=math.max(30,#s*7+6)
+             label(x,y,w,39,s,14,i==sel and white or "b9c3c6")
+             if i==sel then rect(x,y+38,w,2,mint,3) end
+             hit(x,y,w,40,s,function() cb(idx) draw() end)
+             x=x+w+18
+            end
+           end
+           local function sidebar()
+            rect(1,78,198,861,"15171a")
+            box(13,90,174,34,"101317","393c3f")
+            local q=search:GetText():lower()
+            if q=="" and not search:HasFocus() then label(22,90,153,34,"Search settings",14,muted) end
+            local y=130
+            for _,g in ipairs(sections) do
+             local key=g[1]
+             local visible={}
+             for j=2,#g do
+              local i=g[j]
+              if (mods[i][2].." "..table.concat(mods[i][3]," ")):lower():find(q,1,true) then visible[#visible+1]=i end
+             end
+             if #visible>0 then
+              label(16,y,154,36,key,11,gold) label(166,y,16,36,fold[key] and "+" or "−",14,gold)
+              hit(13,y,174,36,key,function() fold[key]=not fold[key] draw() end)
+              y=y+36
+              if not fold[key] then
+               for _,id in ipairs(visible) do
+                local i=id
+                if current==i then active(13,y,174,34) end
+                art(24,y+8,18,18,(i-1)*32+1,183,28,28)
+                label(52,y,132,34,mods[i][2],14,current==i and mint or white)
+                hit(13,y,174,34,mods[i][2],function() current=i part=1 cat=1 view=1 search:ClearFocus() draw() end)
+                y=y+34
+               end
+              end
+             end
+            end
+            if y==130 then label(18,144,160,24,"No matches",14,muted) end
+           end
+           local function hero(cap,name,desc)
+            rect(221,126,1016,108,"141b1e",3,"1b3035")
+            art(221,126,1016,108,0,9,737,78)
+            if CreateColor then
+             local t=take(7,221,126,1016,108)
+             t:SetColorTexture(1,1,1,1)
+             if t.SetGradient then t:SetGradient("HORIZONTAL",CreateColor(.078,.106,.118,.98),CreateColor(.078,.106,.118,0)) else t:Hide() end
+            end
+            label(241,139,560,20,cap,12,muted)
+            label(241,159,700,36,name,24,gold)
+            label(241,196,680,22,desc)
+           end
+           local function journal()
+            box(221,286,295,556) box(526,286,711,556)
+            label(232,296,240,24,"Bosses",16,mint)
+            for i,name in ipairs(bosses) do
+             local n=i
+             local y=326+(i-1)*56
+             if boss==i then active(232,y,273,56) end
+             art(243,y+11,34,34,(i-1)*50+1,130,46,46)
+             label(289,y+7,213,22,name) label(289,y+29,200,19,count[i].." items",12,muted)
+             hit(232,y,273,56,name,function() boss=n draw() end)
+            end
+            rect(527,287,709,104,"18322e",3,"1a3534")
+            if boss==2 then
+             art(1001,287,235,104,740,0,278,123)
+             if CreateColor then
+              local fade=take(7,1001,287,99,104)
+              fade:SetColorTexture(1,1,1,1)
+              if fade.SetGradient then fade:SetGradient("HORIZONTAL",CreateColor(.101,.205,.199,1),CreateColor(.101,.205,.199,0)) else fade:Hide() end
+             end
+            end
+            rect(542,316,45,45,mint,4)
+            art(544,318,41,41,(boss-1)*50+1,130,46,46)
+            label(602,287,380,104,bosses[boss],22)
+            if boss~=2 then label(538,402,670,24,"Only Ghamoo-ra has sample encounter data.",12,muted) return end
+            local y=404
+            if view~=5 then
+             label(538,y,360,24,"Abilities    |cffffd1811|r",15)
+             box(537,y+32,689,52,"25292c","393e42")
+             art(546,y+41,34,34,401,130,46,46) label(592,y+32,320,52,"Trample")
+             y=y+94
+            end
+            if view~=4 then
+             label(538,y,360,24,"Loot    |cffffd1813|r",15)
+             for i,item in ipairs({{"Tortoise Armor","Chest · Mail","37.2%"},{"Ghamoo-ra’s Bind","Waist · Cloth","55.2%"},{"Spiked Shell Band","Finger","—"}}) do
+              local top=y+32+(i-1)*51
+              box(537,top,689,52,"25292c","393e42") art(546,top+9,34,34,401+i*50,130,46,46)
+              label(592,top+5,400,22,item[1],14,"55adff") label(592,top+26,400,19,item[2],12,muted)
+              label(1100,top,116,52,item[3],14,white,"RIGHT")
+             end
+            end
+           end
+           local function display(y)
+            local cfg=styles[current] or {size=16,face=1} styles[current]=cfg
+            local m=mods[current]
+            local id=current==11 and ({"Debuffs","Debuffs","Pull","Roster","Repair"})[part] or m[1]
+            local fn=S["open"..id]
+            for _,v in ipairs(S.modules or {}) do
+             if v[1]==id or (v[1]=="Wintersaber" and id=="TigerGang") then fn=fn or S["open"..v[1]] or SlashCmdList[v[5]] end
+            end
+            box(221,y,1016,300)
+            label(232,y+8,430,30,"Display",16,mint)
+            label(243,y+47,490,34,"Enable "..m[2])
+            local activeMap=S.cfg and S.cfg.active
+            local enabled=activeMap and activeMap[id]
+            art(994,y+56,28,16,enabled and 800 or 864,130,56,32)
+            hit(986,y+47,44,34,"Enable",function()
+             if activeMap and enabled~=nil and not InCombatLockdown() then activeMap[id]=not enabled draw() end
+            end)
+            if fn then btn(1068,y+47,144,"Open module",function() open(fn) end)
+            else label(900,y+47,312,34,"Module unavailable",14,muted,"RIGHT") end
+            label(243,y+98,250,34,"Font")
+            btn(1068,y+98,144,cfg.face==1 and "Oswald" or "Game font",function() cfg.face=3-cfg.face draw() end)
+            label(243,y+149,250,34,"Font size")
+            local function set(n) cfg.size=math.max(10,math.min(30,n)) draw() end
+            btn(956,y+149,34,"-",function() set(cfg.size-1) end)
+            rect(998,y+165,120,3,"414548",4) rect(998+(cfg.size-10)*5.6,y+160,8,13,mint,5)
+            hit(998,y+149,120,34,"Size",function(b) set(10+math.floor((GetCursorPosition()/f:GetEffectiveScale()-b:GetLeft())/6+.5)) end)
+            btn(1126,y+149,34,"+",function() set(cfg.size+1) end)
+            label(1170,y+149,60,34,cfg.size.." px")
+            label(243,y+197,700,44,"Raspu Sitoh",cfg.size,mint,nil,cfg.face==1 and font or STANDARD_TEXT_FONT)
+            btn(243,y+252,127,"Move frame",function() open(S.edit) end)
+           end
+           draw=function()
+            for _,list in pairs(pools) do for _,v in ipairs(list) do v:Hide() end end used={}
+            rect(0,0,1260,940,"474b4f",-3) rect(1,1,1258,938,"202327",-2)
+            rect(1,1,198,76,"35312a",0,"191b1d") rect(199,1,1060,76,"27292c",0,"1c2226")
+            art(39,14,31,49,615,130,44,70)
+            label(75,13,107,34,"RASP|cff54e4d3UI|r",26)
+            label(76,46,109,16,"W O W  F O R E V E R",11)
+            rect(1,77,1258,1,"415150",4)
+            sidebar()
+            for _,g in ipairs(sections) do for j=2,#g do if g[j]==current then label(222,10,530,16,g[1],11,gold) end end end
+            label(222,26,510,38,mods[current][2],22)
+            if current==15 then
+             box(296,28,42,34,"25282b","404850")
+             art(308,36,18,18,star and 732 or 692,130,37,36)
+             hit(296,28,42,34,"Favorite",function() star=not star draw() end)
+            end
+            btn(1056,22,82,"Display",function() cat=4 draw() end)
+            btn(1150,22,86,"Move",function() open(S.edit) end)
+            if current==15 then
+             tabs(86,{"Dungeons","Raids","Wishlist","Settings"},cat,function(i) cat=i view=1 end)
+             if cat==4 then display(139)
+             elseif cat==3 then
+              if star then btn(221,145,185,"Blackfathom Deeps",function() cat=1 view=1 draw() end)
+              else label(232,144,700,36,"Use the star in the header to save Blackfathom Deeps.") end
+             else
+              if cat==1 then hero("DUNGEONS   /   KALIMDOR","Blackfathom Deeps","Ashenvale     ·     Levels 24–32     ·     8 bosses")
+              else hero("RAIDS","Hyjal","Raid data pending") end
+              tabs(234,{"Overview","Map","Quests","Bosses","Loot"},view,function(i) view=i end,true)
+              if cat==2 or view==2 or view==3 then
+               label(232,294,880,34,cat==2 and "Preview · Raid encounters and rewards have not been imported." or view==2 and "Map preview · Location data pending." or "Quest sources pending · Matching quest IDs will appear only once.")
+              else journal() end
+             end
+            else
+             tabs(86,mods[current][3],part,function(i) part=i end)
+             hero(mods[current][2],mods[current][3][part],"") display(246)
+            end
+            rect(199,885,1060,54,"101317")
+            label(221,895,610,34,"RASPUI     /     Interface preview",12,muted)
+            btn(883,895,122,"Reset display",function() styles[current]=nil draw() end)
+            reload=btn(1017,895,105,"Reload UI",function()
+             if InCombatLockdown() then return end
+             local fn=(C_UI and C_UI.Reload) or ReloadUI
+             if fn then fn() end
+            end)
+            reload:SetEnabled(not InCombatLockdown())
+            btn(1134,895,102,"Close",function() f:Hide() end)
+           end
+           search:SetScript("OnTextChanged",function() fold={} draw() end)
+           search:SetScript("OnEscapePressed",function() search:SetText("") search:ClearFocus() end)
+           search:SetScript("OnEditFocusGained",function() draw() end)
+           search:SetScript("OnEditFocusLost",function() draw() end)
+           f:Hide()
+           local launcher
+           local function attach()
+            local home=_G.RASPUIHome
+            if launcher or not home then return end
+            launcher=S.widgets.button(home,0,0,126,"Design Preview",function()
+             home:Hide() draw() f:Show()
+            end)
+            launcher:ClearAllPoints()
+            launcher:SetPoint("BOTTOMRIGHT",home,"TOPRIGHT",0,2)
+            launcher:SetFrameStrata("DIALOG")
+           end
+           if type(S.home)=="function" then hooksecurefunc(S,"home",attach) end
+           attach()
+          end
+          events:RegisterEvent("PLAYER_LOGIN")
+          events:RegisterEvent("PLAYER_REGEN_DISABLED")
+          events:RegisterEvent("PLAYER_REGEN_ENABLED")
+          events:SetScript("OnEvent",function(_,ev)
+           if ev=="PLAYER_LOGIN" then init()
+           elseif reload then reload:SetEnabled(ev=="PLAYER_REGEN_ENABLED" and not InCombatLockdown()) end
+          end)
+          PANEL
+          cat > test.lua <<'TEST'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return o.shown end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          assert(loadfile('widgets.lua'))('RASPUI',RASPUIShared)
+          local w=RASPUIShared.widgets
+          local orig=w.button
+          w.button=function(p,x,y,width,s,fn)local o=orig(p,x,y,width,s,fn) buttons[s]=o return o end
+          RASPUIHome=obj()
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          function CreateFrame(kind,name)
+           local o=obj() events=events or o
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          SlashCmdList={}
+          assert(loadfile('Panel.lua'))('RASPUI',RASPUIShared)
+          events:OnEvent('PLAYER_LOGIN')
+          buttons['Design Preview']:OnClick()
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1260 and b.y+b.h<=940)
+             if b.y==77 and b.h==1 and b.w==1258 then divider=true end
+            end
+           end
+           assert(divider)
+          end
+          bounds()
+          assert(has("Blackfathom Deeps") and has("Trample") and has("Spiked Shell Band"))
+          click("Lady Sarevess") assert(not has("Trample")) click("Ghamoo-ra")
+          click("Loot") assert(not has("Trample") and has("Tortoise Armor"))
+          click("Overview") click("RAID TOOLS") assert(not get("Raid Tools") and get("Journal"))
+          click("RAID TOOLS") assert(get("Raid Tools"))
+          search:SetText("gAtHeR") search:OnTextChanged() assert(get("Gather") and not get("Journal"))
+          search:SetText("") search:OnTextChanged()
+          for _,s in ipairs({"Tiger Gang","Gather","Routes","GPS","Flights","BiS","Mail","Battlegrounds","Loot Tracker","Combat Logs","Raid Tools","Trinkets","Stats","Pick Pocket","Fog","Journal"})do click(s) bounds() end
+          click("Settings") click("Open module") assert(opens==1)
+          buttons['Design Preview']:OnClick() click("Dungeons") click("Move") assert(moves==1)
+          buttons['Design Preview']:OnClick()
+          click("Reload UI") assert(n==1)
+          combat=true events:OnEvent("PLAYER_REGEN_DISABLED") assert(not get("Reload UI").enabled) click("Reload UI") assert(n==1)
+          combat=false events:OnEvent("PLAYER_REGEN_ENABLED") assert(get("Reload UI").enabled and n==1)
+          click("Close") assert(n==1)
+          print("PASS 16 modules, bounds, header, search, folding, boss, loot, Move, Reload UI and combat guard")
+          TEST
+          python3 - <<'PY'
+          import re,zipfile,hashlib
+          from pathlib import Path
+          src=Path('base/RASPUI.zip')
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=='35a978bcf2cd688171d61aa3ac8019bb06736ae83f2b11a50f122ad39d1442f8'
+          with zipfile.ZipFile(src) as z:
+           assert z.testzip() is None
+           files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
+          assert all(n.startswith('RASPUI/') and '..' not in n and '\\' not in n for n in files)
+          toc='RASPUI/RASPUI.toc'
+          panel='RASPUI/DesignPreview.lua'
+          assert panel in files
+          hub=files['RASPUI/Hub.lua'].decode('utf-8-sig')
+          assert 'RASPUIHome' in hub and 'function S.home(' in hub
+          a=hub.index('S.widgets=')
+          Path('widgets.lua').write_text(hub[:hub.index('\n',a)])
+          data,n=re.subn(rb'(?m)^(##[ \t]*Version:[ \t]*)2\.0\.51(?=\r?$)',rb'\g<1>2.0.52',files[toc])
+          assert n==1
+          assert data.count(b'DesignPreview.lua')==1
+          files[toc]=data
+          import base64,zlib
+          atlas=zlib.decompress(base64.b64decode(Path('packages/core-2.0.52/DesignAtlas.tga.zlib.b64').read_bytes()))
+          assert hashlib.sha256(atlas).hexdigest()=='00b65912baf6e283e98b937700fab2237a749b7749e47f579a28bc90f89387f1'
+          assert len(atlas)==1048594 and atlas[2]==2 and atlas[16]==32
+          files['RASPUI/DesignAtlas.tga']=atlas
+          files[panel]=Path('Panel.lua').read_bytes()
+          with zipfile.ZipFile('RASPUI.zip','w',zipfile.ZIP_DEFLATED) as out:
+           for name,data in files.items():out.writestr(name,data)
+          with zipfile.ZipFile('RASPUI.zip') as out,zipfile.ZipFile(src) as old:
+           assert out.testzip() is None and all(out.read(k)==old.read(k) for k in files if k not in (toc,panel,"RASPUI/DesignAtlas.tga"))
+          print('PASS core 2.0.51 -> 2.0.52, preserved original modules')
+          PY
+      - name: Test reload and module routing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          luac5.1 -p Panel.lua
+          lua5.1 test.lua
+          sha256sum RASPUI.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-2052
+          path: |
+            RASPUI.zip
+            checksum
+  release:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-2052
+      - name: Publish only core and verify downloaded package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          tag=addon-RASPUI-v2.0.52
+          gh release create "$tag" RASPUI.zip --latest=false --target "$GITHUB_SHA" --title 'RASPUI 2.0.52' --notes 'Design Preview opcional con buscador, secciones plegables y Journal de Blackfathom Deeps. Datos de ejemplo para Ghamoo-ra. Panel clásico intacto. Pendiente de validación visual en WoW.'
+          gh release download "$tag" -p RASPUI.zip -D check
+          cmp RASPUI.zip check/RASPUI.zip
+          sha256sum check/RASPUI.zip
