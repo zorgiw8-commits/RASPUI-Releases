@@ -1,0 +1,227 @@
+name: RASPUI core 2.0.57 optional design panel
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/core-design-2057.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch pinned core and prepare UI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.56 -p RASPUI.zip -D base
+          cat > test.lua <<'TEST'
+          local buttons,combat,n,opens,moves={},false,0,0,0
+          local obj
+          local methods={SetScript=function(o,k,v)o[k]=v end,SetEnabled=function(o,b)o.enabled=b end,GetHighlightTexture=function()return obj() end,CreateTexture=function()return obj() end,CreateFontString=function()return obj() end,IsShown=function(o)return o.shown end,Show=function(o)o.shown=true end,Hide=function(o)o.shown=false end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end}
+          function obj()return setmetatable({},{__index=function(o,k)return methods[k] or function() end end})end
+          function CreateFrame()local o=obj() events=events or o return o end
+          function InCombatLockdown()return combat end
+          function ReloadUI()n=n+1 end
+          RASPUIShared={modules={},openJournal=function()opens=opens+1 end,edit=function()moves=moves+1 end}
+          UIParent=obj() UISpecialFrames={}
+          assert(loadfile('widgets.lua'))('RASPUI',RASPUIShared)
+          local w=RASPUIShared.widgets
+          local orig=w.button
+          w.button=function(p,x,y,width,s,fn)local o=orig(p,x,y,width,s,fn) buttons[s]=o return o end
+          RASPUIHome=obj()
+          local controls,search={},nil
+          methods.GetText=function(o)return rawget(o,"value") or "" end
+          methods.HasFocus=function()return false end
+          methods.SetText=function(o,v)o.value=v end
+          methods.SetPoint=function(o,p,x,y)if type(x)=="number" and p=="TOPLEFT" then o.x=x o.y=-y end end
+          methods.SetSize=function(o,w,h)o.w=w o.h=h end
+          methods.CreateFontString=function()local o=obj() controls[#controls+1]=o return o end
+          methods.CreateTexture=methods.CreateFontString
+          function CreateColor(...)return {...} end
+          local preview
+          methods.SetMovable=function(o,b)o.movable=b end
+          methods.SetClampedToScreen=function(o,b)o.clamped=b end
+          methods.RegisterForDrag=function(o,b)o.dragbutton=b end
+          local starts,stops=0,0
+          methods.StartMoving=function(o)assert(o==preview) starts=starts+1 end
+          methods.StopMovingOrSizing=function(o)assert(o==preview) stops=stops+1 end
+          methods.GetScale=function(o)return rawget(o,"scale") or 1 end
+          methods.GetEffectiveScale=function(o)return o:GetScale() end
+          methods.SetScale=function(o,v)o.scale=v end
+          function CreateFrame(kind,name)
+           local o=obj() events=events or o
+           if name=="RASPUIDesignPreview" then preview=o end
+           if kind=="EditBox" then search=o end
+           controls[#controls+1]=o
+           return o
+          end
+          SlashCmdList={}
+          assert(loadfile('Panel.lua'))('RASPUI',RASPUIShared)
+          events:OnEvent('PLAYER_LOGIN')
+          buttons['Design Preview']:OnClick()
+          assert(preview.movable==true and preview.clamped==true)
+          for _,o in ipairs(controls) do
+           if rawget(o,'OnDragStart') and rawget(o,'w') and o.h==77 then
+            assert(o.dragbutton=='LeftButton' and o.x+o.w<=941 and o.y==0)
+            o:OnDragStart() o:OnDragStop()
+            o:OnDragStart() o:OnHide() o:OnDragStop()
+           end
+          end
+          assert(starts==4 and stops==4)
+          print("PASS header drag, release, hide and screen clamp flags")
+          local function get(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"key")==s then return b end end
+          end
+          local function click(s)local b=assert(get(s),s) b:OnClick() end
+          local function has(s)
+           for _,b in ipairs(controls) do if rawget(b,"shown") and rawget(b,"value")==s then return true end end
+          end
+          local function bounds()
+           local divider=false
+           for _,b in ipairs(controls) do
+            if rawget(b,"shown") and rawget(b,"x") then
+             assert(b.x>=0 and b.y>=0 and b.x+b.w<=1100 and b.y+b.h<=684)
+             if b.y==77 and b.h==1 and b.w==1098 then divider=true end
+            end
+           end
+           assert(divider)
+           local checks={}
+           for _,o in ipairs(controls) do
+            if rawget(o,"key") and rawget(o,"shown") then
+             for _,p in ipairs(checks) do
+              assert(o.x+o.w<=p.x or p.x+p.w<=o.x or o.y+o.h<=p.y or p.y+p.h<=o.y,o.key.." overlaps "..p.key)
+             end
+             checks[#checks+1]=o
+            end
+           end
+          end
+          bounds()
+          assert(get("Journal").h==27 and get("Journal").x==13)
+          assert(get("Display").h==26 and get("Move").h==26 and get("Close").h==26)
+          assert(get("Dungeons").h==26 and get("Ghamoo-ra").h==47)
+          assert(has("Blackfathom Deeps") and has("Trample") and has("Spiked Shell Band"))
+          click("Lady Sarevess") assert(not has("Trample")) click("Ghamoo-ra")
+          click("Loot") assert(not has("Trample") and has("Tortoise Armor"))
+          click("Overview") click("RAID TOOLS") assert(not get("Raid Tools") and get("Journal"))
+          click("RAID TOOLS") assert(get("Raid Tools"))
+          search:SetText("gAtHeR") search:OnTextChanged() assert(get("Gather") and not get("Journal"))
+          search:SetText("") search:OnTextChanged()
+          for _,s in ipairs({"Tiger Gang","Gather","Routes","GPS","Flights","BiS","Mail","Battlegrounds","Loot Tracker","Combat Logs","Raid Tools","Trinkets","Stats","Pick Pocket","Fog","Journal"})do click(s) bounds() end
+          click("Settings") bounds() click("Open module") assert(opens==1)
+          buttons['Design Preview']:OnClick() click("Dungeons") click("Move") assert(moves==1)
+          buttons['Design Preview']:OnClick()
+          click("Reload UI") assert(n==1)
+          combat=true events:OnEvent("PLAYER_REGEN_DISABLED") assert(not get("Reload UI").enabled) click("Reload UI") assert(n==1)
+          combat=false events:OnEvent("PLAYER_REGEN_ENABLED") assert(get("Reload UI").enabled and n==1)
+          click("Close") assert(n==1)
+          print("PASS 16 modules, bounds, header, search, folding, boss, loot, Move, Reload UI and combat guard")
+
+          local function expect(v) assert(math.abs(preview:GetScale()-v)<.00001) end
+          expect(.85)
+          UIParent.scale=.8
+          ElvUI={{UIParent=UIParent}}
+          preview:OnShow() expect(.85)
+          ElvUI[1].UIParent={GetEffectiveScale=function()return .72 end}
+          for i=1,10 do preview:OnUpdate(.5) expect(.85*.72/.8) end
+          ElvUI=nil
+          preview:OnShow() expect(.85)
+          UIParent.GetWidth=function()return 1024 end
+          UIParent.GetHeight=function()return 720 end
+          preview:OnUpdate(.5) expect(.85*.75)
+          assert(UIParent.scale==.8)
+          print("PASS ElvUI, shared scale, repeated changes, WoW fallback, small viewport")
+          TEST
+          python3 - <<'PY'
+          import re,zipfile,hashlib
+          from pathlib import Path
+          src=Path('base/RASPUI.zip')
+          assert hashlib.sha256(src.read_bytes()).hexdigest()=='dcf463997df03a1088df53dd6385e98c72ec030ac1541718ee8e2f8cc81af88e'
+          with zipfile.ZipFile(src) as z:
+           assert z.testzip() is None
+           files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
+          assert all(n.startswith('RASPUI/') and '..' not in n and '\\' not in n for n in files)
+          toc='RASPUI/RASPUI.toc'
+          panel='RASPUI/DesignPreview.lua'
+          assert panel in files
+          hub=files['RASPUI/Hub.lua'].decode('utf-8-sig')
+          assert 'RASPUIHome' in hub and 'function S.home(' in hub
+          a=hub.index('S.widgets=')
+          Path('widgets.lua').write_text(hub[:hub.index('\n',a)])
+          data,n=re.subn(rb'(?m)^(##[ \t]*Version:[ \t]*)2\.0\.56(?=\r?$)',rb'\g<1>2.0.57',files[toc])
+          assert n==1
+          assert data.count(b'DesignPreview.lua')==1
+          files[toc]=data
+          original=files[panel].decode()
+          s=original
+          anchor='local search=CreateFrame("EditBox",nil,f)'
+          assert s.count(anchor)==1
+          drag="""f:SetMovable(true)
+           f:SetClampedToScreen(true)
+           local function grip(x,width)
+            local bar=CreateFrame("Frame",nil,f)
+            bar:SetPoint("TOPLEFT",x,0)
+            bar:SetSize(width,77)
+            bar:EnableMouse(true)
+            bar:RegisterForDrag("LeftButton")
+            local moving=false
+            local function stop()
+             if moving then
+              f:StopMovingOrSizing()
+              moving=false
+             end
+            end
+            bar:SetScript("OnDragStart",function()
+             if not moving then f:StartMoving() moving=true end
+            end)
+            bar:SetScript("OnDragStop",stop)
+            bar:SetScript("OnHide",stop)
+           end
+           grip(0,294)
+           grip(325,610)
+           """
+          s=s.replace(anchor,drag+anchor)
+          files[panel]=s.encode()
+          Path('Panel.lua').write_bytes(files[panel])
+          with zipfile.ZipFile('RASPUI.zip','w',zipfile.ZIP_DEFLATED) as out:
+           for name,data in files.items():out.writestr(name,data)
+          with zipfile.ZipFile('RASPUI.zip') as out,zipfile.ZipFile(src) as old:
+           assert out.testzip() is None and all(out.read(k)==old.read(k) for k in files if k not in (toc,panel))
+          print('PASS core 2.0.56 -> 2.0.57, preserved original modules')
+          PY
+      - name: Test reload and module routing
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          luac5.1 -p Panel.lua
+          lua5.1 test.lua
+          sha256sum RASPUI.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-2057
+          path: |
+            RASPUI.zip
+            checksum
+  release:
+    needs: verify
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: core-2057
+      - name: Publish only core and verify downloaded package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          tag=addon-RASPUI-v2.0.57
+          gh release create "$tag" RASPUI.zip --latest=false --target "$GITHUB_SHA" --title 'RASPUI 2.0.57' --notes 'Design Preview se mueve arrastrando la cabecera con el botón izquierdo. Se mantiene dentro de la pantalla.'
+          gh release download "$tag" -p RASPUI.zip -D check
+          cmp RASPUI.zip check/RASPUI.zip
+          sha256sum check/RASPUI.zip
