@@ -1,0 +1,390 @@
+name: RASPUI 2.0.98 panels
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-panels-2098.yml']
+permissions:
+  contents: read
+concurrency: raspui-panels-2098
+env:
+  MODULES: RASPUI_Farm RASPUI_Mail RASPUI_Stats RASPUI_Fog
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          mkdir code98 out
+          gh release download addon-v2.0.0-beta1.91 -p RASPUI_Farm.zip
+          gh release download addon-v2.0.31 -p RASPUI_Fog.zip
+          gh release download addon-RASPUI_Mail-v2.0.1 -p RASPUI_Mail.zip
+          gh release download addon-RASPUI_Stats-v2.0.64 -p RASPUI_Stats.zip
+          for name in $MODULES; do unzip -qo "$name.zip"; done
+          cat > code98/Farm.lua <<'END_SOURCE'
+          if S.registerPanel then
+           S.registerPanel("Farm","Loot Tracker",{tr("Session","Sesión")},function(u)
+            if not db then u.line(148,tr("Waiting for login","Esperando al inicio de sesión")) return end
+            local list=grid(u,"Farm98",{93,304,148,136,143},244,10)
+            local function rebuild()
+             local rows={}
+             local quotes,_,net,_,_,_,known=estimate()
+             for i=#db.log,1,-1 do
+              local a=db.log[i]
+              local n=a.count or 1
+              local price=a.cash or db.prices[a.link]
+              local q=quotes[a.link]
+              rows[#rows+1]={a.time,(a.link or tr("Coins","Monedas"))..(n>1 and " x"..n or ""),a.source,price and S.money(price*n,10) or "-",q and q.unit and S.money(math.floor(q.unit*n*(100-db.cut)/100),10) or "-"}
+             end
+             list:load(rows,tr("No loot recorded","Sin botín registrado"))
+             list.n=#db.log list.running=db.running
+             local time=math.floor(elapsed())
+             list.summary:SetText(string.format("%02d:%02d:%02d",math.floor(time/3600),math.floor(time/60)%60,time%60).."     "..tr("Loot","Botín").."  "..S.money(db.gold+db.vendor,11).."     "..tr("Net AH","AH neta").."  "..(known>0 and S.money(net,11) or "-").."     "..tr("Reputation","Reputación").."  "..(db.rep or 0))
+            end
+            if not list.summary then
+             local t=list:CreateFontString(nil,"OVERLAY")
+             t:SetPoint("TOPLEFT",8,69) t:SetSize(815,27) t:SetFont(S.font,15,"") t:SetJustifyH("LEFT")
+             list.summary=t
+            end
+            local function change(fn) return function() fn() u.refresh() end end
+            u.label(235,135,115,26,tr("Recording","Registrar"),14,gold)
+            u.btn(353,135,42,db.running and "On" or "Off",change(db.running and pause or function() f:Show() start() end))
+            u.label(423,135,105,26,tr("Tracker","Contador"),14)
+            u.btn(530,135,42,f:IsShown() and "On" or "Off",change(function() if f:IsShown() then f:Hide() else f:Show() end end))
+            u.btn(610,135,157,tr("AH fee ","Comisión AH ")..db.cut.."%",change(function() db.cut=db.cut==5 and 15 or 5 refresh() end))
+            u.btn(790,135,150,tr("Refresh AH","Actualizar AH"),change(function() ahCache=nil refresh() end))
+            u.btn(947,135,110,tr("Reset","Reiniciar"),function()
+             StaticPopupDialogs.RASPUI_FARM_CLEAR98={text=tr("Reset this loot session?","¿Reiniciar esta sesión?"),button1=YES,button2=NO,timeout=0,whileDead=true,hideOnEscape=true,OnAccept=change(reset)}
+             StaticPopup_Show("RASPUI_FARM_CLEAR98")
+            end)
+            for i,name in ipairs({tr("Time","Hora"),tr("Loot","Botín"),tr("Source","Origen"),tr("Vendor","Venta"),tr("Net AH","AH neta")}) do
+             u.label(({238,331,635,783,919})[i],207,({90,300,145,124,131})[i],30,name,14,mint,i>=4 and "RIGHT" or "LEFT")
+            end
+            rebuild()
+            local tick=0
+            list:SetScript("OnUpdate",function(_,dt)
+             tick=tick+dt
+             if tick>=1 then
+              tick=0
+              if list.running~=db.running then u.refresh()
+              elseif list.n~=#db.log then rebuild()
+              elseif db.running then
+               local t=math.floor(elapsed())
+               list.summary:SetText((list.summary:GetText():gsub("^%d+:%d+:%d+",string.format("%02d:%02d:%02d",math.floor(t/3600),math.floor(t/60)%60,t%60))))
+              end
+             end
+            end)
+           end)
+           Suite.openFarm=function() S.selectPanel("Farm",1) end
+          end
+          END_SOURCE
+          cat > code98/Fog.lua <<'END_SOURCE'
+          if S.registerPanel then
+           S.registerPanel("Fog",tr("Fog","Niebla"),{tr("Visibility","Visibilidad")},function(u)
+            local count,zero=0,0
+            for i,key in ipairs(keys) do
+             local v,_,allowed=read(key)
+             if allowed then count=count+1 if v==0 then zero=zero+1 end end
+             local y=234+(i-1)*38
+             u.box(230,y,830,36,"262b2f","31363b")
+             u.label(245,y,550,36,key,14)
+             u.label(810,y,225,36,allowed and tostring(v) or tr("Unavailable","No disponible"),14,mint,"RIGHT")
+            end
+            u.label(235,135,465,28,tr("Reduce volumetric fog","Reducir niebla volumétrica"),16,gold)
+            if count>0 then
+             local low=zero==count
+             u.btn(1008,136,42,low and "On" or "Off",function()
+              if InCombatLockdown() then u.status(tr("Leave combat first","Sal del combate primero")) return end
+              apply(not low) u.refresh()
+             end)
+            end
+            u.label(235,176,818,26,count==0 and tr("Client settings locked","Ajustes bloqueados por el cliente") or zero==count and tr("Reduced","Reducida") or zero==0 and "Normal" or tr("Partially reduced","Reducida parcialmente"),14,mint)
+           end)
+           S.openFog=function() S.selectPanel("Fog",1) end
+          end
+          END_SOURCE
+          cat > code98/Mail.lua <<'END_SOURCE'
+          local M=S.Mail
+          if S.registerPanel and S.enabled("Mail") and not S.legacy.Mail then
+           S.registerPanel("Mail",tr("Mail","Correo"),{tr("Inbox","Bandeja"),tr("Sent","Enviados"),tr("History","Historial"),tr("Contacts","Agenda")},function(u,tab)
+            local db=M.db or RASPUIMailDB or {}
+            local f=grid(u,"Mail98",{271,372,181},196,12)
+            local function fill()
+             local rows={}
+             if tab==4 then
+              for name,v in pairs(db.book or {}) do if v and type(name)=="string" then rows[#rows+1]={name} end end
+              table.sort(rows,function(a,b)return a[1]<b[1] end)
+             else
+              for _,r in ipairs(tab==1 and M.list or db.log or {}) do
+               if (tab~=1 or M.open) and (tab~=2 or r.dir=="out") then
+                local amount=(r.c or 0)>0 and "COD "..S.money(r.c,11) or S.money(r.g or 0,11)
+                rows[#rows+1]={r.dir=="out" and r.to or r.from,r.title,amount}
+               end
+              end
+             end
+             f:load(rows,tab==1 and not M.open and tr("Visit a mailbox to see your inbox","Visita un buzón para consultar el correo") or tr("No entries","Sin registros"),tab~=f.tab)
+             f.tab=tab
+            end
+            u.label(235,130,495,26,tab==4 and tr("Address book","Agenda") or tab==1 and tr("Inbox","Bandeja de entrada") or tr("Mail records","Registro de correo"),16,gold)
+            u.btn(915,130,134,tr("Refresh","Actualizar"),fill)
+            u.label(238,163,265,24,tab==4 and tr("Name","Nombre") or tab==2 and tr("Recipient","Destinatario") or tr("Contact","Contacto"),14,mint)
+            if tab~=4 then
+             u.label(509,163,350,24,tr("Subject","Asunto"),14,mint)
+             u.label(880,163,170,24,tr("Amount","Importe"),14,mint,"RIGHT")
+            end
+            fill()
+            f:RegisterEvent("MAIL_SHOW") f:RegisterEvent("MAIL_CLOSED") f:RegisterEvent("MAIL_INBOX_UPDATE") f:RegisterEvent("MAIL_SEND_SUCCESS")
+            f:SetScript("OnEvent",function() if f:IsVisible() then C_Timer.After(.2,function() if f:IsVisible() and f.tab==tab then fill() end end) end end)
+           end)
+           S.openMail=function() S.selectPanel("Mail",1) end
+          end
+          END_SOURCE
+          cat > code98/Stats.lua <<'END_SOURCE'
+           local function render(u,tab)
+            if not loaded then reload() end
+            local f=grid(u,"Stats98",{362,290,172},201,12)
+            local parent=u.mount("Stats98")
+            if not parent.searchBox then parent.searchBox=S.field(parent,321,134,320,query,function()end) end
+            local input=parent.searchBox
+            input:SetMaxLetters(90)
+            input:SetScript("OnTextChanged",nil)
+            if input:GetText()~=query then input:SetText(query) end
+            local function update(reset)
+             local counts,list={},{}
+             local q=norm(query)
+             for _,d in ipairs(all) do
+              local show=not hideZero or (d.value~="0" and d.value~="--" and d.value~="-" and d.value~="")
+              for word in q:gmatch("%S+") do if not d.key:find(word,1,true) then show=false break end end
+              if show then
+               if tab==2 then
+                if not counts[d.cat] then counts[d.cat]={d.cat,"",0} list[#list+1]=counts[d.cat] end
+                counts[d.cat][3]=counts[d.cat][3]+1
+               elseif not category or d.cat==category then list[#list+1]={d.name,d.cat,d.value} end
+              end
+             end
+             if tab==2 then table.sort(list,function(a,b)return a[1]<b[1] end) end
+             f:load(list,#all==0 and tr("Open Statistics and refresh","Abre Estadísticas y actualiza") or tr("No results","Sin resultados"),reset,tab==2 and function(r) category=r[1] u.select(1) end or nil)
+            end
+            input:SetScript("OnTextChanged",function(e,user) if user then query=e:GetText() update(true) end end)
+            input:SetScript("OnEnterPressed",function(e)e:ClearFocus() end)
+            u.label(235,133,81,26,tr("Search","Buscar"),14,gold)
+            u.btn(655,133,85,tr("Clear","Borrar"),function() category=nil query="" input:SetText("") first=1 u.refresh() end)
+            u.btn(748,133,108,tr("Refresh","Actualizar"),function() reload() first=1 u.refresh() end)
+            u.label(865,133,140,26,tr("Hide zeros","Ocultar ceros"),14)
+            u.btn(1014,133,42,hideZero and "On" or "Off",function()hideZero=not hideZero first=1 u.refresh() end)
+            u.label(238,168,615,25,tab==2 and tr("Select a category","Elige una categoría") or category or tr("All statistics","Todas las estadísticas"),14,mint)
+            if err then u.btn(885,168,155,tr("Diagnostics","Diagnóstico"),function()print("RASPUI Stats",err)end) end
+            update(first==1 or tab~=lastTab) lastTab=tab first=0
+           end
+          END_SOURCE
+          cat > code98/build.py <<'END_SOURCE'
+          from pathlib import Path
+          src=lambda name:Path('code98/'+name+'.lua').read_text()
+          for mod,sub in [('Stats','Stats/RaspuStats'),('Fog','Fog'),('Farm','Farm/RaspuFarm'),('Mail','Mail/Panel')]:
+           p=Path('RASPUI_'+mod+'/'+sub+'.lua')
+           s=p.read_text()
+           assert 'local function grid(u,key,' not in s
+           block=src('list')+src(mod)
+           if mod=='Stats':
+            s=s[:s.index(' local function render(ui,tab)')]+block+s[s.index(' Suite.registerPanel("Stats"'):]
+           else:
+            if mod=='Farm':
+             assert all('local function '+x+'(' in s for x in ('start','pause','reset','estimate','elapsed'))
+             s=s.replace('local function openPanel()', 'local function openPanel()\n if Suite.registerPanel and Suite.selectPanel then Suite.selectPanel("Farm",1) return end')
+            if mod=='Fog': block=block[block.index('local function tr'):block.index('local function grid')]+src(mod)
+            s+='\ndo\n'+block+'\nend\n'
+           p.write_text(s)
+          for m in ['Mail','Farm']: Path('code98/list'+m.lower()+'.lua').write_text(src('list')+src(m))
+          END_SOURCE
+          cat > code98/list.lua <<'END_SOURCE'
+          local S=RASPUIShared
+          local mint,gold="54e4d3","ffd181"
+          local function tr(en,es) return (S.locale or ""):match("^es") and es or en end
+          local function grid(u,key,columns,top,limit)
+           local p=u.mount(key)
+           if p.grid then return p.grid end
+           local f=CreateFrame("Frame",nil,p)
+           p.grid=f
+           f:SetPoint("TOPLEFT",230,-top) f:SetSize(830,limit*32)
+           f.rows={} f.offset=0 f.data={}
+           function f:paint()
+            local n=#self.data
+            self.offset=math.min(math.max(0,n-limit),math.max(0,self.offset))
+            for i,b in ipairs(self.rows) do
+             local r=self.data[i+self.offset]
+             b.row=r
+             if r then
+              for j,t in ipairs(b.cols) do t:SetText(tostring(r[j] or "")) end
+              b:Show()
+             else b:Hide() end
+            end
+            self.status:SetText(n==0 and self.empty or (self.offset+1).." - "..math.min(n,self.offset+limit).." / "..n)
+           end
+           function f:load(a,empty,reset,click)
+            self.data=a self.empty=empty self.click=click
+            if reset then self.offset=0 end
+            self:paint()
+           end
+           local function wheel(_,d) f.offset=f.offset-d f:paint() end
+           f:EnableMouseWheel(true) f:SetScript("OnMouseWheel",wheel)
+           local function font(parent,x,w,color,align)
+            local t=parent:CreateFontString(nil,"OVERLAY")
+            t:SetPoint("LEFT",x,0) t:SetSize(w,26) t:SetWordWrap(false)
+            t:SetFont(S.font,14,"") t:SetJustifyH(align or "LEFT")
+            if color then t:SetTextColor(.33,.89,.83) end
+            return t
+           end
+           for i=1,limit do
+            local b=CreateFrame("Button",nil,f)
+            b:SetSize(830,31) b:SetPoint("TOPLEFT",0,-32*(i-1))
+            local bg=b:CreateTexture(nil,"BACKGROUND") bg:SetAllPoints() bg:SetColorTexture(.18,.46,.43,i%2==0 and .12 or .05)
+            b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.33,.9,.83,.15)
+            b.cols={} local x=8
+            for j,w in ipairs(columns) do
+             local last=j==#columns
+             b.cols[j]=font(b,x,w-12,last,last and "RIGHT" or "LEFT") x=x+w
+            end
+            b:EnableMouseWheel(true) b:SetScript("OnMouseWheel",wheel)
+            b:SetScript("OnClick",function() if f.click and b.row then f.click(b.row) end end)
+            f.rows[i]=b
+           end
+           f.status=font(f,0,820,true,"CENTER")
+           f.status:ClearAllPoints() f.status:SetPoint("TOPLEFT",0,-limit*32-4)
+           return f
+          end
+          END_SOURCE
+          cat > code98/test.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          local panels,frames,buttons={},{},{}
+          local S={enabled=function()return true end,legacy={},Mail={},font="font",money=tostring,widgets={},live={},cfg={active={}},modules={},registerPanel=function(id,_,_,fn)panels[id]=fn end}
+          RASPUIShared=S
+          local u={mount=function(k)frames[k]=frames[k] or CreateFrame("Frame") return frames[k] end,label=noop,box=noop,status=noop,btn=function(_,_,_,name,fn)buttons[name]=fn end}
+          local input=CreateFrame("EditBox")
+          S.field=function()return input end
+          local id,tab
+          function u.refresh() buttons={} panels[id](u,tab) end
+          function u.select(i)tab=i u.refresh()end
+          function S.selectPanel(k,i)id=k u.select(i)end
+          function GetStatisticsCategoryList()return {1,2}end
+          function GetCategoryInfo(k)return "Area "..k end
+          function GetCategoryNumAchievements()return 20 end
+          function GetAchievementInfo(k,i)return k*100+i,"Botín "..i end
+          function GetStatistic(i)return i==101 and "0" or "1"end
+          dofile("RASPUI_Stats/Stats/RaspuStats.lua")
+          S.openStats("")
+          local g=frames.Stats98.grid
+          assert(#g.data==40)
+          g.rows[1]:emit("OnMouseWheel",-1) assert(g.offset==1)
+          g:emit("OnMouseWheel",-100)assert(g.offset==28)
+          input.text="botin area 2" input:emit("OnTextChanged",true) assert(#g.data==23 and g.offset==0)
+          input.text="[" input:emit("OnTextChanged",true)assert(#g.data==0)
+          buttons.Clear() buttons.Off() assert(#g.data==39)
+          u.select(2) assert(#g.data==2) g.rows[1]:emit("OnClick") assert(#g.data==19)
+          buttons.Clear()assert(#g.data==39)
+          local fog={volumeFog="1",volumeFogLevel="4"}
+          local combat=false
+          function InCombatLockdown()return combat end
+          function GetCVar(k)return fog[k]end
+          function GetCVarInfo()return "1","1",false,false,false,false,false end
+          function SetCVar(k,v)fog[k]=v end
+          assert(loadfile("RASPUI_Fog/Fog.lua"))("Fog")
+          all[#all]:emit("OnEvent","ADDON_LOADED","Fog")
+          S.openFog() combat=true buttons.Off() assert(fog.volumeFog=="1")
+          combat=false buttons.Off() assert(fog.volumeFog=="0") buttons.On() assert(fog.volumeFogLevel=="4")
+          S.Mail.db={book={["Raspu Sitoh"]=true,["Raspu Dos"]=true},log={{dir="out",to="Raspu Sitoh",g=1},{dir="in",from="Raspu Dos"}}}
+          S.Mail.list={{from="Raspu Dos"}} S.Mail.open=false
+          dofile("code98/listmail.lua")
+          S.openMail()
+          local m=frames.Mail98.grid
+          assert(#m.data==0) S.Mail.open=true buttons.Refresh() assert(#m.data==1)
+          u.select(2) assert(m.data[1][1]=="Raspu Sitoh") u.select(3) assert(#m.data==2) u.select(4) assert(#m.data==2)
+          Suite=S f=CreateFrame("Frame") db={cut=5,prices={},vendor=0,gold=10,log={{cash=10}}}
+          function estimate()return {},0,0,0,0,0,0 end
+          function elapsed()return 0 end
+          function start()db.running=true end
+          function pause()db.running=false end
+          dofile("code98/listfarm.lua")
+          S.openFarm()assert(#frames.Farm98.grid.data==1)buttons.Off()assert(db.running)
+          print("All four panel simulations passed")
+          END_SOURCE
+
+          python3 code98/build.py
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+          for f in RASPUI_Farm/Farm/RaspuFarm.lua RASPUI_Mail/Mail/Panel.lua RASPUI_Fog/Fog.lua RASPUI_Stats/Stats/RaspuStats.lua; do luac5.1 -p "$f"; done
+          lua5.3 code98/test.lua
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.98/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.98' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name"
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panels-2098
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: panels-2098
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.98"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.98" --notes "RASPUI 2.0.98. Paneles integrados de botín, correo, estadísticas y niebla. Simulaciones superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
