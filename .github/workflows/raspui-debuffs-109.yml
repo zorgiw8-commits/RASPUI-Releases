@@ -1,0 +1,120 @@
+name: RASPUI_Debuffs 2.0.109
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-109.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Debuffs-v2.0.108 -p RASPUI_Debuffs.zip
+          unzip -q RASPUI_Debuffs.zip
+          rm RASPUI_Debuffs.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Debuffs
+          echo 'ee193dda4ea916e6cdb8d13a8a8614eb1156899f287322ac3952165a5534e381  Debuffs/Consumables.lua' | sha256sum -c -
+          patch -p0 <<'PATCH'
+          --- Debuffs/Consumables.lua
+          +++ Debuffs/Consumables.lua
+          @@ -78,6 +78,15 @@
+            slots[i]=b
+            return b
+           end
+          +-- Explicit use effects also work when the item API has no cached spell.
+          +local knownItems={
+          + [16321]=12459,[16322]=12450,[16323]=12451,[16325]=12457,
+          + [16326]=12455,[16327]=12458,[16329]=12460,
+          +}
+          +local names={[16321]="Escape",[16322]="Flurry",[16323]="Power",[16325]="Chill",
+          + [16326]="Ember",[16327]="Guile",[16329]="Might"}
+          +local knownSpells={}
+          +for spell,item in pairs(knownItems) do knownSpells[item]=spell end
+           local function scan()
+            local counts,list={},{}
+            local info=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+          @@ -87,7 +96,7 @@
+              if v and v.itemID then
+               local id=v.itemID
+               local _,_,_,_,art,class,sub=info(id)
+          -    if class==0 then
+          +    if class==0 or knownSpells[id] then
+                if not counts[id] then
+                 list[#list+1]={id=id,art=v.iconFileID or art,sub=sub or 0}
+                end
+          @@ -262,17 +271,37 @@
+            rail:SetMinMaxValues(0,math.max(1,limit)) rail:SetValue(offset) rail:SetShown(limit>0)
+            rail:SetScript("OnValueChanged",function(_,v) scroll(v) end)
+            rail:SetScript("OnMouseWheel",wheel) layer.area:SetScript("OnMouseWheel",wheel)
+          - label(605,140,100,"Spell ID","ffd181")
+          + label(605,140,100,"Spell / Juju","ffd181")
+            local e=ui.field("consumables.spell",484,21,155,draft)
+            local function preview()
+             draft=e:GetText():match("^%s*(%d+)%s*$") or ""
+             local id=tonumber(draft)
+          +  id=knownSpells[id] or id
+             local name,art=spellInfo(id)
+          +  local item=knownItems[id]
+          +  if item then
+          +   local lookup=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+          +   local _,_,_,_,textureID=lookup(item)
+          +   name=name or ("Juju "..names[id])
+          +   art=art or textureID or 134400
+          +  end
+             layer.preview:SetTexture(art or 134400) layer.preview:SetShown(name~=nil)
+             if not name then
+              layer.note:SetText(e:GetText()=="" and tr("Elige consumibles o introduce un Spell ID","Choose items or enter a Spell ID") or tr("Hechizo desconocido","Unknown spell"))
+              return
+             end
+          +  if item then
+          +   local v,index
+          +   for i,row in ipairs(all) do
+          +    if row.id==item then v,index=row,i break end
+          +   end
+          +   local status=c.selected[item] and tr("Activado","Enabled") or tr("Pulsa Añadir","Click Add")
+          +   if not counts[item] then
+          +    status=status..tr(" · 0 en bolsas"," · 0 in bags")
+          +   end
+          +   layer.note:SetText(name.." · "..status)
+          +   return v or {id=item,art=art,sub=0},index or (#all+1)
+          +  end
+             local get=C_Item and C_Item.GetItemSpell or GetItemSpell
+             local match,index
+             for i,v in ipairs(all) do
+          @@ -293,7 +322,9 @@
+            local function add()
+             local v,i=preview()
+             if not v then return end
+          -  c.selected[v.id]=v offset=math.min(limit,i-1)
+          +  c.selected[v.id]=v
+          +  offset=math.min(math.max(limit,i-9),i-1)
+          +  preview()
+             e:ClearFocus() apply()
+            end
+            e:SetScript("OnTextChanged",preview)
+          PATCH
+          echo 'c5536b13ac19f26d0d3959988f321a4a2487d1fe63eef4d4d9db5591365cdf01  Debuffs/Consumables.lua' | sha256sum -c -
+          sed -i 's/^## Version:.*/## Version: 2.0.109/' RASPUI_Debuffs.toc
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          zip -qr RASPUI_Debuffs.zip RASPUI_Debuffs
+          unzip -tq RASPUI_Debuffs.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Debuffs-v2.0.109
+          gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.109' --notes 'Consumibles: siete jujus independientes por ID de objeto o hechizo.'
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
