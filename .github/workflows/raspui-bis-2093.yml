@@ -1,0 +1,2520 @@
+name: RASPUI BiS 2.0.93
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-bis-2093.yml']
+permissions:
+  contents: read
+concurrency: raspui-bis-2093
+env:
+  MODULES: RASPUI_BiS
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for name in RASPUI RASPUI_TigerGang RASPUI_BiS; do
+            version=2.0.88
+            if [ "$name" = RASPUI_BiS ]; then version=2.0.92; fi
+            gh release download "addon-${name}-v$version" -p "$name.zip" -D base
+            unzip -qo "base/$name.zip"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Verify Equipment, Guild, Personal and WOWTBC relay
+        run: |
+          set -eu
+          echo 'bd5ff232901cad8ff038d726843c0579ce13647a9ab9b2f62701181f1738a3c8  RASPUI_BiS/Host.lua' | sha256sum -c -
+          echo '8191ca20afeb93313d81347cff91f76e7107ba541d2fbaf3899a121b0f415f9a  RASPUI_BiS/WOWTBC-Local.cmd' | sha256sum -c -
+          echo '51a007987ef9fc160332863720243e228220f9052fcc6360eb2f298f571f244d  RASPUI_BiS/RASPUI_BiS.toc' | sha256sum -c -
+          echo 'b50d33ddbe0d9d157e807eed157a0077307b03a93aa731aa46128f1d2f0855bc  RASPUI_BiS/Locale.lua' | sha256sum -c -
+          cat > RASPUI_BiS/Window.lua <<'END_SOURCE'
+          local _,N=...
+          local S=N.host
+          if not S.enabled("BiS") then return end
+          SLASH_RASPUBIS1="/rbis"
+          SlashCmdList.RASPUBIS=function(msg)
+           if (msg or ""):lower():match("^%s*guild%s*$") then return S.bisGuild.diagnose() end
+           if S.openBiS then S.openBiS() end
+          end
+          if S~=N then return end
+          local f=CreateFrame("Frame","RaspuBiSWindow",UIParent)
+          S.dashboard=f
+          f:Hide()
+          f:SetSize(882,648)
+          f:SetPoint("CENTER")
+          f:SetFrameStrata("DIALOG")
+          f:SetClampedToScreen(true)
+          f:SetMovable(true)
+          f:EnableMouse(true)
+          f:RegisterForDrag("LeftButton")
+          f:SetScript("OnDragStart",function(self) self:StartMoving() end)
+          f:SetScript("OnDragStop",function(self) self:StopMovingOrSizing() end)
+          table.insert(UISpecialFrames,"RaspuBiSWindow")
+          local canvas=CreateFrame("Frame",nil,f)
+          canvas:SetPoint("TOPLEFT",f,"TOPLEFT",-206,0)
+          canvas:SetSize(1100,648)
+          local pools,used,layers,edits={},{},{},{}
+          local tab,notice,draw=1,""
+          local function rgb(s)
+           s=s or "ffffff"
+           return tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255
+          end
+          local function place(o,x,y,w,h)
+           o:ClearAllPoints()
+           o:SetPoint("TOPLEFT",canvas,"TOPLEFT",x,-y)
+           o:SetSize(w,h)
+           o:Show()
+           return o
+          end
+          local function take(k,x,y,w,h)
+           local pool=pools[k] or {}
+           pools[k]=pool
+           used[k]=(used[k] or 0)+1
+           local i=used[k]
+           local o=pool[i]
+           if not o then
+            if k=="text" then o=canvas:CreateFontString(nil,"OVERLAY")
+            elseif k=="click" then
+             o=CreateFrame("Button",nil,canvas)
+             local t=o:CreateTexture(nil,"HIGHLIGHT")
+             t:SetAllPoints(o) t:SetColorTexture(.3,.9,.8,.12)
+            else o=canvas:CreateTexture(nil,"BACKGROUND",nil,k) end
+            pool[i]=o
+           end
+           return place(o,x,y,w,h)
+          end
+          local function rect(x,y,w,h,color,level)
+           take(level,x,y,w,h):SetColorTexture(rgb(color))
+          end
+          local function box(x,y,w,h,color,border)
+           rect(x,y,w,h,border or "404850",1)
+           rect(x+1,y+1,w-2,h-2,color or "25282b",2)
+          end
+          local function label(x,y,w,h,msg,size,c,align)
+           local t=take("text",x,y,w,h)
+           t:SetFont(S.font,size or 14,"")
+           t:SetTextColor(rgb(c)) t:SetJustifyH(align or "LEFT") t:SetJustifyV("MIDDLE")
+           t:SetWordWrap(false) t:SetText(msg)
+          end
+          local function btn(x,y,w,msg,fn)
+           box(x,y,w,26)
+           label(x+2,y,w-4,26,msg,14,nil,"CENTER")
+           local b=take("click",x,y,w,26)
+           b:SetScript("OnEnter",nil) b:SetScript("OnLeave",nil)
+           b:SetScript("OnClick",fn)
+           return b
+          end
+          local meter=canvas:CreateFontString(nil,"OVERLAY")
+          meter:Hide()
+          local function fit(msg,limit,padMin,pad,face,size)
+           meter:SetFont(face or S.font,size or 14,"")
+           meter:SetText(msg)
+           return math.min(limit,math.max(padMin,meter:GetStringWidth()+pad))
+          end
+          local function mount(key)
+           local l=layers[key]
+           if not l then
+            l=CreateFrame("Frame",nil,canvas)
+            l:SetAllPoints(canvas)
+            layers[key]=l
+           end
+           l:Show()
+           return l
+          end
+          local function field(key,x,y,w,value)
+           x,y=x+221,y+119
+           local e=edits[key]
+           if not e then
+            e=CreateFrame("EditBox",nil,canvas)
+            e:SetAutoFocus(false) e:SetFont(S.font,14,"")
+            e:SetTextInsets(5,5,0,0) e:SetTextColor(1,1,1)
+            e:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+            e:SetText(value or "")
+            edits[key]=e
+           end
+           e.keep=true
+           box(x,y,w,26,"11171a","45877f")
+           return place(e,x,y,w,26)
+          end
+          local function selectTab(i,status)
+           tab=i notice=status or ""
+           draw()
+          end
+          local u={mount=mount,fit=fit,btn=btn,box=box,label=label,field=field,select=selectTab,
+           line=function(y,s) label(227,y,843,26,s,15) end,
+           status=function(msg) notice=msg end,
+           refresh=function() draw() end}
+          draw=function()
+           if not f:IsShown() then return end
+           for _,l in pairs(layers) do l:Hide() end
+           for _,pool in pairs(pools) do for _,o in ipairs(pool) do o:Hide() end end
+           for _,e in pairs(edits) do e.keep=false end
+           used={}
+           if not S.tabs[tab] then tab=1 end
+           rect(206,0,882,648,"45877f",-3)
+           rect(207,1,880,646,"1b1e21",-2)
+           label(227,10,440,34,"RASPU  |  BiS",22,"54e4d3")
+           btn(1032,14,35,"X",function() f:Hide() end)
+           for i,title in ipairs(S.tabs) do
+            local index=i
+            local x=227+(i-1)*153
+            btn(x,64,146,title,function()selectTab(index)end)
+            if i==tab then rect(x,90,146,2,"54e4d3",3) end
+           end
+           S.render(u,tab)
+           for _,e in pairs(edits) do if not e.keep then e:Hide() end end
+           label(227,617,844,24,notice,13,"e7ca85")
+          end
+          S.refreshDashboard=draw
+          S.selectPanel=function(_,i)
+           if not S.tools.me then return end
+           f:SetScale(math.min(1,UIParent:GetWidth()/902,UIParent:GetHeight()/668))
+           S.activePanel="BiS"
+           f:Show()
+           selectTab(i or 1)
+          end
+          f:SetScript("OnHide",function()
+           S.activePanel=nil
+           if S.cancelBiSInspect then S.cancelBiSInspect() end
+          end)
+          END_SOURCE
+          echo '7f9e5865b4d59655c23a81849057872e5b8d3ba73ad3617bbee9f837ad6a649e  RASPUI_BiS/Window.lua' | sha256sum -c -
+          echo '71faf300811b71dda06b1eb66cdf2eb53aa4b3017e2a734f9be9af16ad593290  RASPUI_BiS/BiS/Planner.lua' | sha256sum -c -
+          echo 'e90343b1b7d929b06090092e912c7c7f08bdd7f61f74f4e53b8f8c157643bf35  RASPUI_BiS/BiS/Enchants.lua' | sha256sum -c -
+          cat > RASPUI_BiS/BiS/Panel.lua <<'END_SOURCE'
+          local RASPUIShared=(select(2,...) or {}).host or RASPUIShared
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("BiS") then return end
+          local _ = ...
+          local S = RASPUIShared
+          local T,W=S.tools,S.widgets
+          local text,button,rect=W.text,W.button,W.rect
+          local classes={{"WARRIOR","Guerrero"},{"PALADIN","Paladín"},{"HUNTER","Cazador"},{"ROGUE","Pícaro"},{"PRIEST","Sacerdote"},{"SHAMAN","Chamán"},{"MAGE","Mago"},{"WARLOCK","Brujo"},{"DRUID","Druida"}}
+          local colors={WARRIOR="c79c6e",PALADIN="f58cba",HUNTER="abd473",ROGUE="fff569",PRIEST="ffffff",SHAMAN="0070de",MAGE="69ccf0",WARLOCK="9482c9",DRUID="ff7d0a"}
+          local function colored(class,label)
+           local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+           local hex=c and c.r and string.format("%02x%02x%02x",math.floor(c.r*255+.5),math.floor(c.g*255+.5),math.floor(c.b*255+.5)) or colors[class]
+           return "|cff"..hex..label.."|r"
+          end
+          local upperNames={WARRIOR="GUERRERO",PALADIN="PALADÍN",HUNTER="CAZADOR",ROGUE="PÍCARO",PRIEST="SACERDOTE",SHAMAN="CHAMÁN",MAGE="MAGO",WARLOCK="BRUJO",DRUID="DRUIDA"}
+          local slots={"Cabeza","Cuello","Hombros","Espalda","Pecho","Muñecas","Manos","Cintura","Piernas","Pies","Anillo 1","Anillo 2","Abalorio 1","Abalorio 2","Arma","Secundaria","A distancia","Reliquia","Camisa","Tabardo"}
+          for _,entry in ipairs(classes) do
+           local native=LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[entry[1]]
+           if native and S.locale~="esES" then
+            entry[2]=native
+            upperNames[entry[1]]=(strupper or string.upper)(native)
+           end
+          end
+          local keys={"HEAD","NECK","SHOULDER","CLOAK","CHEST","WRIST","HAND","WAIST","LEGS","FEET","FINGER","FINGER","TRINKET","TRINKET","WEAPONMAINHAND","WEAPONOFFHAND","RANGED","RELIC","BODY","TABARD"}
+          for i,key in ipairs(keys) do
+           local label=_G["INVTYPE_"..key]
+           if S.locale~="esES" then slots[i]=(type(label)=="string" and label or key)..(i>=11 and i<=14 and (" "..((i-11)%2+1)) or "") end
+          end
+          local frame,db,heading,count,filter,progress,empty,targetButton,returnButton,sourceText
+          local planner,toggle,help,phaseButton
+          local headers={}
+          local tabs,nav,rows={},{},{}
+          local gold,mint="|cffe9bb8a","|cff57dbcb"
+          local function selectButton(b,on)
+           if on then b.fill:SetColorTexture(.09,.30,.29,1) else b.fill:SetColorTexture(.135,.142,.159,1) end
+          end
+          local function tooltip(b)
+           local r=b.entry
+           GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
+           local red,green,blue=S.bisQuality(r[7] or S.bisIDs[r[2]] or r[2])
+           GameTooltip:SetText(r[2],red,green,blue)
+           GameTooltip:AddLine(b.origin,1,1,1,true)
+           if r[5]~="" and S.bisCanEnchant({id=r[7] or S.bisIDs[r[2]]},r[1],db.class) then GameTooltip:AddLine(r[5],.34,.86,.8,true) end
+           if r[6]~="" then GameTooltip:AddLine(LL("Legendaria").." • "..r[6],1,.5,.1,true) end
+           GameTooltip:AddLine(b.equipped and LL("Equipada") or LL("Clic para marcar o desmarcar"),.76,.78,.82)
+           GameTooltip:Show()
+          end
+          local function refresh()
+           GameTooltip:Hide()
+           local list=S.bisLists[db.class]
+           local spec,phase=S.bisPhase(list[db.index],db)
+           if db.inspectName and db.class==db.inspectClass and not db.inspectApplied[spec.slug] then
+            local plan={}
+            for k,it in pairs(db.inspectPlan) do plan[k]=it end
+            db.plans[spec.slug]=plan
+            db.inspectApplied[spec.slug]=true
+           end
+           returnButton:SetShown(db.inspectName~=nil)
+           sourceText:SetShown(db.inspectName==nil)
+           phaseButton.caption:SetText(phase.."   >")
+           for _,c in ipairs(classes) do
+            selectButton(nav[c[1]],db.class==c[1])
+            if db.class==c[1] then heading:SetText("BiS   "..colored(c[1],upperNames[c[1]])) end
+           end
+           for i,b in ipairs(tabs) do
+            b:SetShown(list[i]~=nil)
+            if list[i] then b.caption:SetText(LL(list[i].title)) selectButton(b,i==db.index) end
+           end
+           local worn={}
+           local show=not db.listView
+           for _,h in ipairs(headers) do h:SetShown(not show) end
+           planner(db,spec,show)
+           toggle.caption:SetText(show and LL("Ver lista") or LL("Ver equipo"))
+           if S.bisSync and spec.options and S.bisUpdated and S.bisUpdated[db.phase] then
+            help:SetText(LL("Último cambio").."   •   "..S.bisSync.."     |cff57dbcb"..LL("# Posición en la lista   •   s/d sin porcentaje").."|r")
+           else
+           help:SetText(show and LL("Pasa el ratón por una opción para comparar sus atributos. La selección no cambia tu equipo real.") or LL("Clic para marcar una pieza   •   Pasa el ratón para ver el origen completo y el encantamiento."))
+           end
+           if db.inspectName then
+            help:SetText(LL("Objetivo")..": "..db.inspectName.." · "..LL("Selección temporal · Tus listas originales no cambian."))
+           end
+           for i=1,18 do
+            local link=T.call(GetInventoryItemLink,"player",i)
+            local name=type(link)=="string" and link:match("%[(.-)%]")
+            local id=T.call(GetInventoryItemID,"player",i)
+            name=id and ("id"..id) or name
+            if name then worn[name]=(worn[name] or 0)+1 end
+           end
+           local n,done,total=0,0,#spec.items
+           for _,r in ipairs(spec.items) do
+            local name=r[2]
+            local key=spec.slug..":"..r[1]..":"..name
+            local id=r[7] or S.bisIDs[name]
+            local token=id and ("id"..id) or name
+            if not worn[token] then token=name end
+            local equipped=(worn[token] or 0)>0
+            if equipped then worn[token]=worn[token]-1 end
+            local ok=equipped or db.checked[key]
+            if ok then done=done+1 end
+            if not db.missing or not ok then
+             n=n+1
+             local b=rows[n]
+             b.key,b.entry,b.equipped=key,r,equipped
+             b.origin=r[3]..(r[4]~="" and "  •  "..r[4] or "")
+             b.slot:SetText(gold..slots[r[1]].."|r")
+             b.name:SetText((id and T.call(C_Item and C_Item.GetItemNameByID,id)) or name)
+             b.name:SetTextColor(S.bisQuality(id or name))
+             b.enchant:SetText(id and S.bisCanEnchant({id=id},r[1],db.class) and r[5]~="" and "|cff70dc82"..r[5].."|r" or "")
+             b.source:SetText(b.origin)
+             b.mark:SetText(equipped and mint..LL("Puesto").."|r" or ok and mint..LL("Listo").."|r" or "|cff9da4b0[   ]|r")
+             b:SetShown(not show)
+            end
+           end
+           for i=n+1,#rows do rows[i]:Hide() end
+           empty:SetShown(not show and n==0)
+           count:SetText(mint..done.." / "..total.."|r "..LL("piezas"))
+           progress:SetWidth(math.max(1,164*done/total)) progress:SetShown(done>0)
+           filter.caption:SetText((not show and db.missing) and LL("Ver todas") or LL("Solo pendientes"))
+          end
+          local function build()
+           local p=CreateFrame("Frame","RASPUIBiS",UIParent,"BackdropTemplate")
+           frame=p
+           p:Hide() p:SetSize(930,606) p:SetFrameStrata("DIALOG") p:SetClampedToScreen(true)
+           p:SetMovable(true) p:EnableMouse(true) p:RegisterForDrag("LeftButton")
+           p:SetScript("OnDragStart",p.StartMoving) p:SetScript("OnDragStop",p.StopMovingOrSizing)
+           p:SetPoint("CENTER") table.insert(UISpecialFrames,"RASPUIBiS")
+           p:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+           p:SetBackdropColor(.056,.061,.071,1) p:SetBackdropBorderColor(.49,.37,.24,1)
+           rect(p,1,1,197,604,.082,.086,.096) rect(p,198,1,1,604,.31,.26,.21)
+           rect(p,199,1,730,92,.091,.099,.111) rect(p,199,93,121,2,.29,.76,.71)
+           rect(p,1,561,928,1,.31,.26,.21)
+           -- Use the original RASPUI brand artwork from the required core addon.
+           local logo=p:CreateTexture(nil,"ARTWORK")
+           logo:SetTexture("Interface\\AddOns\\RASPUI\\Logo")
+           logo:SetSize(164,82)
+           logo:SetPoint("TOPLEFT",p,"TOPLEFT",17,-5.5)
+           heading=text(p,220,12,630,"",22,true)
+           button(p,888,12,28,"X",function() p:Hide() end)
+           button(p,17,105,164,"<  "..LL("Panel principal"),S.home)
+           for i,c in ipairs(classes) do
+            nav[c[1]]=button(p,17,145+(i-1)*26,164,colored(c[1],c[2]),function()
+             db.class=c[1] db.index=db.last[c[1]] or 1 refresh()
+            end)
+           end
+           count=text(p,17,385,164,"",17,true)
+           rect(p,17,416,164,4,.2,.22,.23)
+           progress=rect(p,17,416,164,4,.29,.76,.71)
+           filter=button(p,17,429,164,LL("Solo pendientes"),function() db.missing=not db.listView or not db.missing db.listView=true refresh() end)
+           button(p,17,460,164,LL("Cargar mi equipo"),function()
+            S.cancelBiSInspect()
+            targetButton.caption:SetText(LL("Cargar equipo del target"))
+            if db.inspectName then db=T.me.bis end
+            local _,class=UnitClass("player")
+            if not S.bisLists[class] then T.say(LL("Esta clase no está disponible en BiS.")) return end
+            db.class=class
+            db.index=db.last[class] or 1
+            if not S.bisLists[class][db.index] then db.index=1 end
+            local spec=S.bisPhase(S.bisLists[class][db.index],db)
+            local equipped=S.bisEquippedPlan(spec)
+            if not next(equipped) then T.say(LL("No se pudo leer el equipo actual.")) return end
+            db.plans=db.plans or {}
+            db.plans[spec.slug]=equipped
+            db.listView=false
+            refresh()
+           end)
+           targetButton=button(p,17,491,164,LL("Cargar equipo del target"),function()
+            targetButton.caption:SetText(LL("Inspeccionando..."))
+            local function fail(message)
+             targetButton.caption:SetText(LL("Cargar equipo del target"))
+             T.say(message)
+            end
+            S.requestBiSInspect(function(class)
+             local list=S.bisLists[class]
+             if not list then return end
+             local idx=db.class==class and db.index or (T.me.bis.last[class] or 1)
+             if not list[idx] then idx=1 end
+             local tmp={class=class,phase=db.phase}
+             return S.bisPhase(list[idx],tmp)
+            end,function(plan,req,missing)
+             targetButton.caption:SetText(LL("Cargar equipo del target"))
+             local previous=db
+             local last={}
+             for k,v in pairs(T.me.bis.last or {}) do last[k]=v end
+             local idx=previous.class==req.class and previous.index or (last[req.class] or 1)
+             if not S.bisLists[req.class][idx] then idx=1 end
+             db={class=req.class,index=idx,last=last,checked={},plans={},phase=previous.phase,
+                 inspectName=req.name,inspectClass=req.class,inspectPlan=plan,inspectApplied={}}
+             db.listView=false
+             refresh()
+             if missing>0 then T.say(LL("Importado el equipo de").." "..req.name..". "..missing.." "..LL("piezas sin enlace completo; no se han inventado sus encantamientos.")) end
+            end,fail)
+           end)
+           button(p,17,522,164,LL("Exportar a WoWSims"),function()
+            local spec=S.bisPhase(S.bisLists[db.class][db.index],db)
+            S.openBiSExport(p,db,spec)
+           end)
+           for i=1,4 do
+            tabs[i]=button(p,216+(i-1)*175,55,169,"",function() db.index=i db.last[db.class]=i refresh() end)
+           end
+           for _,v in ipairs({{10,LL("RANURA")},{100,LL("OBJETO")},{358,LL("ORIGEN")},{642,LL("ESTADO")}}) do
+            headers[#headers+1]=text(p,216+v[1],102,85,gold..v[2].."|r",12)
+           end
+           empty=text(p,222,160,658,mint..LL("¡Lista completa! Ya tienes todas las piezas.").."|r",17,true)
+           for i=1,17 do
+            local b=CreateFrame("Button",nil,p)
+            rows[i]=b b:SetSize(694,24) b:SetPoint("TOPLEFT",216,-124-(i-1)*25)
+            local shade=i%2==1 and .107 or .083
+            rect(b,0,0,694,24,shade,shade+.008,shade+.023)
+            b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.35,.91,.85,.12)
+            b.slot=text(b,10,3,87,"",13) b.name=text(b,100,0,255,"",12,true) b.enchant=text(b,100,12,255,"",10)
+            b.source=text(b,358,3,280,"",13) b.mark=text(b,642,3,51,"",12)
+            b:SetScript("OnEnter",tooltip) b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+            b:SetScript("OnClick",function(self)
+             if self.equipped then return end
+             db.checked[self.key]=not db.checked[self.key] or nil
+             refresh()
+            end)
+           end
+           sourceText=text(p,17,576,165,gold.."WOWTBC.GG|r",12)
+           returnButton=button(p,17,570,164,LL("Volver a mi BiS"),function()
+            S.cancelBiSInspect()
+            targetButton.caption:SetText(LL("Cargar equipo del target"))
+            db=T.me.bis
+            refresh()
+           end)
+           planner=S.buildPlanner(p,slots)
+           phaseButton=button(p,577,12,161,"T1",function() S.bisPhase(S.bisLists[db.class][db.index],db,true) refresh() end)
+           toggle=button(p,747,12,130,LL("Ver lista"),function() db.listView=not db.listView refresh() end)
+           help=text(p,220,575,689,LL("Clic para marcar una pieza   •   Pasa el ratón para ver el origen completo y el encantamiento."),13)
+           p:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+           p:SetScript("OnEvent",function(_,event,id,ok)
+            if not p:IsShown() then return end
+            if event=="PLAYER_EQUIPMENT_CHANGED" then refresh()
+            elseif event=="GET_ITEM_INFO_RECEIVED" and ok then
+             for _,b in ipairs(rows) do
+              local entry=b.entry
+              if b:IsShown() and entry and (entry[7] or S.bisIDs[entry[2]])==id then b.name:SetText(T.call(C_Item and C_Item.GetItemNameByID,id) or entry[2]) b.name:SetTextColor(S.bisQuality(id)) end
+             end
+            end
+           end)
+           p:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+           p:SetScript("OnHide",function() S.cancelBiSInspect() targetButton.caption:SetText(LL("Cargar equipo del target")) GameTooltip:Hide() end)
+          end
+          function S.openBiS()
+           if not T.me then return end
+           if frame and frame:IsShown() then frame:Hide() return end
+           local _,class=UnitClass("player")
+           T.me.bis=T.me.bis or {class=class,index=1,last={},checked={}}
+           db=T.me.bis
+           db.last=db.last or {} db.checked=db.checked or {}
+           if not S.bisLists[db.class] then db.class="ROGUE" end
+           if not S.bisLists[db.class][db.index] then db.index=1 end
+           if not frame then build() end
+           if RASPUIHome then RASPUIHome:Hide() end
+           if RASPUITools then RASPUITools:Hide() end
+           frame:SetScale(math.min((S.db.scale or 100)/100,UIParent:GetWidth()/948,UIParent:GetHeight()/624))
+           refresh() frame:Show() frame:Raise()
+          end
+          
+          
+          
+          local ranks={}
+          local function indexRank(id,phase,label,n)
+           if not id then return end
+           ranks[id]=ranks[id] or {}
+           local byPhase=ranks[id] byPhase[phase]=byPhase[phase] or {}
+           local list=byPhase[phase] list[label]=math.min(list[label] or 999,n)
+          end
+          local function phaseKey(s)
+           if not s or s=="tier1" or s=="phase1" or s=="t1" or s=="1" or s=="tier-1" or s=="phase-1" then return "T1" end
+           return s
+          end
+          for _,c in ipairs(classes) do
+           for _,spec in ipairs(S.bisLists[c[1]] or {}) do
+            local label=c[2].." · "..LL(spec.title)
+            local main=false
+            for phase,list in pairs(S.bisExtra[spec.slug] or {}) do
+             local k=phaseKey(phase) if k=="T1" then main=true end
+             for _,slot in ipairs(list) do for n,r in ipairs(slot[3]) do indexRank(r[1],k,label,n) end end
+            end
+            if not main then for _,r in ipairs(spec.items) do indexRank(r[7] or S.bisIDs[r[2]],"T1",label,1) end end
+           end
+          end
+          function S.journalRank(id)
+           local db=T.me and T.me.bis
+           local _,class=UnitClass("player")
+           class=db and db.class or class
+           local spec=(S.bisLists[class] or {})[db and db.index or 1]
+           local phase=phaseKey(db and db.phase)
+           for _,c in ipairs(classes) do
+            if c[1]==class and spec then
+             local label=c[2].." · "..LL(spec.title)
+             local list=ranks[id] and ranks[id][phase]
+             return list and list[label],label,phase
+            end
+           end
+          end
+          function S.bisTip(t,id)
+           local byPhase=ranks[id] if not byPhase then return end
+           local k=phaseKey(T.me and T.me.bis and T.me.bis.phase)
+           if not byPhase[k] then
+            for _,phase in ipairs({"T1","pre-raid","pre-raid-realistic"}) do if byPhase[phase] then k=phase break end end
+           end
+           local list=byPhase[k] if not list then return end
+           local sorted={} for label,n in pairs(list) do sorted[#sorted+1]={label,n} end
+           table.sort(sorted,function(a,b) if a[2]==b[2] then return a[1]<b[1] end return a[2]<b[2] end)
+           t:AddLine("RASPUI    ·    BiS    "..k,.34,.86,.8)
+           for _,v in ipairs(sorted) do t:AddDoubleLine(v[1],"#"..v[2],.9,.92,.94,1,.76,.45) end
+          end
+          
+          -- Module-owned views. Keep legacy entry points for installations on older cores.
+          if not S.registerPanel then return end
+          local active,page,query=1,1,""
+          local temp,session,waiting,queued,inspecting,liveKey
+          local expanded
+          local failedItems={}
+          local lastExport,needsRefresh
+          local function clearInspection()
+           expanded=nil temp=nil lastExport=nil query="" page=1 waiting=nil
+          end
+          local dataEvents=CreateFrame("Frame")
+          dataEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+          dataEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+          dataEvents:RegisterEvent("PLAYER_TARGET_CHANGED")
+          dataEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+          dataEvents:SetScript("OnEvent",function(_,event,id,ok)
+           if event=="PLAYER_TARGET_CHANGED" then
+            if not temp then return end
+            clearInspection()
+           elseif event=="PLAYER_REGEN_ENABLED" then
+            if not needsRefresh then return end
+            needsRefresh=nil
+           end
+           if event=="GET_ITEM_INFO_RECEIVED" then
+            if not T.safe(id) or not T.safe(ok) then return end
+            if not id then return end
+            failedItems[id]=not ok or nil
+            if not waiting or not waiting[id] then return end
+           end
+           if queued or not S.dashboard or not S.dashboard:IsShown() or S.activePanel~="BiS" then return end
+           queued=true
+           C_Timer.After(.12,function()
+            queued=nil
+            if not S.dashboard:IsShown() or S.activePanel~="BiS" then return end
+            if InCombatLockdown() then needsRefresh=true return end
+            S.refreshDashboard()
+           end)
+          end)
+          local function copy(t) local a={} for k,v in pairs(t) do a[k]=v end return a end
+          local function itemColor(it)
+           local r,g,b=S.bisQuality(it.id or it.name)
+           return string.format("%02x%02x%02x",math.floor(255*r+.5),math.floor(255*g+.5),math.floor(255*b+.5))
+          end
+          local schools={
+           {"FIRE","Spell_Fire_FlameBolt",2},{"NATURE","Spell_Nature_ResistNature",3},
+           {"FROST","Spell_Frost_FrostBolt02",4},{"SHADOW","Spell_Shadow_ShadowBolt",5},
+           {"ARCANE","Spell_Arcane_Arcane01",6}}
+          local priority={STAMINA=1,INTELLECT=2,SPIRIT=3,AGILITY=4,STRENGTH=5,ARMOR=6,DEFENSE_SKILL_RATING=7,ATTACK_POWER=8,HIT_PERCENT=9,CRIT_PERCENT=10,EXPERTISE_PERCENT=11}
+          local names={HIT_PERCENT={"Golpe","Hit"},CRIT_PERCENT={"Crítico","Critical strike"},EXPERTISE_PERCENT={"Pericia","Expertise"}}
+          local function statTitle(k)
+           if names[k] then return names[k][S.locale=="esES" and 1 or 2] end
+           return S.bisStatLabel(k)
+          end
+          -- WoWSims Forever, sim/core/base_stats_auto_gen.go, level 60 ratings per percent.
+          local function displayStats(sums)
+           local out=copy(sums)
+           for k in pairs(sums) do
+            local compact=k:upper():gsub("[^A-Z]","")
+            if compact:find("DAMAGEPERSECOND",1,true) or compact:match("DPS$") or compact:match("DPSSHORT$") then out[k]=nil end
+           end
+           for k,div in pairs({HIT=10,CRIT=14,EXPERTISE=10,HASTE=10}) do
+            for _,prefix in ipairs({"","MELEE_","RANGED_","SPELL_"}) do
+             local r=prefix..k.."_RATING"
+             local pct=prefix..k.."_PERCENT"
+             if out[r] then out[pct]=(out[pct] or 0)+out[r]/div out[r]=nil end
+            end
+           end
+           local res={}
+           for i,v in ipairs(schools) do
+            local total=0
+            for _,k in ipairs({v[1].."_RESISTANCE",v[1].."_RESIST","RESISTANCE"..v[3].."_NAME","RESISTANCE"..v[3]}) do
+             total=total+(out[k] or 0) out[k]=nil
+            end
+            res[i]=total
+           end
+           return out,res
+          end
+          local function resistPanel(u,layer,res)
+           layer.resists=layer.resists or {}
+           for i,school in ipairs(schools) do
+            local x,y=518+((i-1)%2)*134,419+math.floor((i-1)/2)*23
+            local f=layer.resists[i]
+            if not f then
+             f=CreateFrame("Frame",nil,layer) layer.resists[i]=f
+             f:SetPoint("TOPLEFT",layer,"TOPLEFT",x,-y) f:SetSize(120,21) f:EnableMouse(true)
+             local tex=f:CreateTexture(nil,"ARTWORK")
+             tex:SetPoint("LEFT",0,0) tex:SetSize(19,19)
+             tex:SetTexture("Interface\\Icons\\"..school[2])
+             tex:SetTexCoord(.07,.93,.07,.93)
+             local key=school[1].."_RESISTANCE"
+             f:SetScript("OnEnter",function(self)
+              if GameTooltip then GameTooltip:SetOwner(self,"ANCHOR_RIGHT") GameTooltip:SetText(S.bisStatLabel(key)) GameTooltip:Show() end
+             end)
+             f:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+            end
+            f:Show()
+            u.label(x+23,y,97,21,tostring(res[i]),14,"54e4d3","RIGHT")
+           end
+          end
+          local specArt={
+           ["balance-druid"]="Spell_Nature_StarFall",
+           ["feral-tank-druid"]="Ability_Racial_BearForm",
+           ["feral-dps-druid"]="Ability_Druid_CatForm",
+           ["restoration-druid"]="Spell_Nature_HealingTouch",
+           ["beast-mastery-hunter"]="Ability_Hunter_BeastTaming",
+           ["marksmanship-hunter"]="Ability_Marksmanship",
+           ["survival-hunter"]="Ability_Hunter_SwiftStrike",
+           ["survival-melee-hunter"]="Ability_Hunter_RaptorStrike",
+           ["arcane-mage"]="Spell_Holy_MagicalSentry",
+           ["fire-mage"]="Spell_Fire_FireBolt02",
+           ["frost-mage"]="Spell_Frost_FrostBolt02",
+           ["holy-paladin"]="Spell_Holy_HolyBolt",
+           ["protection-paladin"]="Ability_Paladin_ShieldoftheTemplar",
+           ["retribution-paladin"]="Spell_Holy_AuraOfLight",
+           ["shockadin-paladin"]="Spell_Holy_SearingLight",
+           ["discipline-priest"]="Spell_Holy_PowerWordShield",
+           ["holy-priest"]="Spell_Holy_HolyBolt",
+           ["shadow-priest"]="Spell_Shadow_ShadowWordPain",
+           ["assassination-rogue"]="Ability_Rogue_Eviscerate",
+           ["combat-rogue"]="Ability_BackStab",
+           ["subtlety-rogue"]="Ability_Stealth",
+           ["elemental-shaman"]="Spell_Nature_Lightning",
+           ["enhancement-shaman"]="Spell_Nature_LightningShield",
+           ["restoration-shaman"]="Spell_Nature_MagicImmunity",
+           ["affliction-warlock"]="Spell_Shadow_DeathCoil",
+           ["demonology-warlock"]="Spell_Shadow_Metamorphosis",
+           ["destruction-warlock"]="Spell_Shadow_RainOfFire",
+           ["arms-warrior"]="Ability_Warrior_SavageBlow",
+           ["fury-warrior"]="Ability_Warrior_InnerRage",
+           ["protection-warrior"]="Ability_Warrior_DefensiveStance",
+          }
+          local function square(kind,key)
+           local path=kind=="class" and ("ClassIcon_"..key) or specArt[key]
+           if not path then return "" end
+           return "|TInterface\\Icons\\"..path..":18:18:0:0:64:64:6:58:6:58|t  "
+          end
+          local function classLabel(c)
+           local n=LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[c]
+           if not n and S.locale=="enUS" then n=c:sub(1,1)..c:sub(2):lower() end
+           if not n then for _,v in ipairs(classes) do if v[1]==c then n=v[2] break end end end
+           return square("class",c)..colored(c,n or c)
+          end
+          local function specLabel(v)
+           return square("spec",v.slug)..LL(v.title)
+          end
+          local function activeIndex(c)
+           local list=S.bisLists[c]
+           local api=C_SpecializationInfo or {}
+           local idx=T.call(GetSpecialization or api.GetSpecialization)
+           local name
+           if idx then local _,n=T.call(GetSpecializationInfo or api.GetSpecializationInfo,idx) name=n end
+           if not name then
+            local tree=T.call(GetPrimaryTalentTree)
+            if not tree and GetTalentTabInfo then
+             local high=0
+             for i=1,3 do
+              local _,_,_,points=T.call(GetTalentTabInfo,i)
+              if type(points)=="number" and points>high then high=points tree=i
+              elseif points==high then tree=nil end
+             end
+            end
+            if tree then
+             local a,b=T.call(GetTalentTabInfo,tree)
+             name=type(a)=="string" and a or b
+             idx=tree
+            end
+           end
+           if type(name)=="string" then
+            local n=name:lower():gsub(" ","-")
+            if n=="outlaw" then n="combat" elseif n=="guardian" then n="feral-tank" elseif n=="feral" then n="feral-dps" end
+            for i,v in ipairs(list) do
+             if LL(v.title):lower()==name:lower() or v.slug==n.."-"..c:lower() then return i end
+            end
+           end
+           if c=="DRUID" and idx==3 and #list==4 and not GetSpecialization then return 4 end
+           return idx and list[idx] and idx
+          end
+          local opened,hooked
+          local function render(u,tab)
+           if not T.me then return u.line(150,"Character data unavailable") end
+           local _,class=UnitClass("player")
+           T.me.bis=T.me.bis or {class=class,index=1}
+           if temp and T.call(UnitGUID,"target")~=temp.guid then clearInspection() end
+           local guild=tab==4
+           local G=S.bisGuild
+           if G then G.viewing=guild end
+           local shared
+           if guild then
+            expanded=nil waiting=nil
+            shared=G.view(u)
+            if not shared then return end
+           end
+           local personal=tab==3 or guild
+           if personal and temp then clearInspection() end
+           local root=T.me.bis
+           if S.dashboard and not hooked then
+            hooked=true
+            S.dashboard:HookScript("OnHide",function() opened=nil end)
+           end
+           if tab==1 and not temp and opened~=root and S.bisLists[class] then
+            opened=root
+            local previous=root.class==class and root.index
+            root.class=class
+            root.index=activeIndex(class) or (root.last and root.last[class]) or previous or 1
+            root.phase=nil
+            liveKey=nil
+           end
+           if personal and not root.personal then
+            root.personal={class=root.class,index=root.index,last={},plans={},saved={}}
+           end
+           local d=shared or personal and root.personal or temp or root
+           d.checked=d.checked or {} d.last=d.last or {} d.plans=d.plans or {}
+           if not S.bisLists[d.class] then d.class="ROGUE" end
+           local list=S.bisLists[d.class]
+           if not list[d.index] then d.index=1 end
+           local spec,phase=S.bisPhase(list[d.index],d)
+           local key=personal and ("personal:"..d.class..":"..list[d.index].slug) or spec.slug
+           if tab==2 then expanded=nil end
+           if session~=key then expanded=nil session=key active=1 page=1 query="" end
+           local base={}
+           for _,v in ipairs(spec.items) do
+            base[v[1]]={name=v[2],id=v[7] or S.bisIDs[v[2]],source=(v[3] or "").." "..(v[4] or ""),enchant=v[5]}
+           end
+           if base[15] and not base[16] then base[15].two=true end
+           local equipped,missingLinks=S.bisEquippedPlan(spec)
+           if not temp and liveKey==key and class==d.class then d.plans[key]=equipped end
+           local plan=guild and shared.shared or d.plans[key] or (personal and (d.saved[key] or {}) or base)
+           waiting=nil
+           local function repaint(msg) u.status(msg or "") u.refresh() end
+           local function choose(k,it)
+            local set=copy(plan)
+            local v=copy(it)
+            if not personal and not v.link and not v.enchant and not v.enchantID and base[k] then v.enchant=base[k].enchant end
+            set[k]=v
+            if k==17 then set[18]=nil elseif k==18 then set[17]=nil end
+            if k==15 and (v.two or S.bisKind(v.id)=="INVTYPE_2HWEAPON") then set[16]=nil end
+            if k==16 and set[15] and (set[15].two or S.bisKind(set[15].id)=="INVTYPE_2HWEAPON") then set[15]=nil end
+            if not temp and not personal then liveKey=nil end
+            expanded=nil lastExport=nil d.plans[key]=set repaint()
+           end
+           local function item(x,y,w,k,it,fn)
+            if not it then return u.btn(x,y,w,slots[k].."   —",fn) end
+            local hex=itemColor(it)
+            local name,link,_,level=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,it.id or it.name)
+            local b=u.btn(x,y,w,"",fn)
+            u.box(x,y,w,26,"25282b",hex)
+            u.label(x+8,y,w-52,26,name or it.name or tostring(it.id),14,hex)
+            u.label(x+w-48,y,40,26,level and tostring(level) or "",13,nil,"RIGHT")
+            b:SetScript("OnEnter",function(self)
+             if not GameTooltip then return end
+             GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+             if it.id then GameTooltip:SetHyperlink(it.link or link or "item:"..it.id) else GameTooltip:SetText(it.name or "") end
+             if it.source then GameTooltip:AddLine(it.source,.34,.86,.8,true) end
+             GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+           end
+           local english=S.locale=="enUS"
+           local head=u.mount("BiS.header")
+           local popup=head.selector
+           if not popup then
+            popup=CreateFrame("Frame",nil,head,"BackdropTemplate")
+            head.selector=popup
+            popup:SetFrameStrata("FULLSCREEN_DIALOG")
+            popup:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+            popup:SetBackdropColor(.075,.10,.11,1)
+            popup:SetBackdropBorderColor(.33,.89,.83,1)
+            popup:EnableMouse(true)
+            popup.rows={}
+            popup:RegisterEvent("GLOBAL_MOUSE_DOWN")
+            popup:SetScript("OnEvent",function(self)
+             if self:IsVisible() and not self:IsMouseOver() and not self.anchor:IsMouseOver() then self:Hide() end
+            end)
+           end
+           popup:Hide()
+           local function selector(x,width,label,which)
+            local anchor
+            anchor=u.btn(x,122,width,label,function()
+             if temp or inspecting then return end
+             if popup:IsShown() and popup.anchor==anchor then popup:Hide() return end
+             if expanded then
+              expanded=nil
+              local gear=u.mount("BiS.gear")
+              if gear.popup then gear.popup:Hide() end
+              repaint()
+             end
+             local options=which=="class" and classes or which=="spec" and list or S.bisPhaseKeys(list[d.index])
+             popup.anchor=anchor
+             popup:ClearAllPoints()
+             popup:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT",0,-2)
+             popup:SetSize(width,8+27*#options)
+             for _,row in ipairs(popup.rows) do row:Hide() end
+             for i,item in ipairs(options) do
+              local idx,val=i,item
+              local row=popup.rows[i]
+              if not row then
+               row=CreateFrame("Button",nil,popup)
+               popup.rows[i]=row
+               row:SetPoint("TOPLEFT",4,-4-(i-1)*27)
+               row:SetHighlightTexture(S.white)
+               row:GetHighlightTexture():SetVertexColor(.33,.89,.83,.2)
+               row.title=row:CreateFontString(nil,"OVERLAY")
+               row.title:SetFont(S.font,14,"")
+               row.title:SetPoint("LEFT",6,0)
+               row.title:SetJustifyH("LEFT")
+               row.title:SetWordWrap(false)
+              end
+              row:SetSize(width-8,26)
+              row.title:SetWidth(width-18)
+              row.title:SetText(which=="class" and classLabel(val[1]) or which=="spec" and specLabel(val) or S.bisPhaseName(val))
+              row:SetScript("OnClick",function()
+               popup:Hide()
+               if which=="class" then d.class=val[1] d.index=d.last[d.class] or 1
+               elseif which=="spec" then d.index=idx d.last[d.class]=idx
+               else d.phase=val end
+               expanded=nil lastExport=nil u.select(tab)
+              end)
+              row:Show()
+             end
+             popup:Show()
+            end)
+           end
+           if not guild then
+           selector(227,165,classLabel(d.class),"class")
+           selector(400,212,specLabel(list[d.index]),"spec")
+           if not personal then selector(620,164,phase,"phase") end
+           end
+           local function inspectTarget()
+            if inspecting then return end
+            inspecting=true repaint()
+            local inspect={}
+            S.requestBiSInspect(function(c)
+             local l=S.bisLists[c] if not l then return end
+             inspect={class=c,index=c==d.class and d.index or d.last[c] or 1,phase=d.phase,plans={}}
+             if not l[inspect.index] then inspect.index=1 end
+             return S.bisPhase(l[inspect.index],inspect)
+            end,function(set,req,missing)
+             inspecting=nil lastExport=nil inspect.unresolved=missing or 0 inspect.guid=req.guid
+             local sp=S.bisPhase(S.bisLists[inspect.class][inspect.index],inspect)
+             inspect.plans[sp.slug]=set inspect.inspectName=req.name temp=inspect
+             if S.dashboard:IsShown() and S.activePanel=="BiS" then S.selectPanel("BiS",1) end
+            end,function(msg)
+             inspecting=nil T.say(msg)
+             if InCombatLockdown() then needsRefresh=true return end
+             if S.dashboard:IsShown() and S.activePanel=="BiS" then S.refreshDashboard() end
+            end)
+           end
+           if not personal then u.btn(619,558,tab==1 and 215 or 448,temp and "Back · "..temp.inspectName or "Inspect target",function()
+            if temp then clearInspection() u.select(1) else expanded=nil inspectTarget() end
+           end) end
+           if inspecting then return u.line(177,S.locale=="enUS" and "Loading…" or "Cargando…") end
+           if tab==1 or personal then
+            local bottom=(plan[18] or (not plan[17] and base[18])) and 18 or 17
+            local groups={{1,2,3,4,5,19,20,6},{7,8,9,10,11,12,13,14},{15,16,bottom}}
+            local function rowTop(i) return 160+(i-1)*42 end
+            u.box(218,151,858,384,"1b1e21","576268")
+            u.box(507,156,278,335,"131a1d","45877f")
+            local layerIcons=u.mount("BiS.gear")
+            layerIcons.art=layerIcons.art or {}
+            for _,tex in pairs(layerIcons.art) do tex:Hide() end
+            local function icon(x,y,k,v)
+             local tex=layerIcons.art[k] or layerIcons:CreateTexture(nil,"ARTWORK")
+             layerIcons.art[k]=tex
+             tex:ClearAllPoints() tex:SetPoint("TOPLEFT",x+1,-y-1) tex:SetSize(30,30)
+             local id=v and v.id and T.call((C_Item and C_Item.GetItemIconByID) or GetItemIcon,v.id)
+             tex:SetTexture(id or (v and 134400 or "Interface/PaperDoll/UI-PaperDoll-Slot-Buttons"))
+             tex:SetTexCoord(.07,.93,.07,.93) tex:Show()
+            end
+            if layerIcons.popup then layerIcons.popup:Hide() end
+            local function emptySlot(slot)
+             if not slot or not plan[slot] then return end
+             local set=copy(plan)
+             set[slot]=nil
+             d.plans[key]=set
+             if not personal and not temp then liveKey=nil end
+             if GameTooltip then GameTooltip:Hide() end
+             expanded=nil lastExport=nil query="" page=1 repaint()
+            end
+            layerIcons.targets=layerIcons.targets or {}
+            for _,target in pairs(layerIcons.targets) do target:Hide() end
+            local dropX,dropY
+            for col,group in ipairs(groups) do
+             for row,k in ipairs(group) do
+              local v=plan[k]
+              local x=col==3 and 226+(row-1)*286 or col==1 and 226 or 798
+              local y=col==3 and 494 or rowTop(row)
+              local hex=v and itemColor(v) or "89969c"
+              u.box(x,y,32,32,"15191c",hex) icon(x,y,k,v)
+              local name,_,_,lvl
+              if v then name,_,_,lvl=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,v.id or v.name) end
+              local title=name or (v and v.name) or slots[k]
+              local ench=v and k<19 and S.bisEnchantInfo and S.bisEnchantInfo(v,k,d.class) or ""
+              local function onSlot(_,mouse)
+               if guild then return end
+               if mouse=="RightButton" then emptySlot(k) return end
+               expanded=expanded~=k and k or nil active=k page=1 query="" repaint()
+              end
+              local click=layerIcons.targets[k] or CreateFrame("Button",nil,layerIcons)
+              layerIcons.targets[k]=click
+              click:ClearAllPoints() click:SetPoint("TOPLEFT",layerIcons,"TOPLEFT",x,-y)
+              click:RegisterForClicks("LeftButtonUp","RightButtonUp")
+              click:SetScript("OnClick",onSlot) click:Show()
+              u.label(x+36,y,228,17,title,13,hex)
+              u.label(x+36,y+16,228,15,(lvl and lvl.."  " or "")..(ench~="" and ench or (v and slots[k] or "")),11,ench~="" and "70dc82" or "b9c3c6")
+              click:SetSize(267,32)
+              click:SetScript("OnEnter",function(self)
+               if not GameTooltip then return end
+               GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+               if v and v.id and GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(v.link or ("item:"..v.id)) else GameTooltip:SetText(title) end
+               GameTooltip:Show()
+              end)
+              click:SetScript("OnLeave",function()if GameTooltip then GameTooltip:Hide() end end)
+              if expanded==k then dropX,dropY=x,y+33 end
+             end
+            end
+            local sums,n,total,unknown=S.bisSumGear(plan,d.class)
+            local res
+            sums,res=displayStats(sums)
+            local layer=u.mount("BiS.stats")
+            for _,f in pairs(layer.resists or {}) do f:Hide() end
+            local keys={}
+            for k,v in pairs(sums) do if v~=0 then keys[#keys+1]=k end end
+            table.sort(keys,function(a,b)
+             local x,y=priority[a] or 99,priority[b] or 99
+             if x~=y then return x<y end
+             return statTitle(a)<statTitle(b)
+            end)
+            if not temp and liveKey==key and (missingLinks or 0)>0 then
+             waiting={}
+             for _,it in pairs(plan) do if it.id then waiting[it.id]=true end end
+             u.label(506,172,278,27,S.locale=="enUS" and "Incomplete item links" or "Enlaces de equipo incompletos",14,"54e4d3","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",function() repaint() end)
+            elseif temp and (temp.unresolved or 0)>0 then
+             u.label(506,172,278,27,S.locale=="enUS" and "Incomplete inspection · Retry" or "Inspección incompleta · Reintenta",14,"ffd181","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",inspectTarget)
+            elseif n<total then
+             waiting={}
+             local unavailable=false
+             for _,it in pairs(plan) do
+              if not it.id or failedItems[it.id] then unavailable=true
+              elseif not T.call((C_Item and C_Item.GetItemStats) or GetItemStats,"item:"..it.id) then
+               waiting[it.id]=true
+               if C_Item and C_Item.RequestLoadItemDataByID and not T.call(C_Item.GetItemStats or GetItemStats,"item:"..it.id) and not T.call(C_Item.IsItemDataCachedByID,it.id) then
+                pcall(C_Item.RequestLoadItemDataByID,it.id)
+               end
+              end
+             end
+             local msg=unavailable and (S.locale=="enUS" and "Incomplete data " or "Datos incompletos ") or (S.locale=="enUS" and "Loading " or "Cargando ")
+             u.label(506,172,278,27,msg..n.."/"..total,15,"54e4d3","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",function() failedItems={} repaint() end)
+            else
+             u.label(507,rowTop(1),278,32,guild and "Guild" or personal and "Personal" or (english and "Equipment" or "Equipo"),15,"54e4d3","CENTER")
+             local columns=#keys>17 and 2 or 1
+             local rows=math.max(1,math.ceil(#keys/columns))
+             local step=math.min(20,224/rows)
+             local width=columns==1 and 256 or 125
+             local valueWidth=columns==1 and 63 or 44
+             local size=math.min(13,math.floor(step)-1)
+             for i,k in ipairs(keys) do
+              local x=518+math.floor((i-1)/rows)*132
+              local y=193+math.floor(((i-1)%rows)*step)
+              local value=tostring(sums[k])
+              if k:find("_PERCENT$") then value=string.format("%.2f",sums[k]):gsub("0+$",""):gsub("%.$","").."%" end
+              local title=statTitle(k)
+              local font=size
+              if u.fit then
+               while font>10 and u.fit(title,400,0,2,nil,font)>width-valueWidth do font=font-1 end
+              end
+              u.label(x,y,width-valueWidth,math.floor(step),title,font)
+              u.label(x+width-valueWidth,y,valueWidth,math.floor(step),value,math.min(14,size+1),"54e4d3","RIGHT")
+             end
+             resistPanel(u,layer,res)
+             if unknown>0 then u.label(788,608,280,24,"Unresolved enchants · "..unknown,13,"ffd181","CENTER") end
+            end
+            if guild then return end
+            if personal then
+             u.label(811,558,258,26,english and "Auto-share on save / guild join" or "Se comparte al guardar o entrar en guild",12,"54e4d3")
+             u.btn(227,558,186,english and "Save" or "Guardar",function()
+              d.saved[key]=copy(plan) d.plans[key]=nil
+              if G and G.save(d.class,d.index,d.saved[key])==false then return repaint(english and "Saved locally · Missing item ID" or "Guardado local · Falta ID") end
+              repaint(english and "Set saved" or "Conjunto guardado")
+             end)
+             if d.saved[key] then
+              u.btn(423,558,186,english and "Restore" or "Restaurar",function()
+               d.plans[key]=nil expanded=nil repaint()
+              end)
+             end
+             if expanded and plan[expanded] then
+              u.btn(619,558,185,english and "Clear slot" or "Vaciar ranura",function()
+               emptySlot(expanded)
+              end)
+             end
+            else
+            local confirm=false
+            local export
+            export=u.btn(844,558,223,english and "Export to Personal" or "Exportar a Personal",function()
+             local pk="personal:"..d.class..":"..list[d.index].slug
+             local target=root.personal or {last={},plans={},saved={}}
+             if target.plans[pk] and not confirm then
+              confirm=true
+              local msg=english and "Click again to replace the Personal draft" or "Pulsa otra vez para sustituir el borrador de Personal"
+              u.status(msg)
+              if T.say then T.say(msg) else print(msg) end
+              return
+             end
+             local snapshot={}
+             for slot,piece in pairs(plan) do snapshot[slot]=copy(piece) end
+             root.personal=target
+             target.class=d.class target.index=d.index target.last[d.class]=d.index
+             target.plans[pk]=snapshot
+             expanded=nil lastExport=nil
+             u.select(3,english and "Personal draft · Save to share" or "Borrador de Personal · Guarda para compartir")
+            end)
+            u.btn(227,558,186,"Equipped",function()
+             if next(equipped) and class==d.class and not temp then liveKey=key d.plans[key]=equipped repaint("Equipped items loaded") else repaint("Select your character class first") end
+            end)
+            u.btn(423,558,186,"Reset to BiS",function() if not temp then liveKey=nil else temp.unresolved=nil end d.plans[key]=nil repaint() end)
+            end
+            if expanded and dropX then
+            local k=expanded
+            local choices,seen={},{}
+            local function add(v)
+             if not v or not v.name or seen[v.id or v.name] then return end
+             seen[v.id or v.name]=true choices[#choices+1]=v
+            end
+            if query=="" then
+             if plan[k] and (plan[k].id or plan[k].name) then seen[plan[k].id or plan[k].name]=true end
+             add(base[k]) add(equipped[k])
+             if personal then
+              for _,rows in pairs((S.bisExtra or {})[list[d.index].slug] or {}) do
+               for _,slot in ipairs(rows) do
+                if slot[1]==k or (k==18 and slot[1]==17) then
+                 for _,r in ipairs(slot[3]) do add({id=r[1],name=r[2],source=r[3]}) end
+                end
+               end
+              end
+             end
+             for _,r in ipairs(spec.options and spec.options[k] or {}) do add({id=r[1],name=r[2],source=r[3]}) end
+             for _,r in ipairs(spec.items) do if r[1]==k and r[6] and r[6]~="" then add({id=S.bisIDs[r[6]],name=r[6]}) end end
+            else
+             local id=tonumber(query:match("item:(%d+)") or query)
+             if id then
+              local name=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,id)
+              if S.bisAccepts(k,S.bisKind(id)) then add({name=name or "Item "..id,id=id,link=query:match("item:") and query or nil}) end
+             else
+              for _,v in ipairs(S.bisSearch(query,k,equipped)) do add(v) end
+             end
+            end
+            local menu=layerIcons.popup
+            if not menu then
+             menu=CreateFrame("Frame",nil,layerIcons,"BackdropTemplate")
+             layerIcons.popup=menu
+             menu:SetFrameStrata("FULLSCREEN_DIALOG")
+             menu:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+             menu:SetBackdropColor(.075,.10,.11,1)
+             menu:SetBackdropBorderColor(.33,.89,.83,1)
+             menu:EnableMouse(true) menu:EnableMouseWheel(true)
+             menu.rows={}
+             for i=1,5 do
+              local b=CreateFrame("Button",nil,menu)
+              menu.rows[i]=b
+              b:SetSize(258,27) b:SetPoint("TOPLEFT",5,-5-(i-1)*28)
+              b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.33,.89,.83,.15)
+              b.title=b:CreateFontString(nil,"OVERLAY")
+              b.icon=b:CreateTexture(nil,"ARTWORK")
+              b.icon:SetPoint("LEFT",3,0) b.icon:SetSize(22,22)
+              b.icon:SetTexCoord(.07,.93,.07,.93)
+              b.title:SetFont(S.font,14,"") b.title:SetPoint("LEFT",31,0)
+              b.title:SetWidth(222) b.title:SetJustifyH("LEFT") b.title:SetWordWrap(false)
+              b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+             end
+             menu.more=menu:CreateFontString(nil,"OVERLAY")
+             menu.more:SetFont(S.font,12,"") menu.more:SetPoint("BOTTOM",0,6)
+            end
+            local n=math.min(5,math.max(1,#choices))
+            local height=10+n*28+(#choices>5 and 20 or 0)
+            menu:ClearAllPoints() menu:SetSize(268,height)
+            menu:SetPoint("TOPLEFT",layerIcons,"TOPLEFT",dropX,-(dropY+height>586 and dropY-36-height or dropY))
+            local function paintOptions()
+             page=math.max(1,math.min(page,#choices-n+1))
+             for i,b in ipairs(menu.rows) do
+              local v=choices[page+i-1]
+              b:SetShown(i<=n)
+              local itemID=v and (v.id or S.bisIDs[v.name])
+              local tex=itemID and T.call((C_Item and C_Item.GetItemIconByID) or GetItemIcon,itemID)
+              if v and not tex then
+               local lookup=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+               if lookup then
+                tex=T.call(function(ref) return select(5,lookup(ref)) end,itemID or v.link or v.name)
+               end
+              end
+              b.icon:SetTexture(v and (tex or 134400) or nil)
+              b.icon:SetShown(v~=nil)
+              b.title:ClearAllPoints()
+              b.title:SetPoint("LEFT",v and 31 or 6,0)
+              b.title:SetText(v and ("|cff"..itemColor(v)..v.name.."|r") or (english and "No matches" or "Sin resultados"))
+              b:SetScript("OnClick",function()
+               if v then if GameTooltip then GameTooltip:Hide() end choose(k,v) end
+              end)
+              b:SetScript("OnEnter",function()
+               if v and v.id and GameTooltip and GameTooltip.SetHyperlink then
+                GameTooltip:SetOwner(b,"ANCHOR_RIGHT") GameTooltip:SetHyperlink(v.link or ("item:"..v.id)) GameTooltip:Show()
+               end
+              end)
+             end
+             menu.more:SetText(#choices>5 and (page.."–"..(page+n-1).." / "..#choices.."  ·  "..(english and "Scroll" or "Rueda")) or "")
+            end
+            menu:SetScript("OnMouseWheel",function(_,delta)
+             if GameTooltip then GameTooltip:Hide() end
+             page=page-delta paintOptions()
+            end)
+            paintOptions() menu:Show()
+            local e=u.field("item"..k,5,470,244,query)
+            e:SetMaxLetters(350)
+            if not e:HasFocus() then e:SetText(query) end
+            local function search() query=e:GetText():match("^%s*(.-)%s*$") page=1 e:ClearFocus() repaint() end
+            e:SetScript("OnEnterPressed",search)
+            u.btn(474,589,153,"Name / ID / link",search)
+            u.btn(630,589,68,"Clear",function() query="" page=1 e:SetText("") repaint() end)
+            u.btn(702,589,74,english and "Close" or "Cerrar",function()expanded=nil repaint()end)
+            if plan[k] and S.bisCanEnchant(plan[k],k,d.class) then
+             local enc=u.field("enchant",563,470,122,"")
+             local function apply(q)
+              local id,name=S.bisEnchantSelection(q,k,plan[k],d.class)
+              if not id then return repaint(name) end
+              local it=copy(plan[k]) it.enchantID=id it.enchant=name choose(k,it)
+             end
+             enc:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+             enc:SetScript("OnEditFocusLost",function(self)
+              local q=self:GetText()
+              if q~="" and self:IsShown() and S.activePanel=="BiS" then
+               self:SetText("") apply(q)
+              end
+             end)
+             u.btn(912,589,102,"Recommended",function()apply(base[k] and base[k].enchant or "")end)
+             u.btn(1018,589,54,"Remove",function()apply("0")end)
+          
+            end
+            end
+           else
+            u.line(180,"WoWSims · Equipment JSON")
+            local e=u.field("json",10,176,830,"")
+            if lastExport~=key then lastExport=key e:SetText("") end
+            e:SetWidth(830)
+            e:SetMaxLetters(32000)
+            local function export(real)
+             if not real and (inspecting or d~= (temp or T.me.bis) or (temp and ((temp.unresolved or 0)>0 or temp.guid~=T.call(UnitGUID,"target")))) then
+              e:SetText("") return repaint(S.locale=="enUS" and "Inspect the target again" or "Vuelve a inspeccionar al objetivo")
+             end
+             local gear,missing,ench=S.bisExportItems(d,spec,real)
+             e:SetText("") e:ClearFocus()
+             if #missing>0 then return repaint("Missing IDs: "..table.concat(missing,", ")) end
+             if not next(gear) then return repaint("No equipment available") end
+             local json=S.bisGearJSON(gear)
+             local ok,copied=false,false
+             if type(CopyToClipboard)=="function" then ok,copied=pcall(CopyToClipboard,json) end
+             local status=ok and copied==true and (S.locale=="enUS" and "Copied" or "Ya está copiado") or "Ctrl+C · Import > JSON"
+             repaint(status..(#ench>0 and (" · Unresolved enchantments: "..#ench) or ""))
+             e:SetText(json) e:SetWidth(830) e:SetFocus() e:HighlightText()
+            end
+            u.btn(230,235,220,"Equipped",function()export(true)end)
+            u.btn(461,235,220,"RASPUI",function()export(false)end)
+            u.btn(694,235,220,"Select text",function() e:SetFocus() e:HighlightText() end)
+            u.line(348,S.locale=="enUS" and "Import the JSON into WoWSims. If copying is unavailable, press Ctrl+C." or "Importa el JSON en WoWSims. Si no se copia automáticamente, pulsa Ctrl+C.")
+           end
+          end
+          S.registerPanel("BiS","BiS",S.bisGuild and S.bisGuild.tabs or {"Equipment","WoWSims","Personal"},render)
+          S.openBiS=function() S.selectPanel("BiS",1) end
+          END_SOURCE
+          echo '29ffe9628ba385969d0d2b821130951dbcc97addef701c7449f6103e7a039bf9  RASPUI_BiS/BiS/Panel.lua' | sha256sum -c -
+          cat > RASPUI_BiS/BiS/Inspect.lua <<'END_SOURCE'
+          local RASPUIShared=(select(2,...) or {}).host or RASPUIShared
+          local ruiName=(function()
+          local function part(s)
+           if issecretvalue and issecretvalue(s) then return end
+           if type(s)~="string" or s:find("%c") then return end
+           s=s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+           if s~="" and not s:find("|",1,true) then return s end
+          end
+          local function withoutRealm(s,realm)
+           if s and realm and s:sub(-#realm-1)=="-"..realm then return s:sub(1,-#realm-2) end
+           return s
+          end
+          local home,normalized
+          local function realms()
+           home=home or (GetRealmName and part(GetRealmName()))
+           normalized=normalized or (GetNormalizedRealmName and part(GetNormalizedRealmName()))
+          end
+          local function full(s)
+           if not s then return end
+           realms()
+           s=withoutRealm(withoutRealm(part(s),home),normalized)
+           if s and #s<=60 and s:find(" ",1,true) then return s end
+          end
+          
+          local function readPlayer(fn,unit)
+           if not fn then return end
+           local ok,first,last,realm=pcall(fn,unit)
+           if not ok then return end
+           first,last,realm=part(first),part(last),part(realm)
+           if not first then return end
+           realms()
+           first=withoutRealm(withoutRealm(withoutRealm(first,realm),home),normalized)
+           if last and last~=home and last~=normalized and last~=realm and first:sub(-#last-1)~=" "..last then
+            first=first.." "..last
+           end
+           return full(first)
+          end
+          local function characterName(unit)
+           local ok,name=pcall(readPlayer,UnitFullName,unit or "player")
+           if ok and name then return name end
+           ok,name=pcall(readPlayer,UnitName,unit or "player")
+           if ok then return name end
+          end
+          
+          return characterName end)()
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("BiS") then return end
+          local S=RASPUIShared
+          S.bisFullName=ruiName
+          local T=S.tools
+          local call=T.call
+          local pending,events
+          local function normalInspectOpen()
+           return InspectFrame and InspectFrame:IsShown()
+          end
+          local function stop(message)
+           local req=pending
+           if not req then return end
+           pending=nil
+           if not normalInspectOpen() then call(ClearInspectPlayer) end
+           if message then req.fail(message) end
+          end
+          function S.cancelBiSInspect(message)
+           stop(message)
+          end
+          local function stillValid(req)
+           return pending==req and call(UnitGUID,"target")==req.guid and not normalInspectOpen()
+          end
+          local function read(req,attempt)
+           if InCombatLockdown() or not stillValid(req) then
+            if pending==req then stop(LL("La inspección se ha cancelado.")) end
+            return
+           end
+           local set,missing=S.bisEquippedPlan(req.spec,"target",LL("Objetivo")..": "..req.name)
+           if (not next(set) or missing>0) and attempt<5 then
+            C_Timer.After(.3,function() read(req,attempt+1) end)
+            return
+           end
+           if not next(set) then stop(LL("No se pudo leer el equipo del objetivo.")) return end
+           stop()
+           req.done(set,req,missing)
+          end
+          local function dispatch(_,event,guid)
+           local req=pending
+           if not req then return end
+           if event=="PLAYER_TARGET_CHANGED" then
+            stop(LL("Has cambiado de objetivo. Selecciona al jugador y vuelve a pulsar."))
+           elseif event=="INSPECT_READY" and T.safe(guid) and guid==req.guid and not req.ready then
+            req.ready=true
+            read(req,1)
+           end
+          end
+          function S.requestBiSInspect(specForClass,done,fail)
+           if pending then stop(LL("La inspección se ha cancelado.")) end
+           if not call(UnitIsPlayer,"target") or call(UnitIsUnit,"player","target") then
+            fail(LL("Selecciona a otro jugador para inspeccionarlo.")) return
+           end
+           if call(InCombatLockdown) then fail(LL("Sal del combate para inspeccionar al objetivo.")) return end
+           if normalInspectOpen() then fail(LL("Cierra la ventana de inspección de WoW antes de continuar.")) return end
+           if not call(CanInspect,"target",false) or (CheckInteractDistance and not call(CheckInteractDistance,"target",1)) then
+            fail(LL("El objetivo no se puede inspeccionar. Acércate al jugador.")) return
+           end
+           local guid=call(UnitGUID,"target")
+           local _,class=call(UnitClass,"target")
+           local name=ruiName("target") or LL("Jugador")
+           local spec=class and specForClass(class)
+           if not guid or not spec then fail(LL("La clase del objetivo no está disponible en BiS.")) return end
+           if type(NotifyInspect)~="function" or not C_Timer or type(C_Timer.After)~="function" then
+            fail(LL("La API de inspección no está disponible.")) return
+           end
+           if not events then
+            local f=CreateFrame("Frame")
+            local ok=pcall(function()
+             f:RegisterEvent("INSPECT_READY")
+             f:RegisterEvent("PLAYER_TARGET_CHANGED")
+             f:SetScript("OnEvent",dispatch)
+            end)
+            if not ok then fail(LL("La API de inspección no está disponible.")) return end
+            events=f
+           end
+           local req={guid=guid,name=name,class=class,spec=spec,done=done,fail=fail}
+           pending=req
+           local ok=pcall(NotifyInspect,"target")
+           if not ok then stop(LL("WoW no ha permitido inspeccionar al objetivo.")) return end
+           C_Timer.After(6,function()
+            if pending==req then stop(LL("No se han recibido datos del objetivo. Acércate y vuelve a intentar.")) end
+           end)
+          end
+          END_SOURCE
+          echo '0866635bcbe9776cb38ab519cab9982ed949eb00862b83aa13d924652b64146b  RASPUI_BiS/BiS/Inspect.lua' | sha256sum -c -
+          echo 'ae1be8aa77edc554493dd439d88db61bf9d33903c5217766cd222d394e77633d  RASPUI_BiS/BiS/Data.lua' | sha256sum -c -
+          echo 'f3f6ac0b62f5eaf81d0899bda058b776dd266de3b6b11e9e0014e19fac01d38f  RASPUI_BiS/BiS/Phases.lua' | sha256sum -c -
+          cat > RASPUI_BiS/BiS/Guild.lua <<'END_SOURCE'
+          local RASPUIShared=(select(2,...) or {}).host or RASPUIShared
+          local S=RASPUIShared
+          if not S.enabled("BiS") then return end
+          local T=S.tools
+          local G={tabs={"Equipment","WoWSims","Personal"}}
+          S.bisGuild=G
+          local api=C_ChatInfo or _G
+          local prefix="RUIBIS91"
+          local frame=CreateFrame("Frame")
+          local guild,me,db,leader
+          local members,peers,pending,parts={},{},{},{}
+          local page,selected,choice=1
+          local function name(n)
+           if (issecretvalue and issecretvalue(n)) or type(n)~="string" then return end
+           n=n:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+           for _,r in ipairs({GetRealmName(),GetNormalizedRealmName and GetNormalizedRealmName() or ""}) do
+            if r~="" and n:sub(-#r-1)=="-"..r then n=n:sub(1,-#r-2) end
+           end
+           if n:find(" ",1,true) and not n:find("[|%c]") then return n end
+          end
+          G.fullName=name
+          function G.player()
+           return name(S.bisFullName and S.bisFullName("player")) or name(T.who)
+          end
+          local function refresh(force)
+           if S.activePanel=="BiS" and (force or G.viewing) and S.refreshDashboard then S.refreshDashboard() end
+          end
+          local function rank(label,index)
+           local r=(label or ""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):lower():gsub("[%s_%-]","")
+           return index==0 or r=="gm" or r=="raidleader" or r=="oficial" or r=="officer"
+          end
+          local hello=0
+          local session,seedSaved
+          local function scan()
+           local g,role,index=GetGuildInfo("player")
+           local who=G.player()
+           local roster={}
+           if g and who and T.me and S.enabled("BiS") then
+            for i=1,(GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers() or 0) do
+             local n,r,k,_,_,_,_,_,online=GetGuildRosterInfo(i)
+             local id=name(n)
+             if id then roster[id]={label=r,officer=rank(r,k),online=online,target=n} end
+            end
+           else g=nil end
+           local changed=g~=guild or who~=me
+           if changed then
+            guild,me,db=g,who,nil
+            peers,pending,parts={},{},{}
+            selected,choice,page=nil,nil,1
+            if g then
+             local a=T.me
+             a.bisGuild=a.bisGuild or {}
+             a.bisGuild[g]=a.bisGuild[g] or {out={},sets={},seq=0}
+             db=a.bisGuild[g]
+             hello=0
+             seedSaved(a.bis and a.bis.personal)
+            end
+           end
+           members=roster
+           local own=roster[who]
+           local allowed=own and own.officer or false
+           if g and ((role and role~="") or index==0) then
+            allowed=rank(role,index)
+            roster[who]={officer=allowed,online=true,target=who,label=role}
+           end
+           G.detected=role or (own and own.label)
+           G.listed=own~=nil
+           for n in pairs(peers) do
+            local m=members[n]
+            if not m or not m.online or not m.officer then peers[n]=nil pending[n]=nil end
+           end
+           if leader~=allowed or changed then
+            leader=allowed
+            session=tostring(GetServerTime()).."-"..math.random(100000,999999)
+            if leader then
+             db.sets[me]=next(db.out) and {} or nil
+             for k,v in pairs(db.out) do db.sets[me][k]={seq=v.seq,plan=v.plan} end
+            end
+            G.tabs[4]=leader and "Guild" or nil
+            if not leader then parts={} selected=nil choice=nil end
+            refresh(true)
+           end
+          end
+          function G.diagnose()
+           local ask=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+           if ask then pcall(ask) end
+           scan()
+           print("Raspu BiS 2.0.93 | "..(me or G.player() or "?").." | "..(guild or "-").." | Rank: "..(G.detected or "?").." | Roster: "..(G.listed and "OK" or "-").." | Guild: "..(leader and "ON" or "OFF"))
+           if leader and S.selectPanel then S.selectPanel("BiS",4) end
+          end
+          local function spec(key)
+           local c,i=key:match("^(%u+):(%d%d?)$")
+           i=tonumber(i)
+           if c and S.bisLists[c] and S.bisLists[c][i] then return c,i end
+          end
+          local function encode(plan,c)
+           local a={}
+           for k=1,20 do
+            local v=plan[k]
+            if v then
+             local id=tonumber(v.id or S.bisIDs[v.name])
+             if not id or id<1 or id>99999999 then return end
+             local _,e=S.bisEnchantInfo(v,k,c)
+             e=v.enchantID or (v.link and S.bisLinkEnchant(v.link)) or e or 0
+             a[#a+1]=k..":"..id..":"..e
+            end
+           end
+           return table.concat(a,",")
+          end
+          local function decode(body)
+           local plan={}
+           if body=="" then return plan end
+           for v in (body..","):gmatch("(.-),") do
+            local k,id,e=v:match("^(%d+):(%d+):(%d+)$")
+            k,id,e=tonumber(k),tonumber(id),tonumber(e)
+            if not k or k<1 or k>20 or id<1 or id>99999999 or e>9999999 or plan[k] then return end
+            plan[k]={id=id,enchantID=e,name="#"..id}
+           end
+           return plan
+          end
+          -- Rebuild the outgoing snapshot from Personal on join, reload or return.
+          -- Never use another guild's inbox or uncommitted edits.
+          seedSaved=function(personal)
+           local previous=db.out
+           db.out={}
+           if not personal or not personal.saved then return end
+           for class,list in pairs(S.bisLists) do
+            for i,spec in ipairs(list) do
+             local saved=spec.slug and personal.saved["personal:"..class..":"..spec.slug]
+             if saved then
+              local body=encode(saved,class)
+              local key=class..":"..i
+              if body and previous[key] and previous[key].body==body then
+               db.out[key]=previous[key]
+              elseif body then
+               db.seq=math.max(db.seq+1,GetServerTime())
+               db.out[key]={seq=db.seq,body=body,plan=decode(body)}
+              end
+             end
+            end
+           end
+          end
+          local function accept(n,key,seq,body)
+           local plan=decode(body)
+           if not plan then return end
+           local sets=db.sets
+           sets[n]=sets[n] or {}
+           local old=sets[n][key]
+           if not old or old.seq<seq then
+            sets[n][key]={seq=seq,plan=plan}
+            refresh()
+           end
+           return true
+          end
+          local function queue(n,key)
+           pending[n]=pending[n] or {}
+           pending[n][key]={part=1,at=0}
+          end
+          function G.save(c,i,plan)
+           scan()
+           if not db then return end
+           local key=c..":"..i
+           local body=encode(plan,c)
+           if not body then return false end
+           db.seq=math.max(db.seq+1,GetServerTime and GetServerTime() or time())
+           db.out[key]={seq=db.seq,body=body,plan=decode(body)}
+           if leader then accept(me,key,db.seq,body) end
+           for n in pairs(peers) do queue(n,key) end
+           return true
+          end
+          local registered,lastAsk=false,0
+          local function send(msg,n)
+           if not registered or not db or not members[me] then return end
+           if n and (not members[n] or not members[n].online) then return end
+           pcall(api.SendAddonMessage,prefix,msg,n and "WHISPER" or "GUILD",n and members[n].target or nil)
+          end
+          local function receive(msg,ch,from)
+           local n=name(from)
+           if not db or not n or n==me or not members[n] or #msg>240 then return end
+           local token=msg:match("^READY|(%d+%-%d+)$")
+           if ch=="GUILD" and token and members[n].officer then
+            if peers[n]~=token then
+             peers[n]=token
+             for key in pairs(db.out) do queue(n,key) end
+            end
+            return
+           end
+           if ch~="WHISPER" then return end
+           local key,seq=msg:match("^A|([%u%d:]+)|(%d+)$")
+           if key then
+            if pending[n] and db.out[key] and db.out[key].seq==tonumber(seq) then pending[n][key]=nil end
+            return
+           end
+           if not leader then return end
+           local k,s,p,count,chunk=msg:match("^D|([%u%d:]+)|(%d+)|(%d)|(%d)|([%d:,]*)$")
+           if not k or not spec(k) or #s>11 or #chunk>160 then return end
+           s,p,count=tonumber(s),tonumber(p),tonumber(count)
+           if p<1 or p>count or count>3 then return end
+           parts[n]=parts[n] or {}
+           local a=parts[n][k]
+           if not a or a.seq~=s or a.count~=count then a={seq=s,count=count} parts[n][k]=a end
+           a[p]=chunk
+           for i=1,count do if not a[i] then return end end
+           parts[n][k]=nil
+           if accept(n,k,s,table.concat(a,"",1,count)) then send("A|"..k.."|"..s,n) end
+          end
+          local function tick()
+           local now=GetTime()
+           if not db or not members[me] then return end
+           if leader and now>=hello then hello=now+20 send("READY|"..session) end
+           for n,q in pairs(pending) do
+            for k,j in pairs(q) do
+             if now>=j.at then
+              scan()
+              if not peers[n] or not db or not members[me] then return end
+              local v=db.out[k]
+              local cnt=math.max(1,math.ceil(#v.body/160))
+              send("D|"..k.."|"..v.seq.."|"..j.part.."|"..cnt.."|"..v.body:sub((j.part-1)*160+1,j.part*160),n)
+              j.part=j.part+1
+              if j.part>cnt then j.part=1 j.at=now+15 end
+              return
+             end
+            end
+           end
+          end
+          local function event(_,ev,p,msg,ch,from)
+           if ev=="CHAT_MSG_ADDON" then
+            if p==prefix and S.enabled("BiS") and GetGuildInfo("player")==guild then receive(msg,ch,from) end
+            return
+           end
+           if not registered and api.RegisterAddonMessagePrefix then
+            local ok,val=pcall(api.RegisterAddonMessagePrefix,prefix)
+            registered=ok and val~=false
+           end
+           scan()
+           if ev~="GUILD_ROSTER_UPDATE" then
+            hello=0
+            local ask=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+            if ask then pcall(ask) end
+           end
+          end
+          for _,ev in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_GUILD_UPDATE","GUILD_ROSTER_UPDATE","CHAT_MSG_ADDON"}) do frame:RegisterEvent(ev) end
+          frame:SetScript("OnEvent",event)
+          local elapsed=0
+          frame:SetScript("OnUpdate",function(_,dt)
+           elapsed=elapsed+dt
+           if elapsed<.35 then return end
+           elapsed=0
+           if GetTime()-lastAsk>15 then lastAsk=GetTime() scan() end
+           if S.enabled("BiS") and GetGuildInfo("player")==guild then tick() end
+          end)
+          function G.view(u)
+           if not leader or not db then u.line(154,S.locale=="enUS" and "Guild · Access unavailable" or "Guild · Sin acceso") return end
+           local names={}
+           for n in pairs(db.sets) do if members[n] then names[#names+1]=n end end
+           table.sort(names)
+           if selected and (not members[selected] or not db.sets[selected]) then selected=nil end
+           if not selected then
+            local pages=math.max(1,math.ceil(#names/12))
+            page=math.min(page,pages)
+            u.line(124,"Guild · "..#names.." · "..page.." / "..pages)
+            if #names==0 then u.line(163,S.locale=="enUS" and "No shared sets yet" or "Todavía no hay conjuntos compartidos") end
+            for i=(page-1)*12+1,math.min(page*12,#names) do
+             local n=names[i]
+             u.btn(227,160+(i-1)%12*32,835,n,function() selected=n choice=nil u.select(4) end)
+            end
+            if page>1 then u.btn(227,558,150,"‹",function() page=page-1 u.select(4) end) end
+            if page<pages then u.btn(915,558,150,"›",function() page=page+1 u.select(4) end) end
+            return
+           end
+           local sets=db.sets[selected]
+           local keys={}
+           for k in pairs(sets) do if spec(k) then keys[#keys+1]=k end end
+           table.sort(keys)
+           if not choice or not sets[choice] then choice=keys[1] end
+           local c,i=spec(choice)
+           u.btn(227,122,130,"‹ Guild",function() selected=nil u.select(4) end)
+           u.label(369,122,690,25,selected,15,"54e4d3")
+           local pos=1
+           for j,k in ipairs(keys) do if k==choice then pos=j end end
+           local function step(delta) choice=keys[(pos-1+delta)%#keys+1] u.select(4) end
+           u.btn(227,558,60,"‹",function()step(-1)end)
+           u.label(292,558,702,25,c.." · "..(S.L or tostring)(S.bisLists[c][i].title).."   "..pos.." / "..#keys,14,nil,"CENTER")
+           u.btn(1004,558,60,"›",function()step(1)end)
+           return {class=c,index=i,plans={},last={},saved={},shared=sets[choice].plan}
+          end
+          END_SOURCE
+          echo '8f63290eb7b0bf99feeb029a8f84454248dce3abc0b9e8552f1fee47e3dff9a6  RASPUI_BiS/BiS/Guild.lua' | sha256sum -c -
+          echo '6686e2726dbe5ee670a524571c6d1a3ab11a09d7ff39536a13ac7135dd217fd3  RASPUI_BiS/BiS/IDs.lua' | sha256sum -c -
+          echo 'd297d385e25df310d0314bedc1c9beb428e52f10c85f87ed243736a7bf0b04b2  RASPUI_BiS/BiS/Baseline.lua' | sha256sum -c -
+          echo 'e885623494256bf1266cd1197b3526d9483559883734a376e901fd5e9cbf4143  RASPUI_BiS/BiS/Archive.lua' | sha256sum -c -
+          cat > RASPUI_BiS/BiS/Presets.lua <<'END_SOURCE'
+          local RASPUIShared=(select(2,...) or {}).host or RASPUIShared
+          local S=RASPUIShared
+          if not S.enabled("BiS") then return end
+          local T,api=S.tools,C_ChatInfo or _G
+          local prefix="RUISETS913"
+          local original=S.bisOriginal
+          local valid={}
+          for _,list in pairs(S.bisLists) do for _,spec in ipairs(list) do valid[spec.slug]=true end end
+          local function hash(s)
+           local h=1
+           for i=1,#s do h=(h*131+s:byte(i))%2147483647 end
+           return tostring(h)
+          end
+          local function clean(s)
+           return (tostring(s or ""):gsub("[|%c]"," "))
+          end
+          local function rowText(r)
+           local a={tostring(r[1]),clean(r[2])}
+           for _,it in ipairs(r[3]) do
+            a[#a+1]=table.concat({it[1],clean(it[2]),clean(it[3]),it[4] or ""},"\t")
+           end
+           return table.concat(a,"|")
+          end
+          local function baseline(slug,phase)
+           local b={}
+           for _,r in ipairs((original[slug] or {})[phase] or {}) do b[r[1]]=r end
+           return b
+          end
+          local function encode()
+           local a={}
+           for slug in pairs(valid) do
+            for phase in pairs(S.bisUpdated) do
+             local b=baseline(slug,phase)
+             local parts={slug,phase}
+             for _,row in ipairs(S.bisExtra[slug][phase]) do
+              local k=row[1]
+              local text=rowText(row)
+              if b[k] and rowText(b[k])==text then text=tostring(k) end
+              parts[#parts+1]=text
+             end
+             a[#a+1]=table.concat(parts,"\n")
+            end
+           end
+           table.sort(a)
+           return table.concat(a,"\r")
+          end
+          local function parse(text)
+           local slot,ench,rest=text:match("^(%d+)|([^|]*)|(.+)$")
+           assert(slot and #ench<=250)
+           local row={tonumber(slot),ench,{}}
+           for item in (rest.."|"):gmatch("(.-)|") do
+            local id,n,src,d=item:match("^(%d+)\t([^%c]+)\t([^%c]*)\t([%d%.eE%+%-]*)$")
+            assert(id and tonumber(id)>0 and tonumber(id)<=2147483647 and #n<=250 and #src<=512 and #row[3]<300)
+            assert(d=="" or (tonumber(d) and math.abs(tonumber(d))<=100000))
+            table.insert(row[3],{tonumber(id),n,src,tonumber(d)})
+           end
+           return row
+          end
+          local function decode(body)
+           local phases,extra={},{}
+           for slug,ref in pairs(original) do
+            extra[slug]={}
+            for k,v in pairs(ref) do extra[slug][k]=v end
+           end
+           for block in (body.."\r"):gmatch("(.-)\r") do
+            local slug,k,lines=block:match("^([%w%-]+)\n([%w_%-]+)\n(.+)$")
+            assert(valid[slug] and #k<=40 and not block:find("[%z\001-\008\011\012\014-\031\127]"))
+            phases[k]=phases[k] or {}
+            assert(not phases[k][slug])
+            phases[k][slug]=true
+            local b,rows,seen=baseline(slug,k),{},{}
+            for line in (lines.."\n"):gmatch("(.-)\n") do
+             local r=b[tonumber(line)] or parse(line)
+             local slot=r[1]
+             assert(slot>=1 and slot<=18 and not seen[slot])
+             seen[slot]=true
+             rows[#rows+1]=r
+            end
+            for i=1,15 do assert(seen[i]) end
+            assert(seen[17] or seen[18])
+            extra[slug]=extra[slug] or {}
+            extra[slug][k]=rows
+           end
+           assert(next(phases))
+           for _,set in pairs(phases) do for slug in pairs(valid) do assert(set[slug]) end end
+           return extra
+          end
+          local function version(v)
+           if not v or #v>44 or v:find("[^%d%.]") then return end
+           local a={}
+           for n in (v.."."):gmatch("(.-)%.") do
+            if #n>8 or n=="" or #a>=5 then return end
+            a[#a+1]=string.format("%08d",tonumber(n))
+           end
+           return table.concat(a)..string.rep("00000000",5-#a)
+          end
+          local f=CreateFrame("Frame")
+          local guild,who,db,packet,rx,tx,registered
+          local roster={}
+          local now,nextHello,nextScan=0,0,0
+          local chunk=180
+          local function wire(text)
+           return (text:gsub("[%%%c]",function(c) return string.format("%%%02X",c:byte()) end))
+          end
+          local function unpackWire(text)
+           return (text:gsub("%%(%x%x)",function(h) return string.char(tonumber(h,16)) end))
+          end
+          local function make(v,body)
+           if #body>3000000 then return end
+           return {v=v,body=body,id=hash(body),count=math.ceil(#body/chunk)}
+          end
+          local source=S.bisLocalVersion and version(S.bisLocalVersion) and S.bisUpdated and make(S.bisLocalVersion,wire(encode()))
+          local localExtra,localSync=S.bisExtra,S.bisSync
+          local function activate(p)
+           if not p or not version(p.v) or hash(p.body)~=p.id then return end
+           local ok,data=pcall(decode,unpackWire(p.body))
+           if not ok then return end
+           packet=p
+           S.bisExtra=data
+           S.bisSync="WOWTBC "..p.v.." · Guild"
+           nextHello=now+5
+           if S.activePanel=="BiS" and S.refreshDashboard then S.refreshDashboard() end
+           return true
+          end
+          local function short(n)
+           if S.bisGuild then return S.bisGuild.fullName(n) end
+           if type(n)~="string" then return end
+           for _,r in ipairs({GetRealmName(),GetNormalizedRealmName and GetNormalizedRealmName() or ""}) do
+            if r~="" and n:sub(-#r-1)=="-"..r then n=n:sub(1,-#r-2) end
+           end
+           if n:find(" ",1,true) then return n end
+          end
+          local function scan()
+           local g=GetGuildInfo("player")
+           local me=S.bisGuild and S.bisGuild.player() or short(T.who)
+           if not T.me or not me then g=nil end
+           if g~=guild or who~=me then
+            guild,who,rx,tx,packet,db=g,me,nil,nil,source,nil
+            S.bisExtra,S.bisSync=localExtra,localSync
+            nextHello=now+math.random(1,5)
+            if g then
+             T.me.bisPresets=T.me.bisPresets or {}
+             db=T.me.bisPresets
+             if not source and db[g] and not activate(db[g]) then db[g]=nil end
+            end
+           end
+           roster={}
+           if guild then
+            for i=1,GetNumGuildMembers() do
+             local n,_,_,_,_,_,_,_,online=GetGuildRosterInfo(i)
+             local id=short(n)
+             if id and online then roster[id]=n end
+            end
+           end
+          end
+          local function send(msg,target)
+           if not registered or not guild or not roster[who] or #msg>240 or (target and not roster[target]) then return end
+           pcall(api.SendAddonMessage,prefix,msg,target and "WHISPER" or "GUILD",target and roster[target] or nil)
+          end
+          local function request()
+           send("Q|"..rx.id.."|"..rx.pos,rx.n)
+           rx.deadline=now+9
+          end
+          local function receive(msg,ch,from)
+           local n=short(from)
+           if not n or n==who or not roster[n] or not db or #msg>240 then return end
+           if ch=="GUILD" then
+            local v,id,num=msg:match("^H|([%d%.]+)|(%d+)|(%d+)$")
+            local ver=version(v)
+            if source or not ver or #id>10 or tonumber(num)<1 or tonumber(num)>16667 then return end
+            if packet and ver<=version(packet.v) then return end
+            if rx and ver<=version(rx.v) then return end
+            rx={n=n,v=v,id=id,count=tonumber(num),pos=1,items={},tries=0}
+            request()
+           elseif ch=="WHISPER" then
+            local id,i=msg:match("^Q|(%d+)|(%d+)$")
+            if id and packet and id==packet.id and tonumber(i)>=1 and tonumber(i)<=packet.count and (not tx or tx.n==n) then
+             tx={n=n,pos=tonumber(i)}
+             return
+            end
+            if not rx or rx.n~=n then return end
+            local tag,pos,part=msg:match("^D|(%d+)|(%d+)|(.+)$")
+            if not part or tag~=rx.id or tonumber(pos)~=rx.pos or #part>chunk then return end
+            rx.items[rx.pos]=part
+            rx.pos=rx.pos+1
+            rx.deadline=now+9 rx.tries=0
+            if rx.pos>rx.count then
+             local p=make(rx.v,table.concat(rx.items))
+             local expected=rx.id
+             rx=nil
+             if p and p.id==expected and activate(p) then db[guild]=p tx=nil end
+            end
+           end
+          end
+          local elapsed=0
+          f:SetScript("OnUpdate",function(_,dt)
+           elapsed=elapsed+dt
+           if elapsed<.25 then return end
+           elapsed=0 now=GetTime()
+           if not S.enabled("BiS") then return end
+           if now>nextScan or guild~=GetGuildInfo("player") then scan() nextScan=now+20 end
+           if not guild or not roster[who] then return end
+           if packet and now>=nextHello then
+            nextHello=now+math.random(60,90)
+            send("H|"..packet.v.."|"..packet.id.."|"..packet.count)
+           end
+           if rx and now>rx.deadline then
+            rx.tries=rx.tries+1
+            if rx.tries>3 or not roster[rx.n] then rx=nil else request() end
+           end
+           if tx and packet then
+            if not roster[tx.n] then tx=nil return end
+            send("D|"..packet.id.."|"..tx.pos.."|"..packet.body:sub((tx.pos-1)*chunk+1,tx.pos*chunk),tx.n)
+            tx.pos=tx.pos+1
+            if tx.pos>packet.count then tx=nil end
+           end
+          end)
+          f:SetScript("OnEvent",function(_,ev,p,msg,ch,n)
+           if ev=="CHAT_MSG_ADDON" then
+            if p==prefix and guild and guild==GetGuildInfo("player") and S.enabled("BiS") then receive(msg,ch,n) end
+            return
+           end
+           if not registered and api.RegisterAddonMessagePrefix then
+            local ok,v=pcall(api.RegisterAddonMessagePrefix,prefix)
+            registered=ok and v~=false
+           end
+           scan()
+          end)
+          for _,ev in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_GUILD_UPDATE","GUILD_ROSTER_UPDATE","CHAT_MSG_ADDON"}) do f:RegisterEvent(ev) end
+          END_SOURCE
+          echo 'a90ab1cc608abe2023b41611f840d7a061c43ef56bdd4df7d54bf080bcc01fe9  RASPUI_BiS/BiS/Presets.lua' | sha256sum -c -
+          echo '3f15baa7d26d5ad9bb2284fbd826617dacecb17ab9ce304b12620f92f69978a7  RASPUI_BiS/BiS/WoWSims-LICENSE.txt' | sha256sum -c -
+          echo '7c35bb1f7040ae23950e383100b2d471964a4ee2a63a0a5c78d26e8a78336877  RASPUI_BiS/BiS/Export.lua' | sha256sum -c -
+          echo '10fe6a47623080e301b491864a38c5787675c888dc7f3f77d8d02d511f2bee86  RASPUI_BiS/BiS/Update.lua' | sha256sum -c -
+          echo '7cfa3181492614829168e6296215e136ddd5bc2ab5b7dd4071b44e846239b7e6  RASPUI_BiS/Sync/convert.cjs' | sha256sum -c -
+          echo 'acd7bea319e1614e0f60c024f8a9605a3c64de0ff295e54417012cc6a7b7d54c  RASPUI_BiS/Sync/local.cjs' | sha256sum -c -
+          echo 'e35718cedf82defb0c81097f19e480bdebfc516059457fbaf614465bb9104f7b  RASPUI_BiS/Sync/sync.cjs' | sha256sum -c -
+          echo '825e3abc56712399dfbe7bb5a3ee26e0f89793432b807f4975a256fd8d372653  RASPUI_BiS/Languages/zhCN.lua' | sha256sum -c -
+          echo 'a9622cdb967e66517957b4d583164d729788e1842ded2bc1ae01e2506e2c4988  RASPUI_BiS/Languages/zhTW.lua' | sha256sum -c -
+          echo '397f9da4f3a4f7355014c1eb3a5b8168f2e75bac0f51a8d34a7fd484670453c0  RASPUI_BiS/Languages/enUS.lua' | sha256sum -c -
+          echo 'd6538819988fd9c06cf8650b7c0f1b5b7752f4427d3a59cd12a54ac8032ca6dc  RASPUI_BiS/Languages/ruRU.lua' | sha256sum -c -
+          echo 'ebc28063131ce58b614b52e8c99f271b8626346cdab0158fa97d836a3eaf339e  RASPUI_BiS/Languages/frFR.lua' | sha256sum -c -
+          echo '9c0dd5c39bc2706cbe27358bfc0ad7bd83409529dcbf1863a5e5f382854a303a  RASPUI_BiS/Languages/koKR.lua' | sha256sum -c -
+          echo '82cfe8f46777cc59ea1f20f77abf784535faa28f6b514421ec9c8836241806a0  RASPUI_BiS/Languages/itIT.lua' | sha256sum -c -
+          echo 'e615a899e0cca44b86182074287ec56a18a52aa372b6fdae98af98f9f7e4b2ea  RASPUI_BiS/Languages/deDE.lua' | sha256sum -c -
+          echo 'e84d0d5b06f99a9da8abcb0a439da9f047284368fd207208c9ebdafe28fb664e  RASPUI_BiS/Languages/ptBR.lua' | sha256sum -c -
+          echo '147373bfe10a9b1e0eb649bcf6408566d0cb7334271845f24d4c224cca1c4412  RASPUI_BiS/Fonts/Oswald_400Regular.ttf' | sha256sum -c -
+          echo '21843a0ccca2e97030da1330961646510ed6e9b8bb39620974c1195b9803034a  RASPUI_BiS/Fonts/Oswald_700Bold.ttf' | sha256sum -c -
+          echo '0fd731a904b729a4e02eaf5e8ebd06783edd9abe400e8882760160230675b652  RASPUI_BiS/Fonts/OFL.txt' | sha256sum -c -
+          cat > names93.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          SlashCmdList={}
+          GetLocale=function()return "enUS" end
+          GetRealmName=function()return "Forever" end
+          UnitFullName=function()return "Raspu","Sitoh","Forever" end
+          UnitClass=function()return "Rogue","ROGUE" end
+          GetSpecialization=function()return 2 end
+          GetTime=function()return 1 end
+          GetGuildInfo=function()return nil end
+          GetServerTime=GetTime
+          GetItemIcon=function(i)return i end
+          C_Item={GetItemStats=function()return {AGILITY=12} end,GetItemInfo=function(i)return "Item "..i end}
+          function W:SetText(t) self.text=tostring(t) end
+          function W:SetTexture(t) self.texture=t end
+          function W:GetStringWidth()return #(self.text or "")*6 end
+          local function loadAddon()
+           local n={}
+           for p in io.lines("RASPUI_BiS/RASPUI_BiS.toc") do
+            if p:match("%.lua$") then assert(loadfile("RASPUI_BiS/"..p))("RASPUI_BiS",n) end
+           end
+           return n
+          end
+          local n=loadAddon()
+          assert(n.host==n and not RASPUIShared and n.tabs[3]=="Personal")
+          for _,cb in ipairs(n.tools.events.PLAYER_LOGIN) do cb("PLAYER_LOGIN") end
+          assert(n.tools.who=="Raspu Sitoh-Forever")
+          SlashCmdList.RASPUBIS()
+          assert(n.dashboard:IsShown() and n.tools.me.bis.class=="ROGUE")
+          for _,i in ipairs({2,3,1}) do n.selectPanel("BiS",i) end
+          n.dashboard:Hide()
+          print("PASS standalone /rbis, full name, Equipment, WoWSims, Personal")
+          local counter,opened=0,0
+          RASPUIShared={enabled=function()return true end,tools=n.tools,widgets={},registerPanel=function(id)assert(id=="BiS") counter=counter+1 end,selectPanel=function(id)assert(id=="BiS") opened=opened+1 end}
+          local prev=RaspuBiSWindow
+          local b=loadAddon()
+          SlashCmdList.RASPUBIS()
+          assert(b.host==RASPUIShared and counter==1 and opened==1 and prev==RaspuBiSWindow and not prev:IsShown())
+          print("PASS integrated single registration, no standalone window")
+          local own=RaspuBiSCharacter
+          own.bis.personal.saved={test={{id=10}}}
+          n.tools.me={bis={personal={saved={test={{id=11}},other={{id=12}}}}}}
+          n.tools.events.PLAYER_LOGIN[2]()
+          assert(n.tools.me.bis.personal.saved.test[1].id==10 and own.beforeLink.personal.saved.test[1].id==11)
+          assert(n.tools.me.bis.personal.saved.other[1].id==12)
+          n.tools.me.bis.personal.saved.third={{id=13}}
+          assert(own.bis.personal.saved.third[1].id==13)
+          print("PASS shared saves and conflict backup")
+          local role="Raid Leader"
+          GetGuildInfo=function()return "Test",role,2 end
+          GetNumGuildMembers=function()return 1 end
+          GetGuildRosterInfo=function()return "Raspu Dos-Forever","GM",0,nil,nil,nil,nil,nil,true end
+          n.tools.who="Raspu-Forever"
+          n.bisGuild.diagnose()
+          assert(n.bisGuild.tabs[4]=="Guild" and n.bisGuild.player()=="Raspu Sitoh" and not n.bisGuild.listed)
+          role="Member"
+          n.bisGuild.diagnose()
+          assert(not n.bisGuild.tabs[4])
+          GetGuildInfo=function()return "Test" end
+          GetGuildRosterInfo=function()return "Raspu  Sitoh-Forever","Oficial",2,nil,nil,nil,nil,nil,true end
+          n.bisGuild.diagnose()
+          assert(n.bisGuild.listed and n.bisGuild.tabs[4])
+          print("PASS split surname, realm removal, missing roster, namesakes, demotion")
+          END_SOURCE
+          echo 'b596f5e4faa7d1ebda5a3f67da71b743cf82df3c65503dbe83eb32368abf8268  names93.lua' | sha256sum -c -
+          cat > check93.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local S={cfg={layout={}},enabled=function() return true end,db={},windows={},tools={call=function(fn,...) if fn then return fn(...) end end,safe=function() return true end,me={}},widgets={rect=noop,text=function(p) return CreateFrame("Text",nil,p) end,button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) b.fn=fn return b end},Debuffs={},L=function(k)return k end}
+          RASPUIShared=S
+          assert(loadfile("RASPUI/Edit.lua"))("RASPUI",S)
+          local a,b=CreateFrame("Frame",nil,UIParent),CreateFrame("Frame",nil,UIParent)
+          a:Hide() b:Hide()
+          S.registerMover("First",a,"First") S.registerMover("Second",b,"Second")
+          assert(S.edit())
+          local live,bar={}
+          for _,o in ipairs(all) do if o.key then live[o.key]=o end if o.spacing then bar=o end end
+          assert(live.First:IsShown() and live.Second:IsShown() and not a:IsShown())
+          live.First:emit("OnMouseDown","LeftButton")
+          do
+          local late=CreateFrame("Frame",nil,UIParent)
+          late:Hide()
+          S.registerMover("Late",late,"Late")
+          bar:emit("OnUpdate")
+          local function find(id)
+           local result
+           for _,o in ipairs(all) do if o.key==id and o:IsShown() then assert(not result) result=o end end
+           return result
+          end
+          assert(find("Late") and not late:IsShown())
+          local ticker
+          C_Timer={NewTicker=function(_,fn)ticker=fn end,After=noop}
+          for _,o in ipairs(all) do if o.scripts.OnEvent then o:emit("OnEvent","PLAYER_LOGIN") end end
+          local f=CreateFrame("Frame","RASPUIExtra",UIParent)
+          f.IsMovable=function()return true end
+          f.GetName=function()return "RASPUIExtra" end
+          EnumerateFrames=function(prev) if not prev then return f end end
+          ticker() ticker()
+          assert(find("RASPUIExtra") and find("Late"))
+          EnumerateFrames=nil C_Timer=nil
+          print("PASS late registration and automatic discovery during drag, no duplicate")
+          end
+          mx=130 my=240 bar:emit("OnUpdate") live.First:emit("OnMouseUp")
+          assert(S.cfg.layout.First.x==30 and S.cfg.layout.First.y==40 and S.cfg.layout.Second==nil)
+          function W:SetFrameLevel(n) self.level=n end
+          live.First.hover=true live.Second.hover=true live.First:emit("OnMouseWheel",-1) assert(live.Second.level==350)
+          print("PASS Move overlap cycle")
+          bar:emit("OnKeyDown","ESCAPE")
+          assert(not live.First:IsShown() and not live.Second:IsShown())
+          print("PASS hidden elements, drag, persistence on release and Escape")
+          dofile("RASPUI_TigerGang/Config.lua")
+          local T=S.tigerGang
+          local label=CreateFrame("Text")
+          T.cfg.readyText="Test"
+          T.style("ready",label,"Ready") assert(label.text=="Test")
+          T.style("eko",label,"EKO") assert(label.text=="EKO")
+          local tab,render
+          S.registerPanel=function(id,title,tabs,fn) tab=tabs render=fn end
+          S.numberStep=noop S.playerName=function() return "Raspu Sitoh" end
+          local layer=CreateFrame("Frame")
+          local ui={btn=noop,label=noop,box=noop,field=function() return CreateFrame("EditBox") end,line=noop,fit=function() return 120 end,mount=function()return layer end}
+          dofile("RASPUI_TigerGang/Panel.lua")
+          assert(#tab==5)
+          for i=1,5 do render(ui,i) end
+          print("PASS Tiger Gang five tabs and independent text")
+          C_Item={GetItemStats=function(link) if link=="item:1" then return {ITEM_MOD_INTELLECT_SHORT=3,ITEM_MOD_AGILITY_SHORT=12} end end}
+          C_TooltipInfo={GetHyperlink=function() return {lines={{leftText="Equip: +22 Attack Power against Demons."}}} end}
+          S.bisEnchantStats=function() return {AGILITY=1} end
+          S.bisExtra={} S.bisIDs={} S.bisLists={ROGUE={{title="Test",slug="one",items={{1,"Ring","","","",nil,1}}}}}
+          dofile("RASPUI_BiS/BiS/Phases.lua")
+          dofile("RASPUI_BiS/BiS/Planner.lua")
+          local data,n,total=S.bisSumGear({{id=1}},"ROGUE")
+          assert(n==total and data.INTELLECT==3 and data.AGILITY==13 and data.ATTACK_POWER_VS_DEMONS==22)
+          local _,known,count=S.bisSumGear({{id=2}},"ROGUE")
+          assert(known==0 and count==1)
+          print("PASS item stats, enchant, enemy AP and uncached item")
+          UnitClass=function() return "Rogue","ROGUE" end
+          local dataIndex=#all+1
+          dofile("RASPUI_BiS/BiS/Panel.lua")
+          assert(#tab==3 and tab[2]=="WoWSims" and tab[3]=="Personal")
+          dofile('RASPUI_BiS/BiS/Data.lua')
+          dofile('RASPUI_BiS/BiS/Archive.lua')
+          S.locale='enUS'
+          S.tools.me.bis={class='ROGUE',index=2,phase='pre-raid'}
+          S.bisEquippedPlan=function()return {} end
+          S.bisQuality=function(id)if id==226831 or id==19426 then return .68,.43,1 end return .36,.69,1 end
+          S.bisSumGear=function()return {Agility=186,Armor=1154,["Attack Power"]=412,["Attack Power vs. Demons"]=22,["Critical Strike"]="7.4%",Expertise="3.5%",Haste="2%",Hit="8%",Stamina=134,Strength=54},17,17,0 end
+          S.bisStatLabel=function(s)return s end
+          S.bisEnchantInfo=function(v)return v.enchant or "" end
+          S.bisCanEnchant=function()return true end
+          S.bisLists.ROGUE[2].title="Combat"
+          local ops,clicks
+          local function add(...)
+           local a={...} for i=1,select("#",...) do a[i]=tostring(a[i] or "") end ops[#ops+1]=table.concat(a,"\t")
+          end
+          ui.btn=function(x,y,w,t,cb) add('b',x,y,w,t) clicks[x..':'..y]=cb return CreateFrame("Button") end
+          ui.label=function(...) add('l',...) end
+          ui.box=function(...)add('box',...)end
+          ui.field=function(k,x,y,w) add("field",x+221,y+119,w,k) return CreateFrame('EditBox') end
+          ui.status=noop ui.refresh=noop
+          local function paint(file)
+           ops={} clicks={}
+           render(ui,ui.testTab or 1)
+           for k,button in pairs(layer.targets) do if button:IsShown() then local target=button clicks[(target.x+33)..":"..(-target.y)]=function(_,mouse) target:emit("OnClick",mouse or "LeftButton") end end end
+           local count=0
+           for k,v in pairs(layer.art) do if v:IsShown() then add("icon",v.x,-v.y,k) count=count+1 end end
+           assert(count==19)
+           for i,k in ipairs({1,2,3,4,5,19,20,6}) do assert(layer.art[k].y==layer.art[6+i].y and layer.art[k].y==-(161+(i-1)*42)) end
+           for i=15,17 do assert(layer.art[i].x==227+(i-15)*286) end
+           if layer.popup and layer.popup:IsShown() then
+            local m=layer.popup
+            add("box",m.x,-m.y,268,m.height,"131a1c","54e4d3")
+            for i,b in ipairs(m.rows) do if b:IsShown() then
+             add("l",m.x+11,-m.y+5+(i-1)*28,245,27,b.title.text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""),14,b.title.text:match("|cff(%x%x%x%x%x%x)") or "ffffff")
+            end end
+            add("l",m.x,-m.y+m.height-21,268,16,m.more.text,12,"ffffff","center")
+           end
+           if file then local f=io.open('../'..file..'.tsv','w') f:write(table.concat(ops,'\n')) f:close() end
+          end
+          paint('equipment')
+          for _,x in ipairs({259,831,545}) do
+           for i=0,(x==545 and 0 or 7) do
+            local y=x==545 and 494 or 160+i*42
+            local xx=x==545 and 545 or x
+            clicks[xx..':'..y]() paint(i==0 and x==259 and 'helmet' or nil)
+            clicks[xx..':'..(x==545 and 494 or 160+i*42)]() paint()
+           end
+          end
+          for _,x in ipairs({259,831}) do clicks[x..':494']() paint() clicks[x..':494']() paint() end
+          print("PASS 19 slots open/close in Equipment")
+          ui.select=noop
+          function W:SetTexture(id)self.texture=id end
+          GetItemIcon=function(id) return id+100000 end
+          local root=S.tools.me.bis
+          clicks["227:122"]()
+          assert(#layer.selector.rows==9)
+          clicks["620:122"]()
+          local real
+          for _,r in ipairs(layer.selector.rows) do if r:IsShown() and r.title.text=="Realistic" then real=r end end
+          assert(real) real:emit("OnClick")
+          assert(root.phase=="pre-raid-realistic")
+          paint()
+          assert(clicks["619:558"] and not clicks["792:122"])
+          ui.testTab=3 paint()
+          assert(not clicks["620:122"] and not clicks["619:558"])
+          local personal=root.personal
+          assert(not next(personal.plans))
+          local key="personal:ROGUE:"..S.bisLists.ROGUE[2].slug
+          clicks["259:160"]() paint()
+          local menu=layer.popup
+          local row=menu.rows[1]
+          assert(row.icon.texture)
+          local first=row.icon.texture
+          menu:emit("OnMouseWheel",-1)
+          assert(row.icon.texture and row.icon.texture~=first)
+          local id=row.icon.texture-100000
+          row:emit("OnClick") paint()
+          assert(personal.plans[key][1].id==id)
+          clicks["227:558"]() paint()
+          assert(personal.saved[key][1].id==id)
+          clicks["259:160"]() paint() clicks["619:558"]() paint()
+          assert(not personal.plans[key][1] and personal.saved[key][1].id==id)
+          clicks["423:558"]() paint()
+          assert(not personal.plans[key] and layer.art[1].texture==id+100000)
+          clicks["400:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.index==1 and root.index==2)
+          clicks["400:122"]() layer.selector.rows[2]:emit("OnClick") paint()
+          assert(layer.art[1].texture==id+100000)
+          clicks["227:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.class=="WARRIOR" and root.class=="ROGUE")
+          clicks["227:122"]() layer.selector.rows[4]:emit("OnClick") paint()
+          assert(personal.class=="ROGUE" and personal.index==2 and layer.art[1].texture==id+100000)
+          assert(root.phase=="pre-raid-realistic" and not next(root.plans))
+          print("PASS Personal save, remove, restore, spec and class isolation, dropdown icons and Realistic")
+          S.bisSumGear=function() return {SPIRIT=5,STAMINA=2,INTELLECT=1,AGILITY=10,HIT_RATING=80,CRIT_RATING=28,EXPERTISE_RATING=65,FIRE_RESISTANCE=10,RESISTANCE3_NAME=15,MELEE_CRIT_PERCENT=1},1,1,0 end
+          for _,t in ipairs({1,3}) do
+           ui.testTab=t paint()
+           local labels={}
+           for _,s in ipairs(ops) do
+            local x,y,v=s:match("^l\t(%d+)\t(%d+)\t%d+\t%d+\t([^\t]+)")
+            if x then labels[x..":"..y]=v end
+           end
+           assert(labels["518:193"]=="STAMINA" and labels["518:213"]=="INTELLECT" and labels["518:233"]=="SPIRIT")
+           assert(labels["711:273"]=="8%" and labels["711:293"]=="2%" and labels["711:313"]=="6.5%" and labels["711:333"]=="1%")
+           assert(labels["541:419"]=="10" and labels["675:419"]=="15" and #layer.resists==5)
+          end
+          print("PASS Equipment + Personal order, ratings, fixed resistance icons")
+          for _,t in ipairs({1,3}) do
+           ui.testTab=t
+           S.bisSumGear=function() local a={DPS=100,DAMAGE_PER_SECOND=200,FIRE_RESISTANCE=5} for j=1,24 do a["TEST"..j]=j end return a,1,1,0 end
+           paint()
+           local num=0
+           for _,s in ipairs(ops) do
+           local x,y,h,v=s:match("^l\t(%d+)\t(%d+)\t%d+\t(%d+)\t([^\t]+)")
+           if x and (x=="518" or x=="650") and tonumber(y)>=193 and tonumber(y)<419 then assert(tonumber(y)+tonumber(h)<=419 and v:match("^TEST"),v) num=num+1 end
+           end
+           assert(num==24 and not layer.wheel,num)
+           layer.targets[1]:emit("OnClick","RightButton") paint()
+           if t==3 then assert(not personal.plans[key][1] and personal.saved[key][1]) else local sp=S.bisPhase(S.bisLists[root.class][root.index],root) assert(not root.plans[sp.slug][1] and root.plans[sp.slug][2]) end
+          end
+          print("PASS right click, no DPS, 24 stats without scroll on both tabs")
+          GetRealmName=function()return "Forever" end
+          GetGuildInfo=function()return "Guild One" end
+          GetNumGuildMembers=function()return 1 end
+          GetGuildRosterInfo=function()return "Raspu Sitoh","GM",0,nil,nil,nil,nil,nil,true end
+          GetServerTime=function()return 1000 end
+          S.tools.who="Raspu Sitoh-Forever"
+          dofile("RASPUI_BiS/BiS/Guild.lua")
+          all[#all]:emit("OnEvent","PLAYER_ENTERING_WORLD")
+          assert(S.bisGuild.tabs[4]=="Guild")
+          ui.testTab=3 paint()
+          clicks["423:558"]() paint() clicks["227:558"]()
+          ui.testTab=4
+          ui.line=noop
+          render(ui,4)
+          clicks["227:160"]()
+          paint()
+          local received=S.tools.me.bisGuild["Guild One"].sets["Raspu Sitoh"]["ROGUE:2"].plan
+          assert(received[1].id==id)
+          layer.targets[1]:emit("OnClick","RightButton")
+          assert(received[1].id==id and personal.saved[key][1].id==id)
+          print("PASS Personal to Guild, read-only view, separate saved data")
+          S.dashboard=CreateFrame("Frame")
+          GetSpecialization=function()return 3 end
+          GetSpecializationInfo=function()return 261,"Subtlety" end
+          ui.testTab=1 paint()
+          S.dashboard:Hide() S.dashboard:Show() paint()
+          assert(root.class=="ROGUE" and root.index==3 and root.phase=="T1")
+          clicks["227:122"]()
+          local count=0
+          for i=1,9 do
+           local r=layer.selector.rows[i]
+           assert(r.title.text:find("ClassIcon_") and r.title.text:find(":18:18:0:0:64:64:6:58:6:58|t"))
+           r:emit("OnClick") paint()
+           clicks["400:122"]()
+           for _,v in ipairs(layer.selector.rows) do if v:IsShown() then
+           assert(v.title.text:find(":18:18:0:0:64:64:6:58:6:58|t"),v.title.text)
+           count=count+1 end end
+           for _,v in ipairs(ops) do assert(not v:find("▾")) end
+           clicks["227:122"]()
+          end
+          assert(count==30,count)
+          print("PASS class icons 9, specs 30, default Rogue Subtlety Tier 1")
+          root.class="ROGUE" root.index=2
+          local sp=S.bisPhase(S.bisLists.ROGUE[2],root)
+          root.plans[sp.slug]={[2]={id=102,enchantID=47}}
+          local saved=personal.saved[key]
+          personal.plans[key]={[1]={id=777}}
+          local openedTab
+          ui.select=function(t)openedTab=t end
+          paint() clicks["844:558"]()
+          assert(personal.plans[key][1].id==777)
+          clicks["844:558"]()
+          assert(openedTab==3 and personal.index==2 and personal.class=="ROGUE")
+          assert(not personal.plans[key][1] and personal.plans[key][2].enchantID==47 and personal.saved[key]==saved)
+          personal.plans[key][2].id=500
+          assert(root.plans[sp.slug][2].id==102)
+          print("PASS export draft, confirmation, gear isolation")
+          END_SOURCE
+          echo '3325a91ea22f6c4b288eb4fe146a6738537708c2a5c41434846079142dbc29e3  check93.lua' | sha256sum -c -
+          cat > hostes.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          SlashCmdList={}
+          GetLocale=function()return "esES" end
+          GetRealmName=function()return "Forever" end
+          UnitFullName=function()return "Raspu","Sitoh","Forever" end
+          UnitClass=function()return "Rogue","ROGUE" end
+          GetSpecialization=function()return 2 end
+          GetTime=function()return 1 end
+          GetGuildInfo=function()return nil end
+          GetServerTime=GetTime
+          GetItemIcon=function(i)return i end
+          C_Item={GetItemStats=function()return {AGILITY=12} end,GetItemInfo=function(i)return "Item "..i end}
+          function W:SetText(t) self.text=tostring(t) end
+          function W:SetTexture(t) self.texture=t end
+          function W:GetStringWidth()return #(self.text or "")*6 end
+          local function loadAddon()
+           local n={}
+           for p in io.lines("RASPUI_BiS/RASPUI_BiS.toc") do
+            if p:match("%.lua$") then assert(loadfile("RASPUI_BiS/"..p))("RASPUI_BiS",n) end
+           end
+           return n
+          end
+          local n=loadAddon()
+          assert(n.host==n and not RASPUIShared and n.tabs[3]=="Personal")
+          for _,cb in ipairs(n.tools.events.PLAYER_LOGIN) do cb("PLAYER_LOGIN") end
+          assert(n.tools.who=="Raspu Sitoh-Forever")
+          SlashCmdList.RASPUBIS()
+          assert(n.dashboard:IsShown() and n.tools.me.bis.class=="ROGUE")
+          for _,i in ipairs({2,3,1}) do n.selectPanel("BiS",i) end
+          n.dashboard:Hide()
+          print("PASS standalone /rbis, full name, Equipment, WoWSims, Personal")
+          local counter,opened=0,0
+          RASPUIShared={enabled=function()return true end,tools=n.tools,widgets={},registerPanel=function(id)assert(id=="BiS") counter=counter+1 end,selectPanel=function(id)assert(id=="BiS") opened=opened+1 end}
+          local prev=RaspuBiSWindow
+          local b=loadAddon()
+          SlashCmdList.RASPUBIS()
+          assert(b.host==RASPUIShared and counter==1 and opened==1 and prev==RaspuBiSWindow and not prev:IsShown())
+          print("PASS integrated single registration, no standalone window")
+          local own=RaspuBiSCharacter
+          own.bis.personal.saved={test={{id=10}}}
+          n.tools.me={bis={personal={saved={test={{id=11}},other={{id=12}}}}}}
+          n.tools.events.PLAYER_LOGIN[2]()
+          assert(n.tools.me.bis.personal.saved.test[1].id==10 and own.beforeLink.personal.saved.test[1].id==11)
+          assert(n.tools.me.bis.personal.saved.other[1].id==12)
+          n.tools.me.bis.personal.saved.third={{id=13}}
+          assert(own.bis.personal.saved.third[1].id==13)
+          print("PASS shared saves and conflict backup")
+          END_SOURCE
+          echo '87afdd937cebd2e0bd615fd96c93657ace7162d01c8df169196d7727a03cc9cf  hostes.lua' | sha256sum -c -
+          cat > relay91.lua <<'END_SOURCE'
+          local names={"Uno Test","Dos Test","Tres Test"}
+          local clients,clock={},1
+          local online={true,true,false}
+          local dropped=false
+          local guild="Team"
+          local function client(i)
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local S={tools={who=names[i].."-Forever",me={bis={personal={saved={keep=true}}}}},enabled=function()return true end}
+           local env=setmetatable({RASPUIShared=S,GetTime=function()return clock end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return guild end,GetNumGuildMembers=function()return 3 end,GetGuildRosterInfo=function(j)return names[j],nil,nil,nil,nil,nil,nil,nil,online[j] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)
+           assert(#m<=240 and not m:find("%c"))
+           if i==1 and m:match("^D|%d+|3|") and not dropped then dropped=true return end
+           for j,b in ipairs(clients) do if online[j] and i~=j and (not n or n==names[j]) then b.f:OnEvent("CHAT_MSG_ADDON",p,m,c,names[i]) end end
+           end}},{__index=_G})
+           env._G=env
+           for _,file in ipairs({"Data","Archive","Baseline","Presets"}) do
+           if i==1 and file=="Presets" then
+           S.bisUpdated={["pre-raid"]=true}
+           S.bisLocalVersion="2.10.1"
+           local old=S.bisExtra["balance-druid"]["pre-raid"]
+           local rows={} for k,v in ipairs(old) do rows[k]=v end
+           rows[1]={1,"Test",{{987654,"Helm 5%","Test",0}}}
+           S.bisExtra["balance-druid"]["pre-raid"]=rows
+           end
+           assert(loadfile("RASPUI_BiS/BiS/"..file..".lua","t",env))()
+           end
+           clients[i]={f=f,S=S}
+          end
+          for i=1,3 do client(i) end
+          local function roster() for _,b in ipairs(clients) do b.f:OnEvent("PLAYER_ENTERING_WORLD") end end
+          local function run(n)
+           for step=1,n do clock=clock+.3 for j,b in ipairs(clients) do if online[j] then b.f:OnUpdate(.3) end end end
+          end
+          local function get(i) return clients[i].S.bisExtra["balance-druid"]["pre-raid"][1][3][1][1] end
+          roster()
+          local old=get(2)
+          run(23)
+          assert(dropped and get(2)==old)
+          run(300)
+          assert(get(2)==987654 and get(3)==old)
+          online={false,true,true} roster() run(600)
+          assert(get(3)==987654)
+          local b=clients[3]
+          b.f:OnEvent("CHAT_MSG_ADDON","RUISETS913","H|2.9.9|123|1","GUILD",names[2])
+          assert(b.S.tools.me.bisPresets.Team.v=="2.10.1" and b.S.tools.me.bis.personal.saved.keep)
+          guild="New" roster() assert(get(3)==old)
+          print("PASS dropped packet, retry, offline relay, guild change and Personal isolation")
+          END_SOURCE
+          echo '68a2367bab6b1b52637e052dff11962de423f256978b1e2d6c1db23104033d78  relay91.lua' | sha256sum -c -
+          cat > change91.lua <<'END_SOURCE'
+          local now=1000
+          local roster={{"Raspu Sitoh","Member",4,true},{"Raid Uno","Raid Leader",2,false},{"Raspu Dos","Member",4,true}}
+          local function client(i)
+           local me=roster[i][1]
+           local S={tools={me={},who=me.."-Forever"},enabled=function()return true end,bisLists={ROGUE={{title="Combat"},{title="Sub"}}},bisEnchantInfo=function()return "",0 end}
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local messages={}
+           local env=setmetatable({RASPUIShared=S,GetServerTime=function()return now end,GetTime=function()return now end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return "Guild" end,GetNumGuildMembers=function()return #roster end,GetGuildRosterInfo=function(j)local r=roster[j] return r[1],r[2],r[3],nil,nil,nil,nil,nil,r[4] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)messages[#messages+1]={p,m,c,me,n} end}},{__index=_G})
+           assert(loadfile("RASPUI_BiS/BiS/Guild.lua","t",env))()
+           f:OnEvent("PLAYER_ENTERING_WORLD")
+           return {S=S,env=env,f=f,g=S.bisGuild,db=S.tools.me.bisGuild.Guild,m=messages}
+          end
+          local a=client(1)
+          local plan={}
+          for k=1,20 do plan[k]={id=1234567,enchantID=1234} end
+          assert(a.g.save("ROGUE",1,plan))
+          plan[1].id=7654321
+          assert(a.g.save("ROGUE",1,plan))
+          assert(not a.g.tabs[4] and #a.m==0)
+          roster[2][4]=true
+          a.f:OnEvent("GUILD_ROSTER_UPDATE")
+          local b=client(2)
+          assert(b.g.tabs[4]=="Guild")
+          local function tick(c)now=now+1 c.f:OnUpdate(1)end
+          local function deliver(c,d)
+           local msg=table.remove(c.m,1)
+           if msg[3]=="WHISPER" then assert(msg[5]==(d==a and "Raspu Sitoh" or "Raid Uno")) end
+           d.f:OnEvent("CHAT_MSG_ADDON",table.unpack(msg))
+          end
+          tick(b) deliver(b,a)
+          tick(a) deliver(a,b)
+          assert(not next(b.db.sets))
+          tick(a) deliver(a,b)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:1"].plan[1].id==7654321)
+          deliver(b,a)
+          a.f:OnEvent("CHAT_MSG_ADDON","RUIBIS91","READY|12-34","GUILD","Raspu Dos")
+          tick(a) assert(#a.m==0)
+          assert(a.g.save("ROGUE",2,{}))
+          tick(a) deliver(a,b) deliver(b,a)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:2"])
+          roster[2][2]="Member"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("GUILD_ROSTER_UPDATE") end
+          assert(not b.g.tabs[4])
+          a.g.save("ROGUE",1,plan) tick(a) assert(#a.m==0)
+          for _,rank in ipairs({"GM","Oficial","Officer","Raid Leader"}) do
+           roster[2][2]=rank b.f:OnEvent("GUILD_ROSTER_UPDATE") assert(b.g.tabs[4])
+          end
+          print("PASS reconnect, latest save, multiple specs, private whispers, partial frames, full names, rank checks")
+          local me=a.S.tools.me
+          a.S.bisLists.ROGUE[1].slug="combat"
+          a.S.bisLists.ROGUE[2].slug="sub"
+          local key="personal:ROGUE:combat"
+          me.bis={personal={saved={[key]={{id=333}},["personal:ROGUE:sub"]={{id=444}}},plans={[key]={{id=999}}}}}
+          a.db.sets["Old Officer"]={}
+          local guildName
+          for _,c in ipairs({a,b}) do
+           c.env.GetGuildInfo=function()return guildName end
+           c.f:OnEvent("PLAYER_GUILD_UPDATE")
+          end
+          tick(a) assert(#a.m==0)
+          guildName="Nueva"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("PLAYER_GUILD_UPDATE") end
+          assert(not next(me.bisGuild.Nueva.sets))
+          tick(b) deliver(b,a)
+          for j=1,2 do tick(a) deliver(a,b) deliver(b,a) end
+          local sets=b.S.tools.me.bisGuild.Nueva.sets["Raspu Sitoh"]
+          assert(sets["ROGUE:1"].plan[1].id==333 and sets["ROGUE:2"].plan[1].id==444)
+          assert(me.bis.personal.plans[key][1].id==999)
+          a.g.save("ROGUE",1,{{id=777}})
+          guildName="Guild"
+          a.f:OnEvent("PLAYER_GUILD_UPDATE")
+          assert(a.db.out["ROGUE:1"].plan[1].id==333)
+          tick(a) assert(#a.m==0)
+          print("PASS guild leave, new guild, saved specs, drafts excluded, return, pending reset")
+          END_SOURCE
+          echo '4c4e5bd37a91e819e7b6c270c0ddcae0c88b64bda58bd1dcdbdd5b4afd0623c3  change91.lua' | sha256sum -c -
+          for f in RASPUI_BiS/{,BiS/,Languages/}*.lua; do luac5.1 -p "$f"; done
+          for t in check93 change91 relay91 names93 hostes; do lua5.3 "$t.lua"; done
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.93/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.93' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-bis-2093
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-bis-2093
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.93"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.93" --notes "RASPUI 2.0.93. Guild por rango directo y nombre completo, diagnóstico /rbis guild. Exportar a Personal desde Equipment como borrador. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
