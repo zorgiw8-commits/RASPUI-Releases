@@ -1,0 +1,30 @@
+name: RASPUI Check panel packages
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-check-panels-2098.yml']
+permissions:
+  contents: read
+concurrency: raspui-check-panels-2098
+env:
+  MODULES: RASPUI_Farm RASPUI_Stats RASPUI_Mail RASPUI_Fog
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[]|select(.draft==false and .prerelease==false)|.tag_name' >tags
+          for name in $MODULES; do
+            tag=$(grep "^addon-${name}-v" tags | sort -V |tail -1)
+            echo "Inspect $name $tag"
+            test -n "$tag" || continue
+            gh release download "$tag" -p "$name.zip"
+            unzip -qo "$name.zip"
+            find "$name" -iname '*.lua' -exec sha256sum {} \;
+            grep -rEn 'registerPanel|function (apply|start|pause|estimate|refresh|openPanel|render|scan)\(|openFarm=|function S.openFog|function M.openCompact' --include='*.lua' "$name" || true
+          done
