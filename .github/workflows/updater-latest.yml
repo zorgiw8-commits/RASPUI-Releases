@@ -8,6 +8,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  # Releases created by GITHUB_TOKEN do not trigger release events in other workflows.
+  workflow_run:
+    workflows: ['Updater 1.4.40 arranque seguro del motor']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: write
 concurrency:
@@ -15,9 +20,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sync:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Sincronizar la descarga fija con la última versión estable
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,3 +64,6 @@ jobs:
           else
             gh release create "$alias_tag" dist/RASPUI_Updater_Setup.exe --target "$GITHUB_SHA" --title "RASPUI Updater - descarga permanente" --notes "$notes" --prerelease --latest=false
           fi
+          actual=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$alias_tag" --jq '.assets[] | select(.name=="RASPUI_Updater_Setup.exe") | .digest')
+          test "$actual" = "$digest"
+          echo "PASS fixed installer $tag $digest"
