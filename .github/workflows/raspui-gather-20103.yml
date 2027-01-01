@@ -1,0 +1,267 @@
+name: RASPUI Gather 2.0.103
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-gather-20103.yml']
+permissions:
+  contents: read
+concurrency: raspui-gather-20103
+env:
+  MODULES: RASPUI_Gather
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_Gather-v2.0.101 -p RASPUI_Gather.zip -D base
+          unzip -qo base/RASPUI_Gather.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Test minimap rings
+        run: |
+          set -eu
+          patch -p1 <<'PATCH'
+          --- a/RASPUI_Gather/Pins.lua
+          +++ b/RASPUI_Gather/Pins.lua
+          @@ -137,93 +137,55 @@
+            if N.Herb[c] then return d.plants~=false and herb end
+            return d.ore~=false and mine and N.Ore[c] and (not d.currentOre or (aliases[m] or m)==current)
+           end
+          -local world,mini,edges={},{},{}
+          +-- Representative icon hues by item. Keep separate nodes sharing an icon consistent.
+          +local colors={
+          + [2770]=0xEF8948,[2771]=0xA4C1D2,[2772]=0xC39378,[2775]=0xE2EEFF,
+          + [2776]=0xFFD036,[3858]=0xA998CE,[7911]=0x85DFFF,[10620]=0x46E69E,
+          + [11370]=0x8877AB,[4278]=0xD73B43,[3340]=0x76ADEB,[22203]=0x855BCC,
+          + [22202]=0xAF81E0,[248815]=0x99F537,
+          + [13463]=0x89B4FF,[13464]=0xFFC653,[13465]=0xC3D7EB,[13468]=0xAC68FF,
+          + [8838]=0xFFE24F,[8846]=0xE94536,[13466]=0xB393DC,[13467]=0x86F2FF,
+          + [8836]=0x92ABEF,[8831]=0xCA65F2,[3820]=0x68AD45,[3358]=0xE4E2BE,
+          + [3821]=0xF5B830,[8839]=0x71BF92,[3369]=0x98A568,
+          + [2447]=0xFFF9E6,[765]=0xACE4CC,[2449]=0xCC9453,[785]=0xEC72BD,
+          + [2450]=0xCBA664,[2453]=0x79BACE,[3355]=0xB8B8DD,[3356]=0xFF575A,
+          + [3357]=0xBF8B4F,[3818]=0xA3CD57,[3819]=0x9AC1FF,
+          + [4625]=0xFF6D24,[8845]=0xC5F5FF,[248821]=0x96E241,[248823]=0x4BCBC1,
+          +}
+          +local rings={}
+          +local function register(code,item)
+          + local rgb=colors[item] or 0xFFFFFF
+          + rings[code]={math.floor(rgb/65536)/255,math.floor(rgb/256)%256/255,rgb%256/255}
+          +end
+          +for c,item in pairs(N.Ore) do register(c,c==4201 and 248815 or item) end
+          +for c,item in pairs(N.Herb) do register(c,item) end
+          +local world,mini={},{}
+           local function trim(pool,n)
+          - for i=n+1,pool.used or 0 do pool[i]:Hide();if edges[pool[i]] then edges[pool[i]]:Hide() end end
+          + for i=n+1,pool.used or 0 do pool[i]:Hide() end
+            pool.used=n
+           end
+          -local function draw(pool,parent,n,x,y,size,c,near)
+          - if pool==mini then
+          -  local dot=pool[n]
+          -  if not dot then
+          -   dot=parent:CreateTexture(nil,"ARTWORK",nil,1)
+          -   if dot.SetMouseClickEnabled then dot:SetMouseClickEnabled(false) end
+          -   if dot.SetMouseMotionEnabled then dot:SetMouseMotionEnabled(false) end
+          -   dot:SetColorTexture(1,0,1,.85)
+          -   pool[n]=dot
+          -  end
+          -  local px=1/(parent.GetEffectiveScale and parent:GetEffectiveScale() or 1)
+          -  dot:SetSize(2*px,2*px)
+          -  dot:ClearAllPoints()
+          -  dot:SetPoint("CENTER",parent,"CENTER",x,y)
+          -  dot:Show()
+          -  return
+          - end
+          - if N.Ore[c] then
+          -  local t=pool[n]
+          -  if not t then
+          -   t=parent:CreateTexture(nil,"ARTWORK",nil,1)
+          -   if t.SetMouseClickEnabled then t:SetMouseClickEnabled(false) end
+          -   if t.SetMouseMotionEnabled then t:SetMouseMotionEnabled(false) end
+          -   pool[n]=t
+          -  end
+          -  if edges[t] then edges[t]:Hide() end
+          -  t:ClearAllPoints()
+          -  t:SetPoint("CENTER",parent,"TOPLEFT",x,y)
+          -  t:SetSize(size,size)
+          -  t:SetTexture(icon(c))
+          -  t:SetVertexColor(1,1,1,.80)
+          -  t:Show()
+          -  return
+          - end
+          -
+          +local function draw(pool,parent,n,x,y,size,c)
+          + local small=pool==mini
+            local t=pool[n]
+            if not t then
+             t=parent:CreateTexture(nil,"ARTWORK",nil,1)
+             if t.SetMouseClickEnabled then t:SetMouseClickEnabled(false) end
+             if t.SetMouseMotionEnabled then t:SetMouseMotionEnabled(false) end
+          +  if small then
+          +   t:SetTexture("Interface\\AddOns\\RASPUI_Gather\\Ring.tga")
+          +   t:SetBlendMode("BLEND")
+          +  end
+             pool[n]=t
+            end
+            t:ClearAllPoints()
+          - t:SetPoint("CENTER",parent,pool==mini and "CENTER" or "TOPLEFT",x,y)
+          + t:SetPoint("CENTER",parent,small and "CENTER" or "TOPLEFT",x,y)
+            t:SetSize(size,size)
+          - local orePin=pool==mini and N.Ore[c] and not near
+          - if pool==mini then t:SetBlendMode(orePin and "ADD" or "BLEND") end
+          - local edge=edges[t]
+          - local rich=priority(c)>0
+          - if rich and not near then
+          -  if not edge then
+          -   edge=parent:CreateTexture(nil,"ARTWORK",nil,0)
+          -   edges[t]=edge
+          -   edge:SetPoint("CENTER",t,"CENTER",0,0)
+          -   if edge.SetMouseClickEnabled then edge:SetMouseClickEnabled(false) end
+          -   if edge.SetMouseMotionEnabled then edge:SetMouseMotionEnabled(false) end
+          -  end
+          -  if pool==mini then
+          -   edge:SetSize(size*1.55,size*1.55)
+          -   edge:SetTexture("Interface\\AddOns\\RASPUI_Gather\\Ring.tga")
+          -   edge:SetBlendMode("ADD")
+          -   if c==4201 then edge:SetVertexColor(.56,1,.08,.72) else edge:SetVertexColor(1,.75,.10,.72) end
+          -  else
+          -  edge:SetSize(size*1.25,size*1.25)
+          -  if c==4201 then edge:SetColorTexture(.56,1,.08,1) else edge:SetColorTexture(1,.75,.10,1) end
+          -  end
+          -  edge:Show()
+          - elseif edge then
+          -  edge:Hide()
+          - end
+          - if near then
+          -  t:SetTexture("Interface\\AddOns\\RASPUI_Gather\\Ring.tga")
+          -  if c==4201 then t:SetVertexColor(.56,1,.08,.46)
+          -  elseif rich then t:SetVertexColor(1,.75,.10,.44)
+          -  else t:SetVertexColor(.22,1,.91,.37) end
+          + if small then
+          +  local rgb=rings[c]
+          +  t:SetVertexColor(rgb[1],rgb[2],rgb[3],.95)
+            else
+             t:SetTexture(icon(c))
+          -  if orePin then
+          -   if c==4201 then t:SetVertexColor(.75,1,.48,.42)
+          -   else t:SetVertexColor(1,1,.85,.42) end
+          -  elseif c==4201 then t:SetVertexColor(.75,1,.48,1)
+          -  else t:SetVertexColor(1,1,1,pool==mini and .9 or .92) end
+          +  t:SetVertexColor(1,1,1,N.Ore[c] and .80 or .92)
+            end
+            t:Show()
+           end
+          @@ -275,7 +237,7 @@
+                 if zoomed or not occupied[cell] then n=n+1 end
+                 local slot=zoomed and n or (occupied[cell] and occupied[cell].slot or n)
+                 occupied[cell]={rank=rank,slot=slot}
+          -      draw(world,layer,slot,px,-py,13/scale,p.c,false)
+          +      draw(world,layer,slot,px,-py,13/scale,p.c)
+                end
+               end
+              end
+          @@ -340,7 +302,7 @@
+            local n=0
+            for _,p in ipairs(points(aliases[id] or id)) do
+             if visible(p.c,id) then
+          -   n=n+1;draw(world,layer,n,width*p.x,-height*p.y,13/math.max(.1,scale),p.c,false)
+          +   n=n+1;draw(world,layer,n,width*p.x,-height*p.y,13/math.max(.1,scale),p.c)
+             end
+            end
+            trim(world,n);previous=key
+          @@ -377,10 +339,10 @@
+              local dx,dy=(p.x-x/100)*width,(y/100-p.y)*height
+              local d=dx*dx+dy*dy
+              local near=d<=100^2
+          -   local margin=near and 9 or 6
+          +   local margin=near and 9 or 7
+              if d<radius^2 and d*size^2<(size-margin)^2*radius^2 then
+               n=n+1
+          -    draw(mini,mm,n,(dx*cos+dy*sin)*size/radius,(dy*cos-dx*sin)*size/radius,near and 18 or 10,p.c,near)
+          +    draw(mini,mm,n,(dx*cos+dy*sin)*size/radius,(dy*cos-dx*sin)*size/radius,near and 18 or 14,p.c)
+              end
+             end
+            end
+          PATCH
+          cat > check.lua <<'LUA'
+          local N={GuildHerbs={currentRecords=function()end},visitPosition=function()return 1428,50,50 end}
+          local function run(name) assert(loadfile("RASPUI_Gather/"..name..".lua"))("",N) end
+          run("HerbData");run("Resources")
+          local function noop()end
+          local f={RegisterEvent=noop,SetScript=function(self,k,v) self[k]=v end}
+          function CreateFrame()return f end
+          IsPlayerSpell=function()return true end
+          C_Map={GetBestMapForUnit=function()return 1428 end,GetMapWorldSize=function()return 1000,1000 end}
+          local t={SetTexture=function(self,v)assert(v:find("Ring.tga",1,true)) end,SetSize=function(self,v)self.size=v end,
+           SetPoint=function(self,_,_,anchor,x,y)assert(anchor=="CENTER" and y==0);self.x=x end,
+           SetVertexColor=function(self,r,g,b,a)assert(r+g+b<3 and a>.9);self.rgb=table.concat({r,g,b},",") end,
+           SetBlendMode=noop,ClearAllPoints=noop,Show=function(self) self.visible=true end,Hide=function(self)self.visible=false end}
+          Minimap={IsVisible=function()return true end,GetZoom=function()return 0 end,GetWidth=function()return 200 end,GetHeight=function()return 200 end,CreateTexture=function()return t end}
+          N.Atlas={}
+          run("Pins")
+          f:OnEvent("PLAYER_LOGIN")
+          f:OnUpdate(1)
+          local count=0
+          for _,group in ipairs({N.Herb,N.Ore}) do
+           for c in pairs(group) do
+            N.Atlas[1428]=string.format("51005000%04d",c)
+            N.filtersChanged()
+            assert(t.visible and t.size==18 and t.x>0)
+            local color=t.rgb
+            N.Atlas[1428]=string.format("61005000%04d",c)
+            N.filtersChanged()
+            assert(t.size==14 and color==t.rgb)
+            RaspuGatherDB={hiddenNodes={[c]=true}}
+            N.filtersChanged();assert(not t.visible)
+            RaspuGatherDB=nil
+            count=count+1
+           end
+          end
+          print("tested",count)
+          assert(count==51)
+          LUA
+          lua5.3 check.lua
+          for f in RASPUI_Gather/*.lua; do luac5.1 -p "$f"; done
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.103/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.103' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-gather-20103
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-gather-20103
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.103"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.103" --notes "RASPUI 2.0.103. Gather. Aros huecos en el minimapa con colores por recurso. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
