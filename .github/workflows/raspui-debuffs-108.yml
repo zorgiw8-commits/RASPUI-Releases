@@ -1,0 +1,379 @@
+name: RASPUI_Debuffs 2.0.108
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-108.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Debuffs-v2.0.105 -p RASPUI_Debuffs.zip
+          unzip -q RASPUI_Debuffs.zip
+          rm RASPUI_Debuffs.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Debuffs
+          cat > Debuffs/Consumables.lua <<'LUA'
+          local S=RASPUIShared
+          if not S.enabled("Debuffs") or S.legacy.Debuffs then return end
+          local R=S.Debuffs
+          local title=S.locale=="enUS" and "Consumables" or "Consumibles"
+          local key="RASPUIRaidConsumables"
+          local main,menu,empty
+          local slots={}
+          local function texture(f,layer,r,g,b,a)
+           local t=f:CreateTexture(nil,layer)
+           t:SetAllPoints()
+           t:SetColorTexture(r,g,b,a)
+           return t
+          end
+          local function icon(f,size)
+           local t=f:CreateTexture(nil,"ARTWORK")
+           t:SetSize(size,size) t:SetPoint("CENTER")
+           t:SetTexCoord(.07,.93,.07,.93)
+           texture(f,"HIGHLIGHT",1,.82,.39,.25)
+           return t
+          end
+          local function leave(self)
+           if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+          end
+          local function build()
+           main=CreateFrame("Button",key,UIParent,"SecureHandlerClickTemplate")
+           main:SetSize(36,36) main:SetFrameStrata("HIGH") main:SetClampedToScreen(true)
+           main:SetPoint("CENTER",UIParent,"CENTER",48,math.floor(UIParent:GetHeight()*.25)-42)
+           if S.registerMover then S.registerMover(key,main,"Raid Tools · "..title) end
+           if S.restoreMover then S.restoreMover(key) end
+           texture(main,"BACKGROUND",.06,.06,.06,.96)
+           icon(main,34):SetTexture("Interface\\Icons\\INV_Potion_54")
+           main:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_TOP") GameTooltip:SetText(title) GameTooltip:Show()
+           end)
+           main:SetScript("OnLeave",leave)
+           menu=CreateFrame("Frame",key.."Menu",main,"SecureHandlerBaseTemplate")
+           menu:SetPoint("TOP",main,"BOTTOM",0,-5) menu:SetClampedToScreen(true) menu:Hide()
+           texture(menu,"BACKGROUND",.06,.06,.06,.96)
+           empty=menu:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+           empty:SetPoint("CENTER")
+           empty:SetText(S.locale=="enUS" and "No consumables" or "Sin consumibles")
+           local outside=CreateFrame("Frame")
+           outside:RegisterEvent("GLOBAL_MOUSE_DOWN")
+           outside:SetScript("OnEvent",function(self,event)
+            if event=="PLAYER_REGEN_ENABLED" then
+             self:UnregisterEvent(event)
+             if not InCombatLockdown() then menu:Hide() end
+             return
+            end
+            if not menu:IsShown() or main:IsMouseOver() or menu:IsMouseOver() then return end
+            if InCombatLockdown() then
+             outside:RegisterEvent("PLAYER_REGEN_ENABLED")
+            else
+             outside:UnregisterEvent("PLAYER_REGEN_ENABLED")
+             menu:Hide()
+            end
+           end)
+           menu:HookScript("OnHide",function() outside:UnregisterEvent("PLAYER_REGEN_ENABLED") end)
+           main:RegisterForClicks("LeftButtonUp")
+           main:SetFrameRef("menu",menu)
+           main:SetAttribute("_onclick",[[local m=self:GetFrameRef("menu")
+           if m:IsShown() then m:Hide() else m:Show() end]])
+          end
+          local function createSlot(i)
+           local b=CreateFrame("Button",key..i,menu,"SecureActionButtonTemplate")
+           b:SetSize(24,24) b:RegisterForClicks("LeftButtonUp")
+           b:SetAttribute("useOnKeyDown",false)
+           b:SetAttribute("type1","item")
+           b.art=icon(b,24)
+           b.count=b:CreateFontString(nil,"OVERLAY","NumberFontNormalSmall")
+           b.count:SetPoint("BOTTOMRIGHT",1,0)
+           b:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_BOTTOM")
+            GameTooltip:SetHyperlink("item:"..self.id) GameTooltip:Show()
+           end)
+           b:SetScript("OnLeave",leave)
+           main:WrapScript(b,"OnClick",[[return button, true]],[[self:GetParent():Hide()]])
+           slots[i]=b
+           return b
+          end
+          local function scan()
+           local counts,list={},{}
+           local info=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+           for bag=0,(NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) do
+            for slot=1,C_Container.GetContainerNumSlots(bag) do
+             local v=C_Container.GetContainerItemInfo(bag,slot)
+             if v and v.itemID then
+              local id=v.itemID
+              local _,_,_,_,art,class,sub=info(id)
+              if class==0 then
+               if not counts[id] then
+                list[#list+1]={id=id,art=v.iconFileID or art,sub=sub or 0}
+               end
+               counts[id]=(counts[id] or 0)+(v.stackCount or 1)
+              end
+             end
+            end
+           end
+           table.sort(list,function(a,b) if a.sub==b.sub then return a.id<b.id end return a.sub<b.sub end)
+           return list,counts
+          end
+          local function settings()
+           local id=UnitGUID("player")
+           if not id or not R.db then return end
+           local db=R.db
+           db.consumableProfiles=db.consumableProfiles or {}
+           if not db.consumableProfiles[id] then
+            db.consumableProfiles[id]={enabled=db.consumables~=false,selected={},size=24,gap=3,
+             mode=1,direction=1,hideEmpty=true,quantities=true,locked=true}
+           end
+           return db.consumableProfiles[id]
+          end
+          local function inventory(c)
+           local list,counts=scan()
+           for id,v in pairs(c.selected) do
+            if not counts[id] then list[#list+1]=v end
+           end
+           return list,counts
+          end
+          local edges={{"TOP","BOTTOM",0,-5},{"BOTTOM","TOP",0,5},{"RIGHT","LEFT",-5,0},{"LEFT","RIGHT",5,0}}
+          local driver
+          local function position(c)
+           main:SetMovable(true)
+           main:RegisterForDrag("LeftButton")
+           main:SetScript("OnDragStart",function(self)
+            if not c.locked and not InCombatLockdown() then self:StartMoving() end
+           end)
+           main:SetScript("OnDragStop",function(self)
+            if InCombatLockdown() or c.locked then return end
+            self:StopMovingOrSizing()
+            c.x=self:GetLeft() c.y=self:GetBottom()
+           end)
+           if c.x and c.y then
+            main:ClearAllPoints() main:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",c.x,c.y)
+           end
+          end
+          function R.refreshConsumables()
+           local c=settings()
+           if not c or InCombatLockdown() then return end
+           if not main then build() position(c) end
+           local rule=(c.mounted and "[mounted] hide; " or "")..({"show","[combat] hide; show","[combat] show; hide"})[c.mode]
+           if not c.enabled then rule="hide" menu:Hide() end
+           if driver~=rule then
+            if driver then UnregisterStateDriver(main,"visibility") end
+            RegisterStateDriver(main,"visibility",rule) driver=rule
+           end
+           if not c.enabled then return end
+           local all,counts=inventory(c)
+           local list={}
+           for _,v in ipairs(all) do
+            if c.selected[v.id] and (counts[v.id] or not c.hideEmpty) then list[#list+1]=v end
+           end
+           local edge=edges[c.direction]
+           menu:ClearAllPoints() menu:SetPoint(edge[1],main,edge[2],edge[3],edge[4])
+           local pitch=c.size+c.gap
+           local cols=math.max(1,math.min(8,#list))
+           menu:SetSize(#list==0 and 150 or 8+pitch*cols-c.gap,#list==0 and 34 or 8+pitch*math.ceil(#list/cols)-c.gap)
+           empty:SetShown(#list==0)
+           for i,v in ipairs(list) do
+            local b=slots[i] or createSlot(i)
+            b:SetSize(c.size,c.size) b.art:SetSize(c.size,c.size)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT",menu,"TOPLEFT",4+pitch*((i-1)%cols),-4-pitch*math.floor((i-1)/cols))
+            b.id=v.id b.art:SetTexture(v.art or 134400) b.art:SetDesaturated(not counts[v.id])
+            b.count:SetText(c.quantities and (counts[v.id] or 0) or "")
+            b:SetAttribute("item1","item:"..v.id) b:Show()
+           end
+           for i=#list+1,#slots do
+            local b=slots[i] b:Hide() b.id=nil b:SetAttribute("item1",nil)
+           end
+          end
+          local offset,draft=0,""
+          local function spellInfo(id)
+           if not id or id<1 or id>2147483647 then return end
+           if C_Spell and C_Spell.GetSpellInfo then
+            local info=C_Spell.GetSpellInfo(id)
+            if info then return info.name,info.iconID end
+           elseif GetSpellInfo then
+            local name,_,art=GetSpellInfo(id)
+            return name,art
+           end
+          end
+          function R.consumableOptions(ui,tr)
+           local c=settings()
+           if not c then return end
+           local layer=ui.mount("raidConsumables")
+           layer.controls=layer.controls or {}
+           local function apply()
+            R.refreshConsumables()
+            ui.refresh()
+           end
+           local function label(x,y,w,s,color) ui.label(x,y,w,26,s,15,color or "f6f7fa") end
+           local function switch(i,x,y,get,change)
+            local b=layer.controls[i]
+            if not b then
+             b=R.switch(layer,x,y+5,function() return b and b.read and b.read() end,function() b.change() end)
+             layer.controls[i]=b
+            end
+            b.read=get b.change=change b:Show() b:draw()
+           end
+           for _,b in pairs(layer.controls) do b:Hide() if b.art then b.art:Hide() end end
+           local function flag(y,k,s)
+            label(244,y,225,s)
+            switch(k,475,y,function() return c[k] end,function() c[k]=not c[k] apply() end)
+           end
+           local function choice(y,k,s,values)
+            label(244,y,138,s)
+            ui.btn(384,y,190,values[c[k]],function() c[k]=c[k]%#values+1 apply() end)
+           end
+           flag(140,"enabled",tr("Mostrar botón","Show button"))
+           choice(180,"mode",tr("Visibilidad","Visibility"),{tr("Siempre","Always"),tr("Fuera de combate","Out of combat"),tr("En combate","In combat")})
+           flag(220,"mounted",tr("Ocultar al montar","Hide while mounted"))
+           flag(260,"hideEmpty",tr("Ocultar agotados","Hide depleted"))
+           flag(300,"quantities",tr("Mostrar cantidades","Show quantities"))
+           flag(340,"locked",tr("Bloquear posición","Lock position"))
+           choice(380,"direction",tr("Apertura","Open"),{tr("Abajo","Down"),tr("Arriba","Up"),tr("Izquierda","Left"),tr("Derecha","Right")})
+           local function step(y,k,s,lo,hi)
+            label(244,y,190,s)
+            local function set(n) c[k]=math.max(lo,math.min(hi,math.floor(n))) R.refreshConsumables() end
+            if S.numberStep then
+             local e=ui.field("consumables."..k,250,y-119,42,tostring(c[k]))
+             S.numberStep(ui.btn,e,440,y,function() return c[k] end,set,lo,hi)
+            else
+             ui.btn(440,y,30,"−",function() set(c[k]-1) ui.refresh() end)
+             label(482,y,40,tostring(c[k]))
+             ui.btn(520,y,30,"+",function() set(c[k]+1) ui.refresh() end)
+            end
+           end
+           step(425,"size",tr("Tamaño de icono","Icon size"),16,52)
+           step(465,"gap",tr("Separación","Spacing"),0,20)
+           if not c.locked then label(244,510,345,tr("Arrastra el botón para moverlo.","Drag the button to move it."),"54e4d3") end
+           if InCombatLockdown() then label(244,550,350,tr("Los cambios se aplicarán al salir de combate.","Changes apply after combat."),"ffd181") end
+           local all,counts=inventory(c)
+           local limit=math.max(0,#all-9)
+           local function scroll(n)
+            n=math.max(0,math.min(limit,math.floor(n+.5)))
+            if offset~=n then offset=n ui.refresh() end
+           end
+           local function wheel(_,d) scroll(offset-d) end
+           offset=math.min(offset,limit)
+           if not layer.rail then
+            local area=CreateFrame("Frame",nil,layer)
+            layer.area=area
+            area:SetPoint("TOPLEFT",605,-225) area:SetSize(445,342)
+            area:EnableMouseWheel(true)
+            local rail=CreateFrame("Slider",nil,layer)
+            layer.rail=rail
+            rail:SetPoint("TOPLEFT",1050,-225) rail:SetSize(12,338)
+            rail:SetOrientation("VERTICAL") rail:SetValueStep(1) rail:SetObeyStepOnDrag(true)
+            rail:EnableMouseWheel(true) rail:EnableMouse(true)
+            texture(rail,"BACKGROUND",.18,.21,.23,1)
+            local t=rail:CreateTexture(nil,"ARTWORK")
+            t:SetSize(6,34) t:SetColorTexture(.33,.89,.83,1) rail:SetThumbTexture(t)
+            layer.preview=layer:CreateTexture(nil,"ARTWORK")
+            layer.preview:SetPoint("TOPLEFT",605,-181) layer.preview:SetSize(26,26)
+            layer.note=layer:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+            layer.note:SetPoint("TOPLEFT",640,-181) layer.note:SetSize(418,30)
+            layer.note:SetJustifyH("LEFT")
+           end
+           local rail=layer.rail
+           rail:SetScript("OnValueChanged",nil)
+           rail:SetMinMaxValues(0,math.max(1,limit)) rail:SetValue(offset) rail:SetShown(limit>0)
+           rail:SetScript("OnValueChanged",function(_,v) scroll(v) end)
+           rail:SetScript("OnMouseWheel",wheel) layer.area:SetScript("OnMouseWheel",wheel)
+           label(605,140,100,"Spell ID","ffd181")
+           local e=ui.field("consumables.spell",484,21,155,draft)
+           local function preview()
+            draft=e:GetText():match("^%s*(%d+)%s*$") or ""
+            local id=tonumber(draft)
+            local name,art=spellInfo(id)
+            layer.preview:SetTexture(art or 134400) layer.preview:SetShown(name~=nil)
+            if not name then
+             layer.note:SetText(e:GetText()=="" and tr("Elige consumibles o introduce un Spell ID","Choose items or enter a Spell ID") or tr("Hechizo desconocido","Unknown spell"))
+             return
+            end
+            local get=C_Item and C_Item.GetItemSpell or GetItemSpell
+            local match,index
+            for i,v in ipairs(all) do
+             if get and counts[v.id] then
+              local _,sid=get(v.id)
+              if sid==id then
+               if match then
+                layer.note:SetText(name..tr(" · Varios objetos, elige en la lista"," · Multiple items, choose below"))
+                return
+               end
+               match,index=v,i
+              end
+             end
+            end
+            layer.note:SetText(name..(match and (c.selected[match.id] and tr(" · Activado"," · Enabled") or "") or tr(" · Sin objeto asociado en bolsas"," · No matching bag item")))
+            return match,index
+           end
+           local function add()
+            local v,i=preview()
+            if not v then return end
+            c.selected[v.id]=v offset=math.min(limit,i-1)
+            e:ClearFocus() apply()
+           end
+           e:SetScript("OnTextChanged",preview)
+           e:SetScript("OnEnterPressed",add)
+           ui.btn(880,140,165,tr("Añadir","Add"),add)
+           preview()
+           if #all==0 then label(605,230,440,tr("No hay consumibles en las bolsas.","No consumables in your bags.")) end
+           for i=1,9 do
+            local v=all[offset+i]
+            if not v then break end
+            local y=190+i*38
+            local id=v.id
+            switch(i,1015,y,function() return c.selected[id] end,function()
+             if c.selected[id] then c.selected[id]=nil else c.selected[id]=v end
+             apply()
+            end)
+            local b=layer.controls[i]
+            b:EnableMouseWheel(true) b:SetScript("OnMouseWheel",wheel)
+            if not b.art then
+             b.art=layer:CreateTexture(nil,"ARTWORK") b.art:SetSize(26,26)
+             b.art:SetPoint("TOPLEFT",layer,"TOPLEFT",605,-y)
+            end
+            b.art:SetTexture(v.art or 134400) b.art:Show()
+            local name=(C_Item and C_Item.GetItemInfo or GetItemInfo)(id)
+            label(640,y,304,name or ("ID "..id))
+            label(952,y,60,tostring(counts[id] or 0),"54e4d3")
+           end
+          end
+          local events=CreateFrame("Frame")
+          for _,e in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","BAG_UPDATE_DELAYED","PLAYER_REGEN_ENABLED"}) do events:RegisterEvent(e) end
+          events:SetScript("OnEvent",function()
+           local c=settings()
+           if not c then return end
+           if InCombatLockdown() then
+            local _,counts=scan()
+            for _,b in ipairs(slots) do
+             if b.id then b.count:SetText(c.quantities and (counts[b.id] or 0) or "") b.art:SetDesaturated(not counts[b.id]) end
+            end
+           else R.refreshConsumables() end
+           if S.debuffTab==(S.compactRaid and 7 or 8) then R.refreshOptions() end
+          end)
+          LUA
+          echo 'ee193dda4ea916e6cdb8d13a8a8614eb1156899f287322ac3952165a5534e381  Debuffs/Consumables.lua' | sha256sum -c -
+          sed -i 's/^## Version:.*/## Version: 2.0.108/' RASPUI_Debuffs.toc
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          zip -qr RASPUI_Debuffs.zip RASPUI_Debuffs
+          unzip -tq RASPUI_Debuffs.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Debuffs-v2.0.108
+          gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.108' --notes 'Consumibles: desplazamiento, vista previa por Spell ID y cierre al pulsar fuera.'
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
