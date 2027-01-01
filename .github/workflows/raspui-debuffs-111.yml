@@ -1,0 +1,306 @@
+name: RASPUI_Debuffs 2.0.111
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-111.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Debuffs-v2.0.110 -p RASPUI_Debuffs.zip
+          unzip -q RASPUI_Debuffs.zip
+          rm RASPUI_Debuffs.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Debuffs
+          sha256sum -c <<'BASE'
+          154496eb7d2fa3814c2a7e63d34b800e8f1fd793f6a1d8a6e076b5b2e48869ce  Debuffs/Quest.lua
+          d50179f494b0ba03945d6053d175f93565a86bf15d92b3fdd71ba2a9346aa034  RASPUI_Debuffs.toc
+          BASE
+          cat >Debuffs/Quest.lua <<'QUEST111'
+          local S=RASPUIShared
+          if not S.enabled("Debuffs") or S.legacy.Debuffs then return end
+          local R=S.Debuffs
+          local defaults={enabled=true,count=true,side=1,size=18,x=0,y=0,gap=3,font=15,face=1,outline=true,alpha=100}
+          local function config()
+           local c=R.db.quest or {}
+           R.db.quest=c
+           for k,v in pairs(defaults) do if c[k]==nil then c[k]=v end end
+           c.rgb=c.rgb or {1,1,1}
+           return c
+          end
+          local objectives, dirty = {}, true
+          local function clean(s)
+              return ((s or ""):lower():gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%d+%s*/%s*%d+",""):gsub("[%s:%.]+"," "):gsub("^ ",""):gsub(" $",""))
+          end
+          local function killText(t)
+           return t:match("%f[%a]slain%f[%A]") or t:match("%f[%a]killed%f[%A]") or t:match("%f[%a]defeated%f[%A]")
+          end
+          local function subject(t)
+           return (clean(t):gsub("^kill ",""):gsub("^slay ",""):gsub("^defeat ",""):gsub(" slain$",""):gsub(" killed$",""):gsub(" defeated$",""))
+          end
+          local function add(title,text,kind,done,a,b)
+           if not text or done==true or done==1 then return end
+           local key=clean(text)
+           if kind~="monster" and kind~="kill" and (kind=="item" or not killText(key)) then return end
+           local x,y=text:match("(%d+)%s*/%s*(%d+)")
+           a,b=tonumber(x) or tonumber(a),tonumber(y) or tonumber(b)
+           if a and b and b>a then
+            objectives[#objectives+1]={title=clean(title),name=subject(text),left=b-a,total=b}
+           end
+          end
+          local function scan()
+           objectives={}
+           local log=C_QuestLog or {}
+           local count=log.GetNumQuestLogEntries or GetNumQuestLogEntries
+           if not count then return end
+           for i=1,(count() or 0) do
+            local q=log.GetInfo and log.GetInfo(i)
+            local title,header,id
+            if q then title,header,id=q.title,q.isHeader,q.questID end
+            if not title and GetQuestLogTitle then
+             local t,_,_,h,_,_,_,qid=GetQuestLogTitle(i)
+             title,header,id=t,h,qid
+            end
+            if title and not header then
+             local list=tonumber(id) and tonumber(id)>0 and log.GetQuestObjectives and log.GetQuestObjectives(id)
+             local before=#objectives
+             if list then
+              for _,o in ipairs(list) do add(title,o.text,o.type,o.finished,o.numFulfilled,o.numRequired) end
+             end
+             if before==#objectives and GetNumQuestLeaderBoards and GetQuestLogLeaderBoard then
+              for k=1,(GetNumQuestLeaderBoards(i) or 0) do
+               local text,kind,done=GetQuestLogLeaderBoard(k,i)
+               add(title,text,kind,done)
+              end
+             end
+            end
+           end
+          end
+          local function remaining(f,u)
+           if not u or not UnitExists(u) or UnitIsPlayer(u) or UnitIsDeadOrGhost(u) or not UnitCanAttack("player",u) then return end
+           local name=clean(UnitName(u))
+           if name=="" then return end
+           local best
+           for _,o in ipairs(objectives) do
+            if o.name==name then best=math.max(best or 0,o.left) end
+           end
+           -- Plater associates each tooltip with a specific unit, even for collective objectives.
+           for _,q in ipairs(f.QuestInfo or {}) do
+            if q.yourQuest and not q.finished and f.namePlateIsQuestObjective~=false then
+             local title,key=clean(q.questName),subject(q.questText)
+             local a,b=tonumber(q.amount),tonumber(q.total)
+             local matched=false
+             for _,o in ipairs(objectives) do
+              if title==o.title and key~="" and key==o.name then
+               matched=true
+               best=math.max(best or 0,o.left)
+              end
+             end
+             if not matched and a and b and b>a and killText(clean(q.questText)) then
+              best=math.max(best or 0,b-a)
+             end
+            end
+           end
+           return best
+          end
+          local function display(parent,c,n,host)
+           local b=parent.RaspuiQuestBadge
+           if not n then if b then b:Hide() end return end
+           if not b then
+            b=CreateFrame("Frame",nil,host or parent)
+            parent.RaspuiQuestBadge=b
+            b.icon=b:CreateTexture(nil,"OVERLAY")
+            b.icon:SetAllPoints()
+            b.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_8")
+            b.label=b:CreateFontString(nil,"OVERLAY","GameFontNormal")
+           end
+           b:ClearAllPoints()
+           b:SetSize(c.size,c.size)
+           b:SetAlpha(c.alpha/100)
+           local right=c.side==2
+           local a=right and "LEFT" or "RIGHT"
+           local z=right and "RIGHT" or "LEFT"
+           b:SetPoint(a,parent,z,c.x+(right and 5 or -5),c.y)
+           local t=b.label
+           t:ClearAllPoints()
+           t:SetPoint(a,b,z,right and c.gap or -c.gap,0)
+           R.setGlobalFont(t,c.font,c.outline and 2 or 1,R.fontList()[c.face][1])
+           t:SetTextColor(c.rgb[1],c.rgb[2],c.rgb[3])
+           t:SetText(tostring(n))
+           t:SetShown(c.count)
+           b:Show()
+          end
+          local function legacy()
+           local fn=(C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+           return fn and fn("RaspuQuestSkull")
+          end
+          local driver=CreateFrame("Frame")
+          driver:RegisterEvent("QUEST_LOG_UPDATE")
+          driver:RegisterEvent("PLAYER_ENTERING_WORLD")
+          driver:SetScript("OnEvent",function() dirty=true end)
+          if SlashCmdList then
+           SLASH_RASPUIQUEST1="/rquest"
+           SlashCmdList.RASPUIQUEST=function()
+            scan()
+            local p=C_NamePlate and C_NamePlate.GetNamePlateForUnit("target")
+            local f=p and p.unitFrame
+            print("RASPUI Quest", UnitName("target") or "-", "Plater",f and "OK" or "-", "Log",#objectives,"QuestInfo",f and #(f.QuestInfo or {}) or 0,"Left",f and remaining(f,"target") or "-")
+            if f then
+             for _,q in ipairs(f.QuestInfo or {}) do print(q.questName or "-",q.questText or "-",tostring(q.yourQuest),q.amount or "-",q.total or "-") end
+            end
+           end
+          end
+          local elapsed,active=0,false
+          local function refresh()
+           if not R.db or not Plater or not C_NamePlate or legacy() then return end
+           local c=config()
+           if not active and not c.enabled then return end
+           if dirty and c.enabled then dirty=false scan() end
+           active=c.enabled
+           for _,p in pairs(C_NamePlate.GetNamePlates()) do
+            local f=p.unitFrame
+            if f and f.healthBar then
+             local n=c.enabled and remaining(f,f.namePlateUnitToken or p.namePlateUnitToken or f.unit)
+             display(f.healthBar,c,n,f)
+            end
+           end
+          end
+          driver:SetScript("OnUpdate",function(_,dt)
+           elapsed=elapsed+dt
+           if elapsed>=.25 then elapsed=0 refresh() end
+          end)
+          function R.questOptions(ui,tr)
+           local c=config()
+           local layer=ui.mount("raidQuest")
+           if not layer.sample then
+            local bar=CreateFrame("Frame",nil,layer)
+            layer.sample=bar
+            bar:SetSize(156,17)
+            bar:SetPoint("TOPLEFT",layer,"TOPLEFT",570,-455)
+            local bg=bar:CreateTexture(nil,"BACKGROUND")
+            bg:SetAllPoints() bg:SetColorTexture(.08,.55,.49,1)
+            local name=bar:CreateFontString(nil,"OVERLAY","GameFontNormal")
+            name:SetPoint("BOTTOM",bar,"TOP",0,3) name:SetText("Frostwolf")
+            name:SetTextColor(1,1,1)
+            layer.controls={}
+           end
+           local function apply() display(layer.sample,c,3) refresh() end
+           local function label(x,y,s,color) ui.label(x,y,190,26,s,15,color or "f6f7fa") end
+           local function flag(x,y,k,s)
+            label(x,y,s)
+            local b=layer.controls[k]
+            if not b then
+             b=R.switch(layer,x+196,y+5,function() return config()[k] end,function()
+              local d=config() d[k]=not d[k] ui.refresh()
+             end)
+             layer.controls[k]=b
+            end
+            b:Show() b:draw()
+           end
+           local function step(x,y,k,s,lo,hi)
+            label(x,y,s)
+            local function set(n) c[k]=math.max(lo,math.min(hi,math.floor(n))) apply() end
+            if S.numberStep then
+             local e=ui.field("quest."..k,x+6,y-119,42,tostring(c[k]))
+             S.numberStep(ui.btn,e,x+196,y,function() return c[k] end,set,lo,hi)
+            else
+             ui.btn(x+196,y,30,"−",function() set(c[k]-1) ui.refresh() end)
+             ui.label(x+227,y,48,26,tostring(c[k]),15,"ffffff","CENTER")
+             ui.btn(x+276,y,30,"+",function() set(c[k]+1) ui.refresh() end)
+            end
+           end
+           local function dropdown(x,y,s,items,i,choose)
+            label(x,y,s)
+            local anchor
+            anchor=ui.btn(x+196,y,144,items[i].."  |cff54e4d3v|r",function()
+             local m=layer.menu or CreateFrame("Frame",nil,layer)
+             layer.menu=m
+             if m.anchor==anchor and m:IsShown() then m:Hide() return end
+             m.anchor=anchor m:ClearAllPoints() m:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT")
+             m:SetFrameStrata("DIALOG") m:SetFrameLevel(anchor:GetFrameLevel()+20)
+             m:SetSize(144,26*#items)
+             m.rows=m.rows or {}
+             for _,row in ipairs(m.rows) do row:Hide() end
+             for j,v in ipairs(items) do
+              local idx=j
+              local row=m.rows[j] or CreateFrame("Button",nil,m)
+              m.rows[j]=row
+              if not row.bg then
+               row.bg=row:CreateTexture(nil,"BACKGROUND") row.bg:SetAllPoints()
+               row:SetNormalFontObject(GameFontHighlight) row:SetHighlightFontObject(GameFontNormal)
+               row:SetSize(144,26) row:SetPoint("TOPLEFT",0,-26*(j-1))
+              end
+              row.bg:SetColorTexture(.04,.1,.13,1)
+              row:SetText(v) row:SetScript("OnClick",function() m:Hide() choose(idx) end) row:Show()
+             end
+             m:Show()
+            end)
+           end
+           if layer.menu then layer.menu:Hide() end
+           local function pick()
+            local p=ColorPickerFrame
+            local prev=c.rgb
+            local function change() c.rgb={p:GetColorRGB()} apply() end
+            local function cancel() c.rgb=prev apply() end
+            p:Hide()
+            if p.SetupColorPickerAndShow then
+             p:SetupColorPickerAndShow({r=prev[1],g=prev[2],b=prev[3],swatchFunc=change,cancelFunc=cancel,hasOpacity=false})
+            else
+             p.hasOpacity=false p.func=change p.cancelFunc=cancel p:SetColorRGB(prev[1],prev[2],prev[3]) p:Show()
+            end
+           end
+           local x,z=244,650
+           label(x,140,tr("Calavera","Skull"),"ffd181")
+           label(z,140,tr("Bajas pendientes","Kills remaining"),"ffd181")
+           flag(x,178,"enabled",tr("Mostrar en Plater","Show on Plater"))
+           flag(z,178,"count",tr("Mostrar contador","Show counter"))
+           dropdown(x,216,tr("Posición","Position"),{tr("Izquierda","Left"),tr("Derecha","Right")},c.side,function(i) c.side=i ui.refresh() end)
+           local faces={}
+           for i,v in ipairs(R.fontList()) do faces[i]=v[1] end
+           dropdown(z,216,tr("Fuente","Font"),faces,c.face,function(i) c.face=i ui.refresh() end)
+           step(x,254,"size",tr("Tamaño del icono","Icon size"),10,40)
+           step(z,254,"font",tr("Tamaño del texto","Text size"),9,30)
+           step(x,292,"x",tr("Horizontal","Horizontal"),-75,75)
+           step(z,292,"gap",tr("Separación","Spacing"),0,20)
+           step(x,330,"y",tr("Vertical","Vertical"),-36,36)
+           flag(z,330,"outline",tr("Contorno","Outline"))
+           step(x,368,"alpha",tr("Opacidad (%)","Opacity (%)"),20,100)
+           dropdown(z,368,"Color",{"RGB",tr("Blanco","White"),tr("Dorado","Gold"),tr("Turquesa","Turquoise")},1,function(i)
+            if i==1 then pick() else c.rgb=({{1,1,1},{1,.82,.39},{.33,.89,.83}})[i-1] ui.refresh() end
+           end)
+           label(x,448,tr("Vista previa","Preview"),"54e4d3")
+           ui.btn(846,448,144,tr("Restablecer","Reset"),function() R.db.quest=nil ui.refresh() end)
+           local msg=legacy() and tr("Desactiva RaspuQuestSkull y recarga para usar Quest.","Disable RaspuQuestSkull and reload to use Quest.") or not Plater and tr("Activa Plater para ver las calaveras.","Enable Plater to see quest skulls.") or tr("Solo objetivos de bajas. Si coinciden varias misiones, se muestra la cifra mayor.","Kill objectives only. Overlapping quests show the highest remaining count.")
+           ui.label(x,555,810,28,msg,14,"f6f7fa")
+           apply()
+          end
+          QUEST111
+          sed -i 's/2.0.110/2.0.111/' RASPUI_Debuffs.toc
+          sha256sum -c <<'CHECK'
+          0828e0b6a0e717aa612f5f8aa75b2b3b7fb20b86c301bf1afc4ab415d9ae5baf  Debuffs/Quest.lua
+          de3178ddf66ec8f05bedd14b0a2cd9d9c92946df5a28355e787d33f1f2996724  RASPUI_Debuffs.toc
+          CHECK
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          zip -qr RASPUI_Debuffs.zip RASPUI_Debuffs
+          unzip -tq RASPUI_Debuffs.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Debuffs-v2.0.111
+          gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.111' --notes 'Quest · Detección ampliada de bajas pendientes y objetivos compartidos. Diagnóstico con /rquest.'
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
