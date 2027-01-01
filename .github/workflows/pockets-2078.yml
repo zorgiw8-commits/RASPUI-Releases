@@ -1,0 +1,1476 @@
+name: RASPUI Robar - Venenos 2.0.78
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pockets-2078.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.20 -p RASPUI_Pockets.zip -D base
+          unzip -qo base/RASPUI_Pockets.zip
+          cat > sources <<'HASH'
+          386d5c4454fe17554619b4e7ddd8b1b820b905ba48521a5644e82dcd13840c88  RASPUI_Pockets/BRD.lua
+          bc67626ae4dab9036b21801bf62b54dba5a8408c597ed5caadeecf330170fef1  RASPUI_Pockets/Main.lua
+          HASH
+          sha256sum -c sources
+          grep -E 'options|registerPanel|pockets|P.cfg' RASPUI_Pockets/BRD.lua || true
+          sed -i 's/^## Version:.*/## Version: 2.0.78/' RASPUI_Pockets/RASPUI_Pockets.toc
+          echo >> RASPUI_Pockets/RASPUI_Pockets.toc
+          echo Locks.lua >> RASPUI_Pockets/RASPUI_Pockets.toc
+          cat > Locks.lua <<'CODE'
+          -- RASPUI Pockets. Rogue bag workflow inspired by EasyLockpick 1.4.3 (Stumper_Gaming).
+          local S=RASPUIShared
+          local T=S.tools
+          local P=T.pockets
+          if not P or not S.registerPanel then return end
+          local schema=S.optionsPages.Pockets
+          if not schema then return end
+          local function tr(es,en) return S.locale=="enUS" and en or es end
+          local boxes={}
+          for _,id in ipairs({4632,4633,4634,4636,4637,4638,5758,5759,5760,6354,6355,13875,13918,16882,16883,16884,16885}) do boxes[id]=true end
+          local cfg,b,queued,tip
+          local summary=""
+          local function inspect(bag,slot)
+           local locked,blocked,loaded=false,false,false
+           local function line(i,v,c)
+            if not T.safe(v) or not v or v=="" then return end
+            if i==1 then return end
+            loaded=true
+            v=v:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):match("^%s*(.-)%s*$"):lower()
+            if v==(LOCKED or "Locked"):lower() or v=="locked" or v=="cerrado" or v=="cerrada" or v=="bloqueado" or v=="bloqueada" or v:match("^locked %(") then locked=true end
+            if v:find("%d") and c and c.r and c.r>.8 and c.g<.35 and c.b<.35 then blocked=true end
+           end
+           if bag==nil and C_TooltipInfo and C_TooltipInfo.GetTradeTargetItem then
+            local info=C_TooltipInfo.GetTradeTargetItem(slot)
+            for i,l in ipairs(info and info.lines or {}) do line(i,l.leftText,l.leftColor) end
+           elseif bag~=nil and C_TooltipInfo and C_TooltipInfo.GetBagItem then
+            local info=C_TooltipInfo.GetBagItem(bag,slot)
+            if info and info.lines then
+             for i,l in ipairs(info.lines) do line(i,l.leftText,l.leftColor) end
+            end
+           else
+            if not tip then tip=CreateFrame("GameTooltip","RASPUIBoxScan",UIParent,"GameTooltipTemplate") end
+            tip:SetOwner(UIParent,"ANCHOR_NONE") tip:ClearLines() if bag==nil then tip:SetTradeTargetItem(slot) else tip:SetBagItem(bag,slot) end
+            for i=1,tip:NumLines() do
+             local l=_G["RASPUIBoxScanTextLeft"..i]
+             if l then local r,g,blue=l:GetTextColor() line(i,l:GetText(),{r=r,g=g,b=blue}) end
+            end
+            tip:Hide()
+           end
+           return loaded,locked,blocked
+          end
+          local function scan()
+           local pick,open,n,m,h=nil,nil,0,0,0
+           for bag=0,NUM_BAG_SLOTS or 4 do
+            for slot=1,C_Container.GetContainerNumSlots(bag) do
+             local id=C_Container.GetContainerItemID(bag,slot)
+             if T.safe(id) and boxes[id] then
+              local item=C_Container.GetContainerItemInfo(bag,slot)
+              if item and T.safe(item.isLocked) and not item.isLocked and T.safe(item.hyperlink) and item.hyperlink then
+               local ok,loaded,locked,blocked=pcall(inspect,bag,slot)
+               local ref={bag=bag,slot=slot,id=id,link=item.hyperlink,icon=item.iconFileID}
+               if ok and loaded then
+                if blocked then h=h+1
+                elseif locked then n=n+1 pick=pick or ref
+                else m=m+1 open=open or ref end
+               end
+              end
+             end
+            end
+           end
+           summary=tr("Cerradas","Locked").."  "..n.."     ·     "..tr("Listas","Ready").."  "..m.."     ·     "..tr("Falta habilidad","Skill too low").."  "..h
+           return pick or (cfg.open and open),pick~=nil,n,m
+          end
+          local function validSize(v)
+           local n=tonumber(v)
+           if n and n>=16 and n<=96 and n%1==0 then return n end
+          end
+          local function position()
+           b:ClearAllPoints()
+           b:SetPoint("CENTER",UIParent,"CENTER",cfg.x or 185,cfg.y or -135)
+          end
+          local trade,active
+          local function updateTrade()
+           if not trade or InCombatLockdown() then return end
+           trade:Hide()
+           trade:SetAttribute("type2",nil)
+           if not active or not cfg.enabled or not TradeFrame or not TradeFrame:IsVisible() then return end
+           local icon=TradeRecipientItem7ItemButton or (TradeRecipientItem7 and TradeRecipientItem7.ItemButton) or TradeRecipientItem7IconTexture
+           if not icon or not icon:IsVisible() or not GetTradeTargetItemLink or not ClickTargetTradeButton then return end
+           local link=GetTradeTargetItemLink(7)
+           if not T.safe(link) or not link or not boxes[tonumber(link:match("item:(%d+)"))] then return end
+           local ok,loaded,locked,blocked=pcall(inspect,nil,7)
+           if not ok or not loaded or not locked or blocked then return end
+           local spell=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(1804) or (GetSpellInfo and GetSpellInfo(1804))
+           if not spell or (IsPlayerSpell and not IsPlayerSpell(1804) and not (IsSpellKnown and IsSpellKnown(1804))) then return end
+           trade:ClearAllPoints()
+           trade:SetAllPoints(icon)
+           trade:SetAttribute("macrotext2","/cast "..spell.."\n/run ClickTargetTradeButton(7)")
+           trade:SetAttribute("type2","macro")
+           trade:Show()
+          end
+          local function setupTrade(parent)
+           trade=CreateFrame("Button","RASPUITradePick",parent,"SecureActionButtonTemplate")
+           trade:Hide()
+           trade:SetFrameStrata("DIALOG")
+           trade:SetFrameLevel(150)
+           trade:RegisterForClicks("RightButtonDown","RightButtonUp")
+           if trade.SetPassThroughButtons then trade:SetPassThroughButtons("LeftButton") end
+           trade:SetScript("OnEnter",function(self)
+            if GameTooltip and GameTooltip.SetTradeTargetItem then
+             GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+             GameTooltip:SetTradeTargetItem(7)
+             GameTooltip:AddLine(tr("Clic derecho para forzar","Right-click to pick lock"),0.3,1,0.9)
+             GameTooltip:Show()
+            end
+           end)
+           trade:SetScript("OnLeave",function() if GameTooltip and GameTooltip:IsOwned(trade) then GameTooltip:Hide() end end)
+           local function changed()
+            updateTrade()
+            if active then C_Timer.After(.2,updateTrade) end
+           end
+           T.on("TRADE_SHOW",function() active=true changed() end)
+           T.on("TRADE_TARGET_ITEM_CHANGED",changed)
+           T.on("TRADE_CLOSED",function() active=false updateTrade() end)
+           T.on("PLAYER_REGEN_ENABLED",updateTrade)
+           trade:SetScript("PostClick",changed)
+          end
+          local function refresh()
+           if not b or InCombatLockdown() then return end
+           b:Hide()
+           for _,k in ipairs({"type","spell","target-bag","target-slot","item","bag","slot"}) do b:SetAttribute(k,nil) end
+           if not cfg.enabled then summary=tr("Ganzúas desactivadas","Lockpicking disabled") return end
+           local a,pick=scan()
+           if not a then return end
+           if pick then
+            local spell=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(1804) or (GetSpellInfo and GetSpellInfo(1804))
+            if not spell or (IsPlayerSpell and not IsPlayerSpell(1804) and not (IsSpellKnown and IsSpellKnown(1804))) then
+             summary=tr("Aprende Forzar cerradura","Learn Pick Lock") return
+            end
+            b:SetAttribute("spell",spell)
+            b:SetAttribute("target-bag",a.bag) b:SetAttribute("target-slot",a.slot)
+            b:SetAttribute("type","spell")
+           else
+            b:SetAttribute("bag",a.bag) b:SetAttribute("slot",a.slot)
+            b:SetAttribute("item",a.bag.." "..a.slot)
+            b:SetAttribute("type","item")
+           end
+           b.icon:SetTexture(a.icon or 136224)
+           local px=1/b:GetEffectiveScale()
+           b.icon:ClearAllPoints()
+           b.icon:SetPoint("TOPLEFT",b,"TOPLEFT",px,-px)
+           b.icon:SetPoint("BOTTOMRIGHT",b,"BOTTOMRIGHT",-px,px)
+           b.edge:SetColorTexture(pick and 1 or 0,pick and 0 or 1,0,1)
+           b:Show()
+          end
+          local function schedule()
+           if not b or queued or InCombatLockdown() then return end
+           queued=true
+           C_Timer.After(.14,function() queued=false refresh() end)
+          end
+          T.on("PLAYER_LOGIN",function()
+           if not P.rogue then return end
+           P.cfg.locks=P.cfg.locks or {enabled=true,open=true}
+           cfg=P.cfg.locks
+           cfg.iconSize=validSize(cfg.iconSize) or 38
+           local parent=CreateFrame("Frame",nil,UIParent,"SecureHandlerStateTemplate")
+           parent:SetAllPoints(UIParent)
+           RegisterStateDriver(parent,"visibility","[combat] hide; show")
+           b=CreateFrame("Button","RASPUIRogueBox",parent,"SecureActionButtonTemplate")
+           b:Hide() b:SetSize(cfg.iconSize,cfg.iconSize) b:SetClampedToScreen(true) b:SetMovable(true)
+           position()
+           b:RegisterForClicks("LeftButtonDown","LeftButtonUp")
+           setupTrade(parent)
+           b:RegisterForDrag("LeftButton")
+           b:SetScript("OnDragStart",function(self)
+            if IsShiftKeyDown() and not InCombatLockdown() then self:StartMoving() self.moving=true end
+           end)
+           b:SetScript("OnDragStop",function(self)
+            if not self.moving or InCombatLockdown() then return end
+            self:StopMovingOrSizing() self.moving=nil
+            local x,y=self:GetCenter() local u,v=UIParent:GetCenter()
+            cfg.x,cfg.y=x-u,y-v position()
+           end)
+           b.edge=b:CreateTexture(nil,"BACKGROUND")
+           b.edge:SetAllPoints(b)
+           b.icon=b:CreateTexture(nil,"ARTWORK")
+           b.icon:SetTexCoord(.07,.93,.07,.93)
+           b:SetScript("PostClick",schedule)
+           T.on("BAG_UPDATE",function()
+            if not InCombatLockdown() then b:Hide() schedule() end
+           end)
+           for _,event in ipairs({"PLAYER_ENTERING_WORLD","UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","BAG_UPDATE_DELAYED","ITEM_LOCK_CHANGED","PLAYER_REGEN_ENABLED","SKILL_LINES_CHANGED","SPELLS_CHANGED","GET_ITEM_INFO_RECEIVED","LOOT_CLOSED"}) do T.on(event,schedule) end
+           schedule()
+          end)
+          local sides={tr("Izquierda","Left"),tr("Derecha","Right"),tr("Arriba","Top"),tr("Abajo","Bottom")}
+          local anchors={{"RIGHT","LEFT",-3,0},{"LEFT","RIGHT",3,0},{"BOTTOM","TOP",0,3},{"TOP","BOTTOM",0,-3}}
+          local function skinMark(b)
+           local c=P.cfg
+           if not c or not b.core or not b.edge then return end
+           local _,plate=b:GetPoint(1)
+           if not plate then return end
+           local icon=T.call(C_Spell and C_Spell.GetSpellTexture or GetSpellTexture,921)
+           b.core:SetTexture(icon or "Interface\\Icons\\INV_Misc_Bag_11")
+           b.core:SetTexCoord(.085,.915,.085,.915)
+           b.core:SetVertexColor(1,1,1,1)
+           local rgb=c.rgb or {.12,1,.22}
+           b.edge:SetColorTexture(rgb[1],rgb[2],rgb[3],1)
+           b.edge:SetVertexColor(1,1,1,1)
+           local a=anchors[c.side] or anchors[1]
+           b:ClearAllPoints()
+           b:SetPoint(a[1],plate,a[2],a[3]+(c.x or 0),a[4]+(c.y or 0))
+          end
+          local function watch(b)
+           hooksecurefunc(b,"Show",skinMark)
+          end
+          if P.plates and hooksecurefunc and not getmetatable(P.plates) then
+           for _,b in pairs(P.plates) do watch(b) end
+           setmetatable(P.plates,{__newindex=function(t,k,b)
+            rawset(t,k,b)
+            if b then watch(b) end
+           end})
+          end
+          for _,field in ipairs(schema.fields) do
+           if field[1]=="Altura" or field[1]=="Height" then field[1]=tr("Desplazamiento Y","Y offset") end
+           if field[1]=="Posición" or field[1]=="Position" then
+            field[2]=function() return sides[P.cfg.side] or sides[1] end
+            field[3]=function() P.change("side",(P.cfg.side or 1)%4+1) end
+           elseif field[1]=="Color" then field[1]=tr("Color del borde","Border color") end
+          end
+          table.insert(schema.fields,math.min(2,#schema.fields+1),{tr("Desplazamiento X","X offset"),function() return P.cfg.x or 0 end,function(n) P.change("x",n) end,-90,90})
+          local function readSkill()
+           local spell=C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(1804)
+           if GetNumSkillLines and GetSkillLineInfo then
+            for i=1,GetNumSkillLines() or 0 do
+             local n,h,_,v,_,_,cap=GetSkillLineInfo(i)
+             if T.safe(n) and n and not h and T.safe(v) and type(v)=="number" then
+              local low=n:lower()
+              if n==spell or low:find("lockpick") or low:find("ganz") or low:find("cerradur") or low:find("crochetage") or low:find("schlossknacken") then return v,cap end
+             end
+            end
+           end
+           if IsPlayerSpell and not IsPlayerSpell(1804) and not (IsSpellKnown and IsSpellKnown(1804)) then return 0 end
+          end
+          local function plan()
+           local v,cap=readSkill()
+           local level=UnitLevel("player")
+           local faction=UnitFactionGroup("player")
+           local h=faction=="Horde"
+           local function step(title,hint,map,x,y)
+            return {rank=v,title=title,hint=hint,map=map,x=x,y=y}
+           end
+           if v and v>=300 then return step("300 / 300",tr("Ganzúas completadas.","Lockpicking complete.")) end
+           if cfg.guide==false then return step(tr("Guía desactivada","Guide disabled"),tr("Actívala para reanudar las recomendaciones.","Enable to resume recommendations.")) end
+           if not level or level<1 or (not h and faction~="Alliance") then return step("…",tr("Esperando datos del personaje.","Waiting for character data.")) end
+           if level<16 then return step(tr("Nivel 16","Level 16"),tr("Alcanza el nivel 16 y aprende Pick Lock con tu instructor de pícaros.","Reach level 16 and learn Pick Lock from a rogue trainer.")) end
+           if not v then return step("Pick Lock",tr("Abre Habilidades y despliega la categoría de Ganzúas para leer el rango.","Open Skills and expand Lockpicking to read your rank.")) end
+           if v>0 and ((cap and cap>0 and v>=cap) or v>=level*5) then return step(tr("Límite actual","Current cap"),tr("Sube de nivel para seguir practicando.","Level up to continue training.")) end
+           local q=h and 2382 or 2281
+           local Q=C_QuestLog or {}
+           local done=Q.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted
+           local on=Q.IsOnQuest
+           local count=C_Item and C_Item.GetItemCount or GetItemCount
+           local missing=count and count(5060)==0
+           if v==0 or (v<=1 and missing) then
+            if (on and on(q)) or (done and done(q)) then
+             if h then return step("Ratchet · Wrenix",tr("Acepta Plundering the Plunderers y usa el aparato de Wrenix para obtener las herramientas.","Accept Plundering the Plunderers and use Wrenix's apparatus for tools."),1413,63.1,36.3) end
+             return step("Lakeshire · Lucius",tr("Acepta Alther's Mill en el muelle y recoge las Thieves' Tools.","Accept Alther's Mill at the dock and collect Thieves' Tools."),1433,23.1,52.2)
+            end
+            if h then return step("Orgrimmar · Zando'zan",tr("Aprende Pick Lock y acepta Wrenix of Ratchet. Después ve a Ratchet.","Train Pick Lock and take Wrenix of Ratchet. Head to Ratchet."),1454,42.8,53) end
+            return step("Stormwind · Renzik",tr("Aprende Pick Lock en SI:7 y acepta Redridge Rendezvous. Después busca a Lucius.","Train Pick Lock at SI:7 and take Redridge Rendezvous. Find Lucius."),1453,78.4,71)
+           end
+           if missing then return step("Thieves' Tools",tr("Compra herramientas a un vendedor de suministros de pícaro.","Buy tools from a rogue supplies vendor.")) end
+           if v<100 then
+            if h then return step("1–100 · The Merchant Coast",tr("En el barco al sur de Ratchet, practica con las Buccaneer's Strongboxes pequeñas.","Train on small Buccaneer's Strongboxes on the ship south of Ratchet."),1413,65,45.4) end
+            return step("1–100 · Alther's Mill",tr("Busca las Practice Lockboxes junto al aserradero de Redridge Mountains.","Use the Practice Lockboxes at the mill in Redridge Mountains."),1433,52,45)
+           elseif v<150 then return step("100–150 · Durnholde Keep",tr("Hillsbrad Foothills · Busca Battered Footlockers. Algunas requieren 110.","Hillsbrad Foothills · Pick Battered Footlockers. Some require 110."),1424,75.5,40.8)
+           elseif v<175 then return step("150–175 · Angor Fortress",tr("Badlands · Recorre la planta superior en busca de Battered Footlockers.","Badlands · Look for Battered Footlockers upstairs."),1418,41.5,28.5)
+           elseif v<225 then return step("175–225 · Angor Fortress",tr("Badlands · Baja a la planta inferior y busca Dented Footlockers.","Badlands · Go downstairs for Dented Footlockers."),1418,41.5,28.5)
+           else return step("225–300 · The Slag Pit",tr("Searing Gorge · Busca Dented Footlockers en la parte alta de la mina.","Searing Gorge · Pick Dented Footlockers in the upper mine."),1427,42,38) end
+          end
+          local function activePoint()
+           return RASPUI_GPSDB and RASPUI_GPSDB.active
+          end
+          local function key(p)
+           return p and table.concat({p.id,p.cx,p.cy,p.desc or ""},"/")
+          end
+          local function gps()
+           return SlashCmdList and SlashCmdList.RASPUI_GPS
+          end
+          local function navigate(p)
+           if not gps() or InCombatLockdown() then return end
+           if not p.map then
+            if cfg.route and cfg.route==key(activePoint()) then gps()("clear") end
+            cfg.route=nil
+           elseif gps()("#"..p.map.." "..p.x.." "..p.y.." "..p.title) then
+            cfg.route=key(activePoint())
+            return true
+           end
+          end
+          local toast,serial=nil,0
+          local function dismiss()
+           serial=serial+1
+           if toast then toast:Hide() end
+          end
+          local function buildToast()
+           local f=CreateFrame("Frame","RASPUIStageNotice",UIParent)
+           f:SetSize(392,103)
+           f:SetPoint("TOP",UIParent,"TOP",0,-115)
+           f:SetFrameStrata("DIALOG")
+           f:EnableMouse(false)
+           local border=f:CreateTexture(nil,"BACKGROUND")
+           border:SetAllPoints() border:SetColorTexture(.33,.89,.83,1)
+           local bg=f:CreateTexture(nil,"BORDER")
+           bg:SetPoint("TOPLEFT",1,-1) bg:SetPoint("BOTTOMRIGHT",-1,1)
+           bg:SetColorTexture(.09,.11,.13,.97)
+           local function label(parent,y,size)
+            local t=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
+            if S.font then t:SetFont(S.font,size,"") end
+            t:SetPoint("TOP",parent,"TOP",0,y)
+            t:SetTextColor(1,1,1)
+            return t
+           end
+           f.rank=label(f,-7,16) f.rank:SetTextColor(.94,.77,.4)
+           f.place=label(f,-32,18)
+           f.route=CreateFrame("Button",nil,f)
+           f.route:SetSize(180,26) f.route:SetPoint("BOTTOM",f,"BOTTOM",0,9)
+           local fill=f.route:CreateTexture(nil,"BACKGROUND")
+           fill:SetAllPoints() fill:SetColorTexture(.08,.27,.26,1)
+           f.caption=label(f.route,-2,15)
+           f.caption:SetTextColor(.45,1,.91)
+           f.route:SetScript("OnClick",function()
+            if InCombatLockdown() or cfg.guide==false then return end
+            local p=plan()
+            if p.title~=f.stage or not p.map then dismiss() return end
+            if navigate(p) then dismiss()
+            else f.caption:SetText(tr("Mapa no disponible","Map unavailable")) end
+           end)
+           return f
+          end
+          local zones={[1433]="Redridge Mountains",[1413]="The Barrens",[1424]="Hillsbrad Foothills",[1418]="Badlands",[1427]="Searing Gorge"}
+          local function notifyStage(p)
+           dismiss()
+           toast=toast or buildToast()
+           toast.stage=p.title
+           toast.rank:SetText(tr("Ganzúas  ·  ","Lockpicking  ·  ")..p.rank.." / 300")
+           local name=p.title:gsub("^%d+–%d+ · ","")
+           if p.rank==175 then name=name..tr(" · Planta inferior"," · Lower floor")
+           elseif zones[p.map] then name=name.." · "..zones[p.map] end
+           toast.place:SetText(name)
+           local routed=cfg.route and cfg.route==key(activePoint())
+           if gps() and not routed then
+            toast.route:Enable()
+            toast.caption:SetText(tr("Iniciar ruta GPS","Start GPS route"))
+           else
+            toast.route:Disable()
+            toast.caption:SetText(routed and tr("Ruta activa","Route active") or (p.x.." , "..p.y))
+           end
+           toast:Show()
+           local token=serial
+           C_Timer.After(5,function() if serial==token then dismiss() end end)
+           if cfg.stageSound~=false and PlaySound then
+            PlaySound((SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856,"SFX")
+           end
+          end
+          local function checkStage(p)
+           if cfg.guide==false then dismiss() cfg.stage=nil return end
+           if not p.rank then return end
+           if toast and toast.stage~=p.title then dismiss() end
+           local prev=cfg.stage
+           if not p.map then
+            if p.rank==0 then cfg.stage=0 end
+            return
+           end
+           local stage=tonumber(p.title:match("^(%d+)–")) or 0
+           cfg.stage=stage
+           if prev and stage>prev then notifyStage(p) end
+          end
+          local lastTitle,lastRank,pending
+          local function syncGuide()
+           if not cfg or InCombatLockdown() then return end
+           local p=plan()
+           if p.rank and p.rank>=300 then cfg.guide=false end
+           if cfg.route and gps() and RASPUI_GPSDB then
+            if cfg.route~=key(activePoint()) then cfg.route=nil
+            elseif not p.map and (p.rank or cfg.guide==false) then navigate({})
+            elseif p.map and activePoint().desc~=p.title then navigate(p) end
+           end
+           checkStage(p)
+           if lastTitle~=p.title or lastRank~=p.rank then
+            if lastTitle and lastTitle~=p.title and cfg.guide~=false and p.map and T.say then T.say("Lockpicking Guide · "..p.title) end
+            lastTitle,lastRank=p.title,p.rank
+            if S.dashboard and S.dashboard:IsShown() and S.refreshDashboard then S.refreshDashboard() end
+           end
+          end
+          local function later()
+           if pending or not cfg or not UnitLevel then return end
+           pending=true
+           C_Timer.After(.35,function() pending=false syncGuide() end)
+          end
+          for _,e in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_LEVEL_UP","SKILL_LINES_CHANGED","CHAT_MSG_SKILL","QUEST_LOG_UPDATE","BAG_UPDATE_DELAYED","PLAYER_REGEN_ENABLED","SPELLS_CHANGED"}) do T.on(e,later) end
+          local function guidePanel(ui,toggle)
+           local p=plan()
+           local full=p.rank and p.rank>=300
+           if full then cfg.guide=false end
+           toggle(0,"Lockpicking Guide",not full and cfg.guide~=false,function()
+            cfg.guide=not full and cfg.guide==false
+            syncGuide()
+           end)
+           toggle(8,tr("Sonido al cambiar de tramo","Stage notification sound"),cfg.stageSound~=false,function() cfg.stageSound=cfg.stageSound==false end)
+           ui.label(244,194,780,30,"Pick Lock   ·   "..(p.rank or "—").." / 300",18,"54e4d3")
+           ui.box(229,234,832,119,"25282b","343a3e")
+           ui.label(245,245,785,28,p.title,18,"efc567")
+           ui.line(281,p.hint)
+           if p.map then
+            ui.line(315,"GPS   ·   "..p.x.." , "..p.y)
+            if gps() then
+             ui.btn(240,370,200,tr("Iniciar ruta","Start route"),function()
+              if not InCombatLockdown() then
+               ui.status(navigate(plan()) and "GPS" or tr("Mapa no disponible","Map unavailable")) ui.refresh()
+              end
+             end)
+             if cfg.route and cfg.route==key(activePoint()) then
+              ui.btn(455,370,180,tr("Detener ruta","Stop route"),function() navigate({}) ui.refresh() end)
+             end
+            else ui.line(370,tr("Activa RASPUI GPS para seguir esta ruta.","Enable RASPUI GPS to follow this route.")) end
+           end
+           ui.btn(240,428,200,tr("Actualizar","Refresh"),function() syncGuide() ui.refresh() end)
+          end
+          local poisonOptions
+          S.optionsPages.Pockets=nil
+          S.registerPanel("Pockets",S.L("Robar"),{tr("Marcas","Markers"),tr("Ganzúas","Lockpicking"),"Lockpicking Guide",tr("Venenos","Poisons")},function(ui,tab)
+           if not cfg then return ui.line(145,S.L("Solo para pícaros")) end
+           local function row(i,title)
+            local y=133+i*48
+            ui.box(229,y,832,44,"25282b","343a3e") ui.label(245,y+9,510,26,title,15)
+            return y+9
+           end
+           local function toggle(i,title,state,fn)
+            ui.btn(996,row(i,title),42,state and "On" or "Off",function()
+             if InCombatLockdown() then return end
+             fn() ui.refresh()
+            end)
+           end
+           if tab==4 then return poisonOptions(ui) end
+           if tab==3 then return guidePanel(ui,toggle) end
+           if tab==1 then
+            toggle(0,tr("Marcar objetivos robados","Mark pickpocketed targets"),P.cfg.enabled,function() P.change("enabled",not P.cfg.enabled) end)
+            for i,spec in ipairs(schema.fields) do
+             local f=spec local y=row(i,S.L(f[1]))
+             local value=type(f[2])=="function" and f[2]() or f[2]
+             if f[4] then
+              local edit=ui.field(i,480,y-119,218,tostring(value))
+              ui.btn(935,y,105,tr("Aplicar","Apply"),function()
+               local v=tonumber(edit:GetText())
+               if v and v>=f[4] and v<=f[5] then f[3](v) edit:ClearFocus() ui.status("") else ui.status(f[4].." – "..f[5]) end
+               ui.refresh()
+              end)
+             else ui.btn(800,y,238,S.L(tostring(value)),function() f[3]() ui.refresh() end) end
+            end
+            ui.line(536,schema.refresh())
+           else
+            toggle(0,tr("Mostrar botón de ganzúas","Show lockpicking button"),cfg.enabled,function() cfg.enabled=not cfg.enabled refresh() updateTrade() end)
+            toggle(1,tr("Ofrecer abrir las cajas desbloqueadas","Offer to open unlocked boxes"),cfg.open,function() cfg.open=not cfg.open refresh() end)
+            local y=row(2,tr("Tamaño del icono de la caja (16–96)","Box icon size (16–96)"))
+            local edit=ui.field("boxSize",480,y-119,120,tostring(cfg.iconSize))
+            local function apply(value)
+             if InCombatLockdown() then
+              ui.status(tr("Espera a salir de combate.","Wait until combat ends."))
+             elseif not validSize(value) then
+              ui.status(tr("Escribe un número entero entre 16 y 96.","Enter a whole number from 16 to 96."))
+             else
+              cfg.iconSize=validSize(value)
+              b:SetSize(cfg.iconSize,cfg.iconSize)
+              edit:SetText(tostring(cfg.iconSize))
+              edit:ClearFocus()
+              ui.status("")
+             end
+             ui.refresh()
+            end
+            ui.btn(832,y,95,tr("Aplicar","Apply"),function() apply(edit:GetText()) end)
+            ui.btn(936,y,104,tr("Restaurar 38","Reset to 38"),function() apply(38) end)
+            ui.label(244,299,810,28,summary,16,"54e4d3")
+            ui.line(344,tr("Pulsa el icono para forzar o abrir una caja. Un clic por acción.","Click the box icon to unlock or open it. One click per action."))
+            ui.line(413,tr("Comercio · Clic derecho en la caja de la casilla de servicio.","Trade · Right-click the lockbox in the service slot."))
+            ui.line(382,tr("Mayús + arrastrar para mover. Se oculta en combate y cuando no hay cajas disponibles.","Shift-drag to move. Hidden in combat or when no boxes are available."))
+            ui.btn(244,445,205,tr("Revisar bolsas","Scan bags"),function() refresh() ui.refresh() end)
+            ui.btn(465,445,205,tr("Restablecer posición","Reset position"),function() if not InCombatLockdown() then cfg.x,cfg.y=nil,nil position() end end)
+           end
+          end)
+          
+          -- One reminder, two independent weapon indicators.
+          do
+          local families={
+           {"Instant Poison",6947,6949,6950,8926,8927,8928},
+           {"Deadly Poison",2892,2893,8984,8985,20844},
+           {"Crippling Poison",3775,3776},
+           {"Mind-numbing Poison",5237,6951,9186},
+           {"Wound Poison",10918,10920,10921,10922},
+           {"Elemental Sharpening Stone",18262,stone=true},
+           {"Dense Sharpening Stone",12404,stone=true},
+           {"Consecrated Sharpening Stone",23122,stone=true},
+           {"Solid Sharpening Stone",7964,stone=true},
+           {"Heavy Sharpening Stone",2871,stone=true},
+           {"Coarse Sharpening Stone",2863,stone=true},
+           {"Rough Sharpening Stone",2862,stone=true},
+          }
+          local poisons={}
+          for _,id in ipairs({7,8,22,23,35,323,324,325,603,623,624,625,626,627,643,703,704,705,706,2630}) do poisons[id]=true end
+          local main,panel,choices,root=nil,nil,{}
+          local function stock(row)
+           local count=C_Item and C_Item.GetItemCount or GetItemCount
+           for i=#row,2,-1 do
+            local n=T.call(count,row[i],false)
+            if n and n>0 then return row[i],n end
+           end
+           return row[#row],0
+          end
+          local function weapon(slot)
+           local id=T.call(GetInventoryItemID,"player",slot)
+           if not id then return false end
+           local _,_,_,where=T.call(function()
+            local get=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+            return get(id)
+           end)
+           return where=="INVTYPE_WEAPON" or where=="INVTYPE_WEAPONMAINHAND" or where=="INVTYPE_WEAPONOFFHAND" or where=="INVTYPE_2HWEAPON" or (not where and slot==16)
+          end
+          local function poisoned(has,id,slot)
+           if not T.safe(has) or not T.safe(id) then return nil end
+           if not has then return false end
+           if poisons[id] then return true end
+           local data=T.call(C_TooltipInfo and C_TooltipInfo.GetInventoryItem,"player",slot)
+           for i,line in ipairs(data and data.lines or {}) do
+            local s=line.leftText
+            if i>1 and T.safe(s) and type(s)=="string" then
+             s=s:lower():gsub("|c%x%x%x%x%x%x%x%x","")
+             if s:match("^instant poison") or s:match("^deadly poison") or s:match("^crippling poison") or s:match("^wound poison") or s:match("^mind%-numbing poison") or s:match("^veneno ") then return true end
+            end
+           end
+           return false
+          end
+          local stones={[40]=true,[13]=true,[14]=true,[483]=true,[1643]=true,[2506]=true,[2684]=true}
+          local function effects(slot)
+           local ws=Enum and Enum.WeaponSlot
+           local hand=ws and (slot==16 and ws.MainHand or ws.OffHand)
+           local list=hand and T.call(C_Item and C_Item.GetWeaponEnchantInfo,hand)
+           local poison,stone=0,0
+           if type(list)=="table" then
+            for _,e in ipairs(list) do
+             if not T.safe(e.hasEnchant) then return end
+             if e.hasEnchant then
+              if not T.safe(e.enchantID) or not T.safe(e.timeLeft) then return end
+              local ms=e.timeLeft
+              if type(ms)=="number" and ms>0 then
+               if poisons[e.enchantID] then poison=ms
+               elseif stones[e.enchantID] then stone=ms end
+              end
+             end
+            end
+            return poison,stone
+           end
+           if not GetWeaponEnchantInfo then return end
+           local a,x,_,i,b,y,_,j=GetWeaponEnchantInfo()
+           if slot==17 then a,x,i=b,y,j end
+           if not T.safe(a) or not T.safe(i) or not T.safe(x) then return end
+           local ms=type(x)=="number" and x>0 and x or math.huge
+           if a and stones[i] then stone=ms end
+           if poisoned(a,i,slot) then poison=ms end
+           return poison,stone
+          end
+          local function timeText(ms)
+           if not ms or ms<=0 or ms==math.huge then return "" end
+           local seconds=math.ceil(ms/1000)
+           return string.format("%d:%02d",math.floor(seconds/60),seconds%60)
+          end
+          local function handStatus(slot,equipped,raid)
+           if not equipped then return {absent=true} end
+           local p,s=effects(slot)
+           if p==nil then return {unknown=true} end
+           local useStone=raid and p>300000 and s<p
+           local ms=useStone and s or p
+           return {stone=useStone,ms=ms,alert=ms<=300000}
+          end
+          local view
+          local function paint(t,label,state,raid,stoneArt,showTime)
+           t:SetTexture(state.stone and stoneArt or view.poisonArt)
+           local gray
+           if raid then gray=not state.alert else gray=state.ms==0 end
+           t:SetDesaturated(gray or state.unknown or state.absent or false)
+           t:SetAlpha((state.absent or state.unknown) and .18 or (raid and not state.alert) and .48 or 1)
+           local text=showTime and timeText(state.ms) or ""
+           label:SetText(text)
+           if text~="" then
+            label:SetScale(1)
+            local width=label:GetStringWidth()
+            if width>16 then label:SetScale(16/width) end
+            if state.alert then label:SetTextColor(1,.82,.39) else label:SetTextColor(1,1,1) end
+           end
+          end
+          local function recipeFor(row)
+           local api=C_TradeSkillUI
+           if not api or not ProfessionsFrame or not ProfessionsFrame:IsShown() then return end
+           if T.call(api.IsTradeSkillLinked) or T.call(api.IsTradeSkillGuild) or T.call(api.IsNPCCrafting) then return end
+           local best,rank=nil,1
+           for _,id in ipairs(T.call(api.GetAllRecipeIDs) or {}) do
+            local info=T.call(api.GetRecipeInfo,id)
+            if info and info.learned then
+             local spec=T.call(api.GetRecipeSchematic,id,false)
+             local item=spec and spec.outputItemID
+             if not item then
+              local link=T.call(api.GetRecipeItemLink,id)
+              item=link and tonumber(link:match("item:(%d+)"))
+             end
+             for j=#row,rank+1,-1 do
+              if row[j]==item then best,rank=id,j break end
+             end
+            end
+           end
+           return best
+          end
+          local pending,lockUntil=nil,0
+          local function prepareOnly(self,row)
+           if pending~=self or InCombatLockdown() or not panel:IsShown() then return end
+           local recipe=recipeFor(row)
+           if not recipe then return end
+           pending=nil
+           self.ready:Show()
+           if C_TradeSkillUI.OpenRecipe then pcall(C_TradeSkillUI.OpenRecipe,recipe) end
+          end
+          local function afterChoice(self,row)
+           if InCombatLockdown() then return end
+           pending=nil
+           if row.stone or self.quantity~=0 or not C_TradeSkillUI then panel:Hide() return end
+           local _,n=stock(row)
+           if n>0 or GetTime()<lockUntil or T.call(UnitCastingInfo,"player") then return end
+           local recipe=recipeFor(row)
+           if recipe then
+            lockUntil=GetTime()+1
+            local ok,result=pcall(C_TradeSkillUI.CraftRecipe,recipe,1)
+            if ok and result~=false then panel:Hide() return end
+           end
+           pending=self
+           for _,delay in ipairs({.1,.35,.8,1.5,3}) do
+            C_Timer.After(delay,function() prepareOnly(self,row) end)
+           end
+          end
+          local combatMenu,inspectButtons,pick=nil,{},nil
+          local function choiceUpdate(b,row,mh,oh)
+           local id,n=stock(row)
+           local icon=T.call(C_Item and C_Item.GetItemIconByID or GetItemIcon,id)
+           if not icon then icon=T.call(C_Item and C_Item.GetItemIconByID or GetItemIcon,row[2]) end
+           b.icon:SetTexture(icon or 134400)
+           b.icon:SetDesaturated(n==0)
+           b.poisonID=id b.quantity=n
+           if n>0 then b.ready:Hide() end
+           if pick and choices[pick.k]==b then b.ready:Show() end
+           for k=1,2 do
+            local index=tostring(k)
+            local equipped=(k==1 and mh) or (k==2 and oh)
+            b:SetAttribute("type"..index,nil)
+            b:SetAttribute("macrotext"..index,nil)
+            b:SetAttribute("spell"..index,nil)
+            if n==0 and not row.stone then
+             if not b.prepared then
+             b:SetAttribute("spell"..index,2842)
+             b:SetAttribute("type"..index,"spell")
+             end
+            elseif equipped and n>0 then
+             b:SetAttribute("macrotext"..index,"/use item:"..id.."\n/use "..(15+k))
+             b:SetAttribute("type"..index,"macro")
+            end
+           end
+          end
+          local function resetPick()
+           pick=nil
+           for _,b in ipairs(inspectButtons) do b.mark:Hide() end
+          end
+          local function inspectMenu(available)
+           local w=math.max(5,#available)*27+5
+           combatMenu:SetSize(w,#available>0 and 59 or 32)
+           local function place(k,x,y)
+            local b=inspectButtons[k]
+            local row=families[k]
+            local id,n=stock(row)
+            b.id,b.n=id,n
+            b.icon:SetTexture(T.call(C_Item and C_Item.GetItemIconByID or GetItemIcon,id) or 134400)
+            b.icon:SetDesaturated(n==0)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT",combatMenu,"TOPLEFT",x,y)
+            b:Show()
+           end
+           local active={}
+           for i=1,5 do place(i,(w-132)/2+(i-1)*27,-4) end
+           for i,k in ipairs(available) do active[k]=true place(k,(w-#available*27+3)/2+(i-1)*27,-31) end
+           for i=6,#families do if not active[i] then inspectButtons[i]:Hide() end end
+           if pick and pick.k>5 and not active[pick.k] then resetPick() end
+          end
+          local function buildCombatMenu()
+           combatMenu=CreateFrame("Frame","RASPUIRogueCombatMenu",view)
+           combatMenu:SetPoint("TOP",view,"BOTTOM",0,-3) combatMenu:Hide()
+           local edge=combatMenu:CreateTexture(nil,"BACKGROUND")
+           edge:SetAllPoints() edge:SetColorTexture(.33,.89,.83,1)
+           local bg=combatMenu:CreateTexture(nil,"BORDER")
+           bg:SetPoint("TOPLEFT",1,-1) bg:SetPoint("BOTTOMRIGHT",-1,1) bg:SetColorTexture(.08,.095,.11,1)
+           for i,row in ipairs(families) do
+            local k,r=i,row
+            local b=CreateFrame("Button","RASPUIRogueInspect"..k,combatMenu)
+            inspectButtons[k]=b
+            b:SetSize(24,24) b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+            b.icon=b:CreateTexture(nil,"ARTWORK") b.icon:SetAllPoints() b.icon:SetTexCoord(.07,.93,.07,.93)
+            local hi=b:CreateTexture(nil,"HIGHLIGHT") hi:SetAllPoints() hi:SetColorTexture(1,.82,.39,.25)
+            b.mark=b:CreateTexture(nil,"OVERLAY") b.mark:SetAllPoints() b.mark:SetColorTexture(.15,.92,.79,.38) b.mark:Hide()
+            local function leave(self) if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end end
+            local function tip(self)
+             if not GameTooltip then return end
+             GameTooltip:SetOwner(self,"ANCHOR_BOTTOM")
+             GameTooltip:SetText((T.call(C_Item and C_Item.GetItemNameByID or GetItemInfo,self.id) or r[1]).."  ×"..self.n)
+             GameTooltip:AddLine(tr("Izq. · Principal   Der. · Secundaria","Left · Main hand   Right · Off hand"),1,1,1)
+             GameTooltip:AddLine(tr("Confirma al salir de combate","Confirm after combat"),.33,.89,.83)
+             if pick and pick.k==k then GameTooltip:AddLine(pick.right and tr("Secundaria","Off hand") or tr("Principal","Main hand"),1,.82,.39) end
+             GameTooltip:Show()
+            end
+            b:SetScript("OnEnter",tip) b:SetScript("OnLeave",leave) b:SetScript("OnHide",leave)
+            b:SetScript("OnClick",function(self,button)
+             if not InCombatLockdown() then return end
+             local right=button=="RightButton"
+             local cancel=pick and pick.k==k and pick.right==right
+             resetPick()
+             if not cancel then pick={k=k,right=right} self.mark:Show() end
+             tip(self)
+            end)
+           end
+          end
+          local function dismiss()
+           panel:Hide() main:Hide()
+          end
+          local manual,held=false,false
+          local function refreshPoison()
+           if not main then return end
+           local combat=InCombatLockdown()
+           local function clearView()
+            combatMenu:Hide() resetPick() view:Hide()
+            if not combat then dismiss() end
+           end
+           if UnitIsDeadOrGhost("player") or UnitOnTaxi("player") or (IsPlayerSpell and not IsPlayerSpell(2842) and not (IsSpellKnown and IsSpellKnown(2842))) then clearView() return end
+           local mh,oh=weapon(16),weapon(17)
+           if not mh and not oh then clearView() return end
+           local raid=IsInRaid and IsInRaid() or false
+           local l=handStatus(16,mh,raid)
+           local r=handStatus(17,oh,raid)
+           if not manual and not l.alert and not r.alert then clearView() return end
+           local stoneArt
+           local available={}
+           if raid then
+            for k=6,#families do
+             local id,n=stock(families[k])
+             if n>0 then available[#available+1]=k end
+            end
+            local id=available[1] and families[available[1]][2] or 12404
+            stoneArt=T.call(C_Item and C_Item.GetItemIconByID or GetItemIcon,id) or "Interface\\Icons\\INV_Stone_SharpeningStone_05"
+           end
+           local timed=manual or (l.alert and l.ms>0) or (r.alert and r.ms>0)
+           paint(view.left,view.lt,l,raid,stoneArt,timed)
+           paint(view.right,view.rt,r,raid,stoneArt,timed)
+           if not view:IsShown() then view:Show() end
+           if combat then
+            if combatMenu:IsShown() then inspectMenu(available) end
+            return
+           end
+           if not main:IsShown() then main:Show() end
+           if panel:IsShown() then
+            local w=math.max(5,#available)*27+5
+            panel:SetSize(w,#available>0 and 59 or 32)
+            for k,btn in ipairs(choices) do
+             if k<=5 then
+              btn:ClearAllPoints()
+              btn:SetPoint("TOPLEFT",panel,"TOPLEFT",(w-132)/2+(k-1)*27,-4)
+              choiceUpdate(btn,families[k],mh,oh)
+             else btn:Hide() end
+            end
+            for n,k in ipairs(available) do
+             local btn=choices[k]
+             btn:ClearAllPoints()
+             btn:SetPoint("TOPLEFT",panel,"TOPLEFT",(w-#available*27+3)/2+(n-1)*27,-31)
+             choiceUpdate(btn,families[k],mh,oh)
+             btn:Show()
+            end
+           end
+          end
+          local hot,activeKey,binding
+          local syncKey
+          local function resetManual()
+           held,manual=false,false
+           refreshPoison()
+          end
+          local function freeKey(key)
+           local function busy(action)
+            return action and action~="" and action~="CLICK RASPUIRoguePoisonKey:LeftButton"
+           end
+           return not (busy(GetBindingAction(key)) or busy(GetBindingAction(key,true)))
+          end
+          local function bindKey(key)
+           if not hot or InCombatLockdown() then return false end
+           if key~="" and not freeKey(key) then return false end
+           binding=true
+           ClearOverrideBindings(hot)
+           activeKey=nil
+           if key~="" then
+            SetOverrideBindingClick(hot,false,key,"RASPUIRoguePoisonKey","LeftButton")
+            activeKey=key
+           end
+           binding=false
+           resetManual()
+           return true
+          end
+          local function setupKey()
+           if not cfg or not SetOverrideBindingClick or not GetBindingAction or not ClearOverrideBindings then return end
+           hot=CreateFrame("Button","RASPUIRoguePoisonKey",UIParent)
+           hot:SetSize(1,1) hot:EnableMouse(false)
+           hot:RegisterForClicks("AnyDown","AnyUp")
+           hot:SetScript("OnClick",function(_,_,down)
+            if not activeKey then return end
+            if down then
+             if held or (GetCurrentKeyboardFocus and GetCurrentKeyboardFocus()) then return end
+             held=true
+             if cfg.poisonToggle then manual=not manual else manual=true end
+            else
+             held=false
+             if not cfg.poisonToggle then manual=false end
+            end
+            refreshPoison()
+           end)
+           syncKey=function()
+            if binding then return end
+            if InCombatLockdown() then return end
+            local key=cfg.poisonKey or "F8"
+            if key~="" and not freeKey(key) then key="" end
+            if (activeKey or "")~=key then bindKey(key) end
+           end
+           T.on("UPDATE_BINDINGS",syncKey)
+           T.on("PLAYER_LEAVING_WORLD",resetManual)
+           syncKey()
+          end
+          poisonOptions=function(ui)
+           local key=cfg.poisonKey or "F8"
+           ui.label(244,138,150,26,tr("Atajo","Shortcut"),15)
+           local edit=ui.field("poisonKey",170,19,142,key)
+           local function apply(value)
+            local k=value:upper():gsub("%s+",""):gsub("%+","-")
+            local base=k:gsub("^ALT%-",""):gsub("^CTRL%-",""):gsub("^SHIFT%-","")
+            if InCombatLockdown() then ui.status(tr("Espera a salir de combate.","Wait until combat ends."))
+            elseif k~="" and not (base:match("^[A-Z0-9]$") or base:match("^F[1-9]$") or base:match("^F1[0-2]$")) then
+             ui.status(tr("Usa F1–F12, una letra o un número.","Use F1–F12, a letter or a number."))
+            elseif not bindKey(k) then ui.status(tr("Atajo ocupado o no disponible.","Shortcut in use or unavailable."))
+            else cfg.poisonKey=k edit:SetText(k) edit:ClearFocus() ui.status("") end
+            ui.refresh()
+           end
+           ui.btn(552,138,96,tr("Aplicar","Apply"),function() apply(edit:GetText()) end)
+           ui.btn(656,138,98,tr("Quitar","Clear"),function() apply("") end)
+           ui.label(244,193,232,26,tr("Mantener pulsado","Hold to show"),15)
+           ui.btn(478,193,42,cfg.poisonToggle and "Off" or "On",function()
+            if InCombatLockdown() then return end
+            cfg.poisonToggle=not cfg.poisonToggle resetManual() ui.refresh()
+           end)
+           ui.line(238,cfg.poisonToggle and tr("Pulsa una vez para mostrar y otra para ocultar.","Press once to show and again to hide.") or tr("Suelta la tecla para volver a los avisos automáticos.","Release the key to return to automatic alerts."))
+           ui.line(273,tr("Los avisos de cinco minutos siguen activos en ambos modos.","Five-minute alerts remain active in both modes."))
+           if key~="" and not activeKey then ui.line(315,tr("Atajo inactivo. Elige una tecla libre.","Shortcut inactive. Choose an unused key.")) end
+          end
+          local function setup()
+           if not P.rogue or (not GetWeaponEnchantInfo and not (C_Item and C_Item.GetWeaponEnchantInfo)) or main then return end
+           root=CreateFrame("Frame",nil,UIParent,"SecureHandlerStateTemplate")
+           root:SetAllPoints(UIParent)
+           RegisterStateDriver(root,"visibility","[combat] hide; show")
+           main=CreateFrame("Button","RASPUIRoguePoison",root)
+           main:SetSize(36,36) main:SetFrameStrata("HIGH") main:Hide()
+           -- Only the transparent click target belongs to the combat visibility driver.
+           view=CreateFrame("Button","RASPUIRoguePoisonDisplay",UIParent)
+           view:SetSize(36,36) view:SetFrameStrata("HIGH") view:EnableMouse(false) view:Hide()
+           local y=math.floor(UIParent:GetHeight()*.25)-42
+           view:SetPoint("CENTER",UIParent,"CENTER",0,y)
+           main:SetPoint("CENTER",UIParent,"CENTER",0,y)
+           local frame=view:CreateTexture(nil,"BACKGROUND")
+           frame:SetAllPoints() frame:SetColorTexture(.06,.06,.06,.96)
+           local art=T.call(C_Spell and C_Spell.GetSpellTexture or GetSpellTexture,2842) or "Interface\\Icons\\Trade_BrewPoison"
+           local function half(side,x1,x2)
+            local t=view:CreateTexture(nil,"ARTWORK")
+            t:SetSize(17,34) t:SetPoint(side,view,side,side=="LEFT" and 1 or -1,0)
+            t:SetTexture(art) t:SetTexCoord(x1,x2,.07,.93)
+            return t
+           end
+           view.left=half("LEFT",.07,.5) view.right=half("RIGHT",.5,.93)
+           view.poisonArt=art
+           local function clock(x)
+            local t=view:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+            t:SetFont(S.font,9,"OUTLINE")
+            t:SetPoint("BOTTOM",view,"BOTTOM",x,2)
+            t:SetShadowColor(0,0,0,1) t:SetShadowOffset(1,-1)
+            return t
+           end
+           view.lt=clock(-8.5) view.rt=clock(8.5)
+           buildCombatMenu()
+           view:RegisterForClicks("LeftButtonUp","RightButtonUp")
+           view:SetScript("OnClick",function()
+            if not InCombatLockdown() then return end
+            if combatMenu:IsShown() then combatMenu:Hide() resetPick() else combatMenu:Show() refreshPoison() end
+           end)
+           view:SetScript("OnEnter",function(self)
+            if not GameTooltip or not InCombatLockdown() then return end
+            GameTooltip:SetOwner(self,"ANCHOR_TOP")
+            GameTooltip:SetText(IsInRaid and IsInRaid() and tr("Venenos y piedras de afilar","Poisons and sharpening stones") or tr("Venenos","Poisons"))
+            GameTooltip:AddLine(tr("Clic para elegir · Confirma al salir de combate","Click to choose · Confirm after combat"),.33,.89,.83)
+            GameTooltip:Show()
+           end)
+           local function leaveView(self) if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end end
+           view:SetScript("OnLeave",leaveView) view:SetScript("OnHide",leaveView)
+           panel=CreateFrame("Frame","RASPUIRoguePoisonMenu",main)
+           panel:SetSize(140,32) panel:SetPoint("TOP",main,"BOTTOM",0,-3) panel:Hide()
+           local edge=panel:CreateTexture(nil,"BACKGROUND")
+           edge:SetAllPoints() edge:SetColorTexture(.33,.89,.83,1)
+           local bg=panel:CreateTexture(nil,"BORDER")
+           bg:SetPoint("TOPLEFT",1,-1) bg:SetPoint("BOTTOMRIGHT",-1,1) bg:SetColorTexture(.08,.095,.11,1)
+           main:RegisterForClicks("LeftButtonUp","RightButtonUp")
+           main:SetScript("OnClick",function()
+            if InCombatLockdown() then return end
+            pending=nil resetPick()
+            for _,button in ipairs(choices) do button.ready:Hide() end
+            panel:SetShown(not panel:IsShown()) refreshPoison()
+           end)
+           local function leave(self) if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end end
+           for k,row in ipairs(families) do
+            local r=row
+            local btn=CreateFrame("Button","RASPUIRoguePoison"..k,panel,"SecureActionButtonTemplate")
+            choices[k]=btn
+            btn:SetSize(24,24) btn:SetPoint("LEFT",panel,"LEFT",4+(k-1)*27,0)
+            btn:RegisterForClicks("LeftButtonUp","RightButtonUp")
+            btn:SetAttribute("useOnKeyDown",false)
+            btn.icon=btn:CreateTexture(nil,"ARTWORK")
+            btn.icon:SetAllPoints() btn.icon:SetTexCoord(.07,.93,.07,.93)
+            local hi=btn:CreateTexture(nil,"HIGHLIGHT") hi:SetAllPoints() hi:SetColorTexture(1,.82,.39,.25)
+            btn:SetScript("OnEnter",function(self)
+             if not GameTooltip then return end
+             local name=T.call(C_Item and C_Item.GetItemNameByID or GetItemInfo,self.poisonID)
+             GameTooltip:SetOwner(self,"ANCHOR_BOTTOM")
+             GameTooltip:SetText((name or r[1]).."  ×"..self.quantity)
+             if self.quantity==0 and not r.stone then
+              GameTooltip:AddLine(tr("Crear 1 · Mayor rango aprendido","Craft 1 · Highest learned rank"),.33,.89,.83)
+             else
+              GameTooltip:AddLine(tr("Izquierdo · Principal","Left · Main hand"),1,1,1)
+              GameTooltip:AddLine(tr("Derecho · Secundaria","Right · Off hand"),1,1,1)
+             end
+             if pick and choices[pick.k]==self and self.quantity>0 then
+              GameTooltip:AddLine(pick.right and tr("Elegida · Secundaria (derecho)","Selected · Off hand (right)") or tr("Elegida · Principal (izquierdo)","Selected · Main hand (left)"),.33,.89,.83)
+             end
+             GameTooltip:Show()
+            end)
+            btn:SetScript("OnLeave",leave) btn:SetScript("OnHide",leave)
+            btn.ready=btn:CreateTexture(nil,"OVERLAY")
+            btn.ready:SetAllPoints() btn.ready:SetColorTexture(.15,.92,.79,.38) btn.ready:Hide()
+            btn:SetScript("PreClick",function(self)
+             if InCombatLockdown() or r.stone or self.quantity~=0 then return end
+             self.prepared=recipeFor(r)~=nil
+             choiceUpdate(self,r,weapon(16),weapon(17))
+             self.prepared=nil
+            end)
+            btn:SetScript("PostClick",function(self) resetPick() afterChoice(self,r) end)
+           end
+           for _,ev in ipairs({"GROUP_ROSTER_UPDATE","ZONE_CHANGED_NEW_AREA","PLAYER_ENTERING_WORLD","BAG_UPDATE_DELAYED","PLAYER_EQUIPMENT_CHANGED","SPELLS_CHANGED","PLAYER_UNGHOST","PLAYER_ALIVE"}) do T.on(ev,refreshPoison) end
+           T.on("UNIT_INVENTORY_CHANGED",function(_,unit) if unit=="player" then refreshPoison() end end)
+           T.on("PLAYER_REGEN_DISABLED",function()
+            pending=nil resetPick() combatMenu:Hide() view:EnableMouse(true) refreshPoison()
+           end)
+           T.on("PLAYER_REGEN_ENABLED",function()
+            if syncKey then syncKey() end
+            leaveView(view) view:EnableMouse(false) combatMenu:Hide()
+            pending=nil panel:Hide() refreshPoison()
+            if pick and view:IsShown() then
+             for _,button in ipairs(choices) do button.ready:Hide() end
+             panel:Show() refreshPoison()
+             local b=choices[pick.k]
+             if b:IsShown() then b.ready:Show() else panel:Hide() resetPick() end
+            end
+           end)
+           view:EnableMouse(InCombatLockdown() and true or false)
+           setupKey()
+           C_Timer.NewTicker(1,refreshPoison)
+           refreshPoison()
+          end
+          T.on("PLAYER_LOGIN",setup)
+          end
+          CODE
+          cat > test.lua <<'CODE'
+          local overlay
+          local events,render,button,combat={},nil,nil,false
+          local function noop() end
+          local function widget()
+           return setmetatable({SetAttribute=function(s,k,v) assert(not combat) s[k]=v end,Show=function(s) s.visible=true end,Hide=function(s) s.visible=false end,CreateTexture=widget,CreateFontString=widget},{__index=function(_,k) if k=="type" or k=="item" or k=="spell" then return nil end return noop end})
+          end
+          function CreateFrame(_,name) local f=widget() if name=="RASPUITradePick" then overlay=f end if name=="RASPUIRogueBox" then
+           button=f
+           f.SetSize=function(_,w,h) assert(not combat and w==h) f.size=w end
+           f.CreateFontString=function() error("Unexpected button text") end
+           local count=0
+           f.GetEffectiveScale=function() return .8 end
+           f.CreateTexture=function()
+            count=count+1 assert(count<=2)
+            local t=widget()
+            t.SetColorTexture=function(_,r,g,b,a) assert(b==0 and a==1) f.red=r f.green=g end
+            t.SetPoint=function(_,point,parent,anchor,x,y) assert(math.abs(x)==1.25 and y==-x) end
+            return t
+           end
+           end return f end
+          local T={me={},safe=function() return true end,on=function(e,f) events[e]=events[e] or {} table.insert(events[e],f) end}
+          RASPUIShared={tools=T,widgets={},enabled=function() return true end,optionsPages={},L=function(k) return k end,options=function(k,t,f,r) RASPUIShared.optionsPages[k]={fields=f,refresh=r} end,registerPanel=function(id,title,tabs,fn) assert(id=="Pockets" and #tabs==4) render=fn end}
+          function UnitClass() return "Rogue","ROGUE" end
+          function InCombatLockdown() return combat end
+          C_Timer={After=function(_,f) f() end,NewTicker=noop}
+          RegisterStateDriver=noop
+          C_Spell={GetSpellName=function(id) assert(id==1804) return "Pick Lock" end}
+          local bags={"open","high","locked","other"}
+          C_Container={GetContainerNumSlots=function(bag) return bag==0 and #bags or 0 end,GetContainerItemID=function(_,s) return bags[s]=="other" and 42 or 16885 end,GetContainerItemInfo=function() return {hyperlink="[Heavy Junkbox]"} end}
+          C_TooltipInfo={GetBagItem=function(_,s)
+           local l={{leftText="Heavy Junkbox"},{leftText=bags[s]=="open" and "Unlocked" or "Locked"}}
+           if bags[s]=="high" then l[3]={leftText="Requires Lockpicking (300)",leftColor={r=1,g=0,b=0}} end
+           return {lines=l}
+          end}
+          dofile("RASPUI_Pockets/Main.lua")
+          local savedSchema=RASPUIShared.optionsPages.Pockets
+          hooksecurefunc=function(b,k,fn) local f=b[k] b[k]=function(self,...) f(self,...) fn(self,...) end end
+          dofile("Locks.lua")
+          local function fire(e) for _,fn in ipairs(events[e]) do fn(e) end end
+          fire("PLAYER_LOGIN")
+          assert(button.red==1 and button.green==0)
+          assert(button.visible and button.type=="spell" and button["target-slot"]==3)
+          bags[3]="other"
+          combat=true fire("ITEM_LOCK_CHANGED") combat=false fire("PLAYER_REGEN_ENABLED")
+          assert(button.red==0 and button.green==1)
+          assert(button.type=="item" and button.item=="0 1" and not button.spell)
+          local clicks={}
+          local edit={GetText=function(self) return self.text end,SetText=function(self,v) self.text=v end,ClearFocus=noop}
+          local function field(key,x,y,w,v)
+           if key=="boxSize" then edit.text=v return edit end
+           return widget()
+          end
+          local ui={line=noop,label=noop,box=noop,refresh=noop,status=noop,field=field,btn=function(x,y,w,s,f) clicks[x==936 and "reset" or y]=f end}
+          render(ui,4) render(ui,1) render(ui,2)
+          assert(button.size==38 and edit.text=="38")
+          local function resize(v,w)
+           edit.text=v clicks[238]()
+           assert(button.size==w and T.me.pockets.locks.iconSize==w)
+          end
+          resize("16",16) resize("96",96) resize("56",56)
+          for _,v in ipairs({"15","97","36.5","bad",""}) do resize(v,56) end
+          combat=true resize("22",56) combat=false
+          render(ui,2) assert(edit.text=="56")
+          assert(button.green==1 and button.type=="item")
+          clicks.reset() assert(button.size==38 and edit.text=="38")
+          clicks[190]() assert(not button.visible and not button.type)
+          clicks[190]() assert(button.visible)
+          clicks[142]() assert(not button.visible)
+          clicks[142]() assert(button.visible)
+          bags={"high","other"} fire("ITEM_LOCK_CHANGED") assert(not button.visible)
+          bags={} fire("ITEM_LOCK_CHANGED") assert(not button.visible)
+          resize("28",28)
+          bags={"locked"} fire("ITEM_LOCK_CHANGED")
+          assert(button.visible and button.size==28 and button.red==1)
+          bags={"open","locked","locked","high"}
+          fire("ITEM_LOCK_CHANGED") assert(button["target-slot"]==2)
+          bags[2]="open" fire("ITEM_LOCK_CHANGED") assert(button["target-slot"]==3)
+          bags[3]="open" fire("ITEM_LOCK_CHANGED") assert(button.item=="0 1")
+          local link
+          TradeFrame={IsVisible=function() return true end}
+          TradeRecipientItem7ItemButton=TradeFrame
+          GetTradeTargetItemLink=function(i) assert(i==7) return link end
+          ClickTargetTradeButton=noop
+          C_TooltipInfo.GetTradeTargetItem=function(i) assert(i==7) return C_TooltipInfo.GetBagItem(0,1) end
+          fire("TRADE_SHOW") assert(not overlay.visible)
+          link="item:16885" fire("TRADE_TARGET_ITEM_CHANGED") assert(not overlay.visible)
+          bags[1]="locked" fire("TRADE_TARGET_ITEM_CHANGED")
+          assert(overlay.visible and overlay.type2=="macro" and not overlay.type and not rawget(overlay,"type1"))
+          assert(overlay.macrotext2=="/cast Pick Lock\n/run ClickTargetTradeButton(7)")
+          bags[1]="high" fire("TRADE_TARGET_ITEM_CHANGED") assert(not overlay.visible)
+          bags[1]="locked" link="item:42" fire("TRADE_TARGET_ITEM_CHANGED") assert(not overlay.visible)
+          link="item:16885" fire("TRADE_TARGET_ITEM_CHANGED") assert(overlay.visible)
+          fire("TRADE_CLOSED") assert(not overlay.visible)
+          print("PASS trade right click and multi-box priority")
+          print("PASS resize, limits, reset, panel, priority, skill, combat, opening, settings, empty bags")
+          T.call=function(fn,...) if fn then return fn(...) end end
+          local oldCreate=CreateFrame
+          local notice,route,routeFn,delays,sounds=nil,nil,nil,{},0
+          CreateFrame=function(kind,name,parent,...)
+           local f=oldCreate(kind,name,parent,...)
+           if name=="RASPUIStageNotice" then notice=f
+           elseif notice and parent==notice and kind=="Button" then
+            route=f
+            f.SetScript=function(_,e,fn) if e=="OnClick" then routeFn=fn end end
+            f.Enable=function() route.live=true end
+            f.Disable=function() route.live=false end
+           end
+           return f
+          end
+          PlaySound=function(id,channel) assert(id==856 and channel=="SFX") sounds=sounds+1 end
+          C_Timer.After=function(s,fn) if s==5 then delays[#delays+1]=fn else fn() end end
+          local rank,level,faction,tools=0,16,"Alliance",0
+          UnitLevel=function() return level end
+          UnitFactionGroup=function() return faction end
+          GetNumSkillLines=function() return 1 end
+          GetSkillLineInfo=function() return "Lockpicking",false,nil,rank,nil,nil,level*5 end
+          GetItemCount=function(id) assert(id==5060) return tools end
+          local lines={}
+          ui.label=function(x,y,w,h,t) lines[y]=t end
+          RASPUI_GPSDB={}
+          SlashCmdList={RASPUI_GPS=function(msg)
+           if msg=="clear" then RASPUI_GPSDB.active=nil return true end
+           local m,x,y,d=msg:match("^#(%d+) ([%d.]+) ([%d.]+) (.+)$")
+           assert(m)
+           RASPUI_GPSDB.active={id=tonumber(m),cx=tonumber(x),cy=tonumber(y),desc=d}
+           return true
+          end}
+          local function show(want)
+           fire("SKILL_LINES_CHANGED") render(ui,3)
+           assert(lines[245]:find(want,1,true),lines[245].." vs "..want)
+          end
+          show("Renzik")
+          clicks[142]() show("desactivada")
+          rank=100 level=60 tools=1 show("desactivada")
+          clicks[142]() show("Durnholde")
+          clicks[370]() assert(RASPUI_GPSDB.active.id==1424)
+          rank=150 show("Angor") assert(RASPUI_GPSDB.active.id==1418)
+          assert(notice.visible and not route.live and sounds==1)
+          fire("PLAYER_ENTERING_WORLD") show("Angor") assert(sounds==1 and #delays==1)
+          delays[1]() assert(not notice.visible)
+          clicks[526]()
+          rank=175 show("175") assert(sounds==1 and notice.visible) assert(RASPUI_GPSDB.active.desc:find("175"))
+          RASPUI_GPSDB.active.desc="Manual"
+          rank=225 show("Slag Pit") assert(RASPUI_GPSDB.active.desc=="Manual")
+          clicks[370]() assert(RASPUI_GPSDB.active.id==1427)
+          rank=300 show("300 / 300") assert(not RASPUI_GPSDB.active and T.me.pockets.locks.guide==false)
+          T.me.pockets.locks.guide=nil
+          show("300 / 300") assert(T.me.pockets.locks.guide==false)
+          T.me.pockets.locks.guide=nil
+          rank=0 faction="Horde" tools=0 show("Zando")
+          C_QuestLog={IsOnQuest=function(q) return q==2382 end}
+          show("Wrenix")
+          rank=45 tools=1 show("Merchant")
+          faction="Alliance" show("Alther")
+          level=16 rank=80 show("Límite")
+          local P=T.pockets
+          local pos
+          for _,f in ipairs(savedSchema.fields) do if f[1]=="Posición" or f[1]=="Position" then pos=f end end
+          assert(pos and P.plates)
+          local b=widget()
+          local plate={}
+          local tex,crop,point
+          b.core={SetTexture=function(_,t) tex=t end,SetTexCoord=function(_,...) crop={...} end,SetVertexColor=noop}
+          b.edge={SetColorTexture=noop,SetVertexColor=noop}
+          b.GetPoint=function() return "RIGHT",plate end
+          b.SetPoint=function(_,...) point={...} end
+          P.plates.demo=b
+          C_Spell.GetSpellTexture=function(id) assert(id==921) return 12345 end
+          T.call=function(fn,...) if fn then return fn(...) end end
+          P.cfg.x=5 P.cfg.y=-2 P.cfg.side=1
+          P.change=function(k,v) P.cfg[k]=v end
+          for i,w in ipairs({{"LEFT",2,-2},{"RIGHT",8,-2},{"TOP",5,1},{"BOTTOM",5,-5}}) do
+           b:Show()
+           assert(point[2]==plate and point[3]==w[1] and point[4]==w[2] and point[5]==w[3])
+           assert(tex==12345 and crop[1]==crop[3] and crop[2]==crop[4])
+           pos[3]()
+          end
+          assert(P.cfg.side==1)
+          print("PASS square Pick Pocket, four positions and offsets, guide, factions, GPS, cap, 300")
+          level=60 rank=99 show("Alther")
+          local before=#delays
+          rank=100 combat=true fire("SKILL_LINES_CHANGED") assert(#delays==before)
+          combat=false fire("PLAYER_REGEN_ENABLED") assert(#delays==before+1)
+          assert(route.live and notice.visible)
+          routeFn() assert(not notice.visible and RASPUI_GPSDB.active.id==1424)
+          rank=150 show("Angor")
+          local previous=delays[#delays]
+          rank=175 show("175")
+          previous() assert(notice.visible)
+          delays[#delays]() assert(not notice.visible)
+          local n=#delays
+          fire("PLAYER_ENTERING_WORLD") fire("SKILL_LINES_CHANGED")
+          assert(#delays==n)
+          SlashCmdList.RASPUI_GPS=nil
+          rank=225 show("Slag Pit") assert(notice.visible and not route.live)
+          clicks[142]() assert(not notice.visible)
+          print("PASS notice, mute, GPS, combat deferral, timeout, manual disable and event deduplication")
+          clicks[142]() show("Slag Pit")
+          local saved=T.me.pockets.locks
+          local prior=#delays
+          events={}
+          RASPUIShared.optionsPages.Pockets={fields={},refresh=noop}
+          T.pockets={rogue=true,cfg={locks=saved},plates={}}
+          dofile("Locks.lua")
+          fire("PLAYER_LOGIN") fire("PLAYER_ENTERING_WORLD")
+          assert(#delays==prior and saved.stage==225 and saved.stageSound==false)
+          print("PASS reloading Locks.lua with saved character settings")
+          CODE
+
+          echo '25e90887803137659a8aa5c1bc3f6650d1dc10da29ac2645ca4fcafdb0e7149c  Locks.lua' | sha256sum -c -
+          cat > poison-test.lua <<'TEST'
+          local controls,events,inventory={},{},{[6947]=1,[8928]=2,[3775]=4}
+          local enchants={nil,nil}
+          local equipped={[16]=true,[17]=true}
+          local function noop() end
+          local function obj()
+           local o={visible=true,scripts={},attrs={}}
+           function o:SetSize(w,h) self.w=w self.h=h end
+           function o:SetScript(k,v) self.scripts[k]=v end
+           function o:CreateTexture() return obj() end
+           function o:SetAttribute(k,v) self.attrs[k]=v end
+           function o:SetShown(v) self.visible=v end
+           function o:IsShown() return self.visible end
+           function o:Hide() self.visible=false end
+           function o:Show() self.visible=true end
+           function o:SetDesaturated(v) self.gray=v end
+           function o:SetTexture(v) self.texture=v end
+           function o:SetTexCoord(a,b) self.a=a self.b=b end
+           function o:SetAlpha(v) self.alpha=v end
+           function o:GetHeight() return 1080 end
+           return setmetatable(o,{__index=function(_,k) if k:match("^[A-Z]") then return noop end end})
+          end
+          function CreateFrame(_,n) local o=obj() if n then controls[n]=o end return o end
+          UIParent=obj()
+          RegisterStateDriver=noop
+          UnitIsDeadOrGhost=noop
+          UnitOnTaxi=noop
+          InCombatLockdown=noop
+          function GetInventoryItemID(_,s) return equipped[s] and 100 or nil end
+          C_Item={GetItemInfoInstant=function(id) return id,nil,nil,"INVTYPE_WEAPON" end,GetItemCount=function(id) return inventory[id] or 0 end,GetItemIconByID=function(id) return id end}
+          C_Spell={GetSpellTexture=function(i) assert(i==2842) return 888 end}
+          function GetWeaponEnchantInfo() return enchants[1]~=nil,0,0,enchants[1],enchants[2]~=nil,0,0,enchants[2] end
+          C_Timer={NewTicker=function(_,fn) C_Timer.tick=fn end}
+          local T={safe=function() return true end,call=function(fn,...) if fn then return fn(...) end end,on=function(e,f) events[e]=f end}
+          local P={rogue=true}
+          local function tr(s) return s end
+          
+          local cfg,poisonOptions={},nil
+          local bound,used=nil,{F9="OTHER"}
+          function GetBindingAction(key) return used[key] or "" end
+          function SetOverrideBindingClick(_,_,key,name) assert(not InCombatLockdown() and name=="RASPUIRoguePoisonKey") bound=key end
+          function ClearOverrideBindings() assert(not InCombatLockdown()) bound=nil end
+          local S={font="Oswald"}
+          local original=obj
+          obj=function()
+           local o=original()
+           function o:EnableMouse(v) self.mouse=v end
+           function o:CreateFontString() return obj() end
+           function o:GetStringWidth() return #self.text*4 end
+           function o:SetText(s) self.text=s end
+           return o
+          end
+          TEST
+          sed -n '/^-- One reminder/,$p' Locks.lua >> poison-test.lua
+          cat >> poison-test.lua <<'TEST'
+          events.PLAYER_LOGIN()
+          local m=controls.RASPUIRoguePoison
+          local display=controls.RASPUIRoguePoisonDisplay
+          local p=controls.RASPUIRoguePoisonMenu
+          assert(m.w==36 and m.h==36 and display.left.texture==888 and display.left.b==display.right.a)
+          assert(m.visible and display.left.gray and display.right.gray)
+          enchants[1]=625 C_Timer.tick() assert(not display.left.gray and display.right.gray and m.visible)
+          enchants[2]=2630 m.scripts.OnClick() assert(not m.visible and not p.visible)
+          enchants[1]=nil C_Timer.tick() assert(m.visible and display.left.gray and not display.right.gray)
+          m.scripts.OnClick() assert(p.visible)
+          local b=controls.RASPUIRoguePoison1
+          assert(b.attrs.macrotext1=="/use item:8928\n/use 16" and b.attrs.macrotext2=="/use item:8928\n/use 17")
+          inventory[8928]=nil events.BAG_UPDATE_DELAYED() assert(b.poisonID==6947)
+          inventory[6947]=nil inventory[3775]=nil events.BAG_UPDATE_DELAYED()
+          for i=1,5 do
+           local u=controls["RASPUIRoguePoison"..i]
+           for k=1,2 do assert(u.attrs["type"..k]=="spell" and u.attrs["spell"..k]==2842 and not u.attrs["macrotext"..k]) end
+          end
+          enchants[1]=323 C_Timer.tick() assert(not m.visible and not p.visible)
+          equipped[17]=nil enchants[2]=nil C_Timer.tick() assert(not m.visible)
+          print("PASS split icon, hand assignments, 5 families, missing items, both hands, one weapon")
+          enchants[1]=nil C_Timer.tick()
+          local now,calls,selected,delayed=1,{},nil,{}
+          GetTime=function() return now end
+          C_Timer.After=function(_,f) delayed[#delayed+1]=f end
+          ProfessionsFrame=obj()
+          ProfessionsFrame:Hide()
+          C_TradeSkillUI={
+           GetAllRecipeIDs=function() return {5,6,7,8} end,
+           GetRecipeInfo=function(id) return {learned=id~=8} end,
+           GetRecipeSchematic=function(id) return {outputItemID=({[5]=6947,[6]=2892,[7]=8927,[8]=8928})[id]} end,
+           CraftRecipe=function(id,n) assert(n==1) calls[#calls+1]=id end,
+           OpenRecipe=function(id) selected=id end}
+          m.scripts.OnClick()
+          b.scripts.PreClick(b) assert(b.attrs.type1=='spell')
+          b.scripts.PostClick(b) assert(#calls==0)
+          ProfessionsFrame:Show()
+          for _,f in ipairs(delayed) do f() end
+          assert(selected==7 and #calls==0 and b.ready.visible)
+          b.scripts.PreClick(b) assert(not b.attrs.type1 and not b.attrs.type2)
+          b.scripts.PostClick(b) assert(#calls==1 and calls[1]==7)
+          now=4
+          ProfessionsFrame:Hide()
+          m.scripts.OnClick()
+          local d=controls.RASPUIRoguePoison2
+          d.scripts.PreClick(d) assert(d.attrs.type2=="spell")
+          ProfessionsFrame:Show()
+          d.scripts.PostClick(d) assert(#calls==2 and calls[2]==6)
+          d.scripts.PostClick(d) assert(#calls==2)
+          ProfessionsFrame:Hide()
+          print("PASS single craft, learned rank, delayed select only, second click, debounce")
+          equipped[17]=true
+          local raid=false
+          IsInRaid=function() return raid end
+          Enum={WeaponSlot={MainHand=0,OffHand=1}}
+          local data={}
+          C_Item.GetWeaponEnchantInfo=function(k) return data[k] end
+          local function effectsFor(k,p,s)
+           data[k]={{hasEnchant=p>0,enchantID=625,timeLeft=p},{hasEnchant=s>0,enchantID=1643,timeLeft=s}}
+          end
+          effectsFor(0,300001,0) effectsFor(1,450000,0) C_Timer.tick() assert(not m.visible)
+          effectsFor(0,300000,0) C_Timer.tick() assert(m.visible and display.lt.text=="5:00" and display.rt.text=="7:30")
+          effectsFor(0,299000,0) C_Timer.tick() assert(display.lt.text=="4:59")
+          effectsFor(0,1000,0) C_Timer.tick() assert(display.lt.text=="0:01")
+          effectsFor(0,0,0) C_Timer.tick() assert(display.left.gray and display.lt.text=="")
+          inventory[12404]=3 inventory[7964]=1
+          m.scripts.OnClick() assert(p.h==32 and not controls.RASPUIRoguePoison7.visible)
+          raid=true events.GROUP_ROSTER_UPDATE()
+          assert(display.left.texture==888 and display.right.texture==12404 and not display.left.gray and not display.right.gray)
+          assert(p.h==59 and controls.RASPUIRoguePoison7.visible and controls.RASPUIRoguePoison9.visible and not controls.RASPUIRoguePoison6.visible)
+          assert(controls.RASPUIRoguePoison7.attrs.macrotext2=="/use item:12404\n/use 17")
+          effectsFor(0,240000,45000) effectsFor(1,500000,118000) C_Timer.tick()
+          assert(display.lt.text=="4:00" and display.rt.text=="1:58" and display.left.texture==888 and display.right.texture==12404)
+          effectsFor(0,900000,45000) C_Timer.tick() assert(display.lt.text=="0:45" and display.left.texture==12404)
+          inventory[12404]=nil inventory[7964]=nil events.BAG_UPDATE_DELAYED()
+          assert(p.h==32 and not controls.RASPUIRoguePoison7.visible)
+          effectsFor(0,400000,301000) effectsFor(1,400000,301000) C_Timer.tick() assert(not m.visible and not p.visible)
+          for _,a in ipairs({0,120000,300000,900000}) do
+           for _,b in ipairs({0,120000,300000,900000}) do
+            for _,c in ipairs({0,120000,300000,900000}) do
+             for _,d in ipairs({0,120000,300000,900000}) do
+              effectsFor(0,a,b) effectsFor(1,c,d)
+              C_Timer.tick()
+              assert(m.visible==(math.min(a,b,c,d)<=300000))
+              if m.visible then
+               if a<=300000 then assert(display.left.texture==888) elseif b<=300000 then assert(display.left.texture==12404) end
+               if c<=300000 then assert(display.right.texture==888) elseif d<=300000 then assert(display.right.texture==12404) end
+              end
+             end
+            end
+           end
+          end
+          print("PASS raid, 256 hand combinations, priority, 5:00 threshold and stock")
+          effectsFor(0,200000,900000) effectsFor(1,700000,59000)
+          C_Timer.tick()
+          assert(display.visible and m.visible)
+          local hide,show=display.Hide,display.Show
+          display.Hide=function() error("display blink") end
+          display.SetPoint=function() error("unexpected move") end
+          display.Show=function() error("display restarted") end
+          local left,right=display.lt,display.rt
+          local fighting=false
+          InCombatLockdown=function() return fighting end
+          for i=1,12 do
+           local u=controls["RASPUIRoguePoison"..i]
+           local set=u.SetAttribute
+           u.SetAttribute=function(...) assert(not fighting) return set(...) end
+          end
+          for n=1,50 do
+           m.scripts.OnClick() assert(p.visible)
+           fighting=true events.PLAYER_REGEN_DISABLED()
+           effectsFor(0,200000-n*1000,900000)
+           C_Timer.tick()
+           assert(display.visible and left==display.lt and right==display.rt and right.text=="0:59")
+           local text=left.text
+           fighting=false events.PLAYER_REGEN_ENABLED()
+           assert(display.visible and m.visible and not p.visible and left.text==text)
+          end
+          display.Hide=hide display.Show=show
+          effectsFor(0,900000,900000) effectsFor(1,900000,900000)
+          C_Timer.tick() assert(not display.visible and not m.visible)
+          print("PASS 50 combat transitions, continuous clocks, no reanchor/hide/restart, clicks restored")
+          local menu=controls.RASPUIRogueCombatMenu
+          inventory[12404]=2
+          fighting=true events.PLAYER_REGEN_DISABLED()
+          assert(not display.visible)
+          effectsFor(0,900000,301000) C_Timer.tick() assert(not display.visible)
+          effectsFor(0,900000,300000) C_Timer.tick() assert(display.visible and display.mouse and display.lt.text=="5:00" and display.left.texture==12404)
+          display.scripts.OnClick() assert(menu.visible)
+          local stone=controls.RASPUIRogueInspect7
+          assert(stone.visible and stone.n==2)
+          stone.scripts.OnClick(stone,"RightButton") assert(stone.mark.visible)
+          fighting=false events.PLAYER_REGEN_ENABLED()
+          assert(not display.mouse and not menu.visible and p.visible and controls.RASPUIRoguePoison7.ready.visible)
+          raid=false fighting=true events.PLAYER_REGEN_DISABLED()
+          assert(not display.visible)
+          effectsFor(0,300000,900000) C_Timer.tick()
+          assert(display.visible and display.lt.text=="5:00")
+          display.scripts.OnClick() assert(menu.visible and not stone.visible)
+          display.scripts.OnClick() assert(not menu.visible)
+          fighting=false events.PLAYER_REGEN_ENABLED() assert(not p.visible and m.visible)
+          print("PASS mid-combat 5:00 poison and raid stone, click, selection, exit and cancel")
+          local key=controls.RASPUIRoguePoisonKey.scripts.OnClick
+          local function press(v) key(nil,"LeftButton",v) end
+          assert(bound=="F8")
+          effectsFor(0,600000,0) effectsFor(1,600000,0) C_Timer.tick()
+          assert(not display.visible)
+          press(true) assert(display.visible and m.visible) press(false) assert(not display.visible)
+          local callbacks={}
+          local edit={text="F8",GetText=function(s) return s.text end,SetText=function(s,v) s.text=v end,ClearFocus=noop}
+          local function options()
+           poisonOptions({label=noop,field=function() return edit end,status=noop,line=noop,refresh=noop,btn=function(x,y,w,t,f) callbacks[x]=f end})
+          end
+          options() callbacks[478]() assert(cfg.poisonToggle)
+          press(true) press(true) press(false) assert(display.visible)
+          press(true) press(false) assert(not display.visible)
+          edit.text="F9" callbacks[552]() assert(bound=="F8")
+          edit.text="shift+f7" callbacks[552]() assert(bound=="SHIFT-F7" and cfg.poisonKey==bound)
+          fighting=true events.PLAYER_REGEN_DISABLED()
+          press(true) press(false) assert(display.visible and display.mouse)
+          press(true) press(false) assert(not display.visible)
+          effectsFor(0,300000,0) press(true) press(false) press(true) press(false) assert(display.visible)
+          fighting=false events.PLAYER_REGEN_ENABLED()
+          callbacks[478]() press(true) press(false) assert(display.visible)
+          callbacks[656]() assert(not bound and cfg.poisonKey=="")
+          print("PASS F8 hold, toggle, repeat, conflict, remap, combat, automatic priority, unbind")
+          TEST
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          lua5.1 test.lua
+          lua5.1 poison-test.lua
+          mv Locks.lua RASPUI_Pockets/
+          for f in RASPUI_Pockets/*.lua; do luac5.1 -p "$f"; done
+          sha256sum -c sources
+          zip -qr RASPUI_Pockets.zip RASPUI_Pockets
+          unzip -t RASPUI_Pockets.zip
+          sha256sum RASPUI_Pockets.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pockets-2078
+          path: |
+            RASPUI_Pockets.zip
+            checksum
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pockets-2078
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          tag=addon-RASPUI_Pockets-v2.0.78
+          gh release create "$tag" RASPUI_Pockets.zip --latest=false --target "$GITHUB_SHA" --title "RASPUI Robar 2.0.78" --notes "Robar > Venenos. F8 si está libre, tecla configurable y modos mantener o alternar. Menú en combate con confirmación al salir. Venenos por mano con aviso a los cinco minutos. En banda incluye piedras de afilar disponibles. Clic izquierdo para la principal y derecho para la secundaria. Si falta el veneno, el clic intenta crear una unidad del mayor rango aprendido y puede consumir materiales. Si tarda en cargar, vuelve a pulsar el botón turquesa. Pruebas simuladas, pendiente de comprobar en WoW Forever. Ganzúas inspirado en EasyLockpick de Stumper_Gaming."
+          gh release download "$tag" -p RASPUI_Pockets.zip -D verify
+          cmp RASPUI_Pockets.zip verify/RASPUI_Pockets.zip
+
