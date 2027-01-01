@@ -1,0 +1,28 @@
+name: RASPUI Check panel packages
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-legacy-panels-2098.yml']
+permissions:
+  contents: read
+concurrency: raspui-legacy-panels-2098
+env:
+  MODULES: RASPUI_Farm RASPUI_Stats RASPUI_Mail RASPUI_Fog
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-v2.0.0-beta1.91 -p RASPUI_Farm.zip
+          gh release download addon-v2.0.31 -p RASPUI_Fog.zip
+          gh release download addon-RASPUI_Mail-v2.0.1 -p RASPUI_Mail.zip
+          for n in Farm Fog Mail; do unzip -qo RASPUI_$n.zip; done
+          find RASPUI_Farm RASPUI_Fog -name '*.lua' -exec sha256sum {} \;
+          grep -rnE 'local function|registerPanel|openFarm|db\.(log|gold|prices|cut)|^return' --include='*.lua' RASPUI_Farm |tail -80
+          grep -nE 'function M\.|M\.db|M\.list|\.title|M\.open=' RASPUI_Mail/Mail/Core.lua |tail -20
+          grep -nE 'function|registerPanel' RASPUI_Fog/Fog.lua
