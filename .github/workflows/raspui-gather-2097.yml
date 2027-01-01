@@ -1,0 +1,789 @@
+name: RASPUI Gather 2.0.97
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-gather-2097.yml']
+permissions:
+  contents: read
+concurrency: raspui-gather-2097
+env:
+  MODULES: RASPUI_Gather
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_Gather-v2.0.88 -p RASPUI_Gather.zip -D base
+          unzip -qo base/RASPUI_Gather.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Test filters and report
+        run: |
+          set -eu
+          cat > RASPUI_Gather/Panel.lua <<'END_SOURCE'
+          local _,N=...
+          local S=RASPUIShared
+          if not S or not S.registerPanel then return end
+          local mint,gold="54e4d3","ffd181"
+          local ores={[201]="Copper",[202]="Tin",[203]="Iron",[204]="Silver",[205]="Gold",[206]="Mithril",[207]="Ooze Covered Mithril",[208]="Truesilver",[209]="Ooze Covered Silver",[210]="Ooze Covered Gold",[211]="Ooze Covered Truesilver",[212]="Ooze Covered Rich Thorium",[213]="Ooze Covered Thorium",[214]="Small Thorium",[215]="Rich Thorium",[217]="Dark Iron",[218]="Lesser Bloodstone",[219]="Incendicite",[225]="Large Obsidian Chunk",[226]="Small Obsidian Chunk",[4201]="Heavy Thorium"}
+          local function byName(a,b) return a.name<b.name end
+          local function font(parent,x,w,color)
+           local t=parent:CreateFontString(nil,"OVERLAY")
+           t:SetFont(S.font,14,"") t:SetPoint("LEFT",x,0) t:SetWidth(w)
+           t:SetJustifyH(color and "RIGHT" or "LEFT") t:SetWordWrap(false)
+           return t
+          end
+          local function list(parent,x,y,w,limit)
+           local f=CreateFrame("Frame",nil,parent)
+           f:SetPoint("TOPLEFT",parent,"TOPLEFT",x,-y)
+           f:SetSize(w,limit*30)
+           f:EnableMouseWheel(true)
+           f.buttons={} f.offset=0
+           function f:paint()
+            self.offset=math.max(0,math.min(self.offset,#self.data-limit))
+            for j,b in ipairs(self.buttons) do
+             local r=self.data[j+self.offset]
+             b.row=r
+             if r then
+              b.title:SetText("|cff"..(r.color or "ffffff")..r.name.."|r")
+              b.value:SetText("|cff"..mint..tostring(r.value or "").."|r")
+              b.bg:SetColorTexture(.18,.46,.43,r.active and .55 or j%2==0 and .12 or .05)
+              b:Show()
+             else b:Hide() end
+            end
+           end
+           function f:load(rows,click,reset)
+            self.data=rows self.click=click
+            if reset then self.offset=0 end
+            self:paint()
+           end
+           local function wheel(_,delta)
+            if f.onWheel then f.onWheel() end
+            f.offset=f.offset-delta
+            f:paint()
+           end
+           f:SetScript("OnMouseWheel",wheel)
+           for i=1,limit do
+            local b=CreateFrame("Button",nil,f)
+            b:SetPoint("TOPLEFT",0,-(i-1)*30) b:SetSize(w,29)
+            b.bg=b:CreateTexture(nil,"BACKGROUND") b.bg:SetAllPoints()
+            b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.33,.9,.83,.15)
+            b.title=font(b,8,w-90) b.value=font(b,w-80,71,true)
+            b:EnableMouseWheel(true) b:SetScript("OnMouseWheel",wheel)
+            b:SetScript("OnClick",function() if f.click and b.row then f.click(b.row,i) end end)
+            f.buttons[i]=b
+           end
+           return f
+          end
+          local function dropdown(layer,anchor,rows,fn)
+           local p=layer.popup
+           if p and p:IsShown() and p.anchor==anchor then p:Hide() return end
+           if not p then
+            p=CreateFrame("Frame",nil,layer,"BackdropTemplate")
+            layer.popup=p
+            p:SetFrameStrata("FULLSCREEN_DIALOG") p:EnableMouse(true)
+            p:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+            p:SetBackdropColor(.07,.10,.12,1) p:SetBackdropBorderColor(.33,.89,.83,1)
+            p:SetClampedToScreen(true)
+            p:RegisterEvent("GLOBAL_MOUSE_DOWN")
+            p:SetScript("OnEvent",function(self)
+             if self:IsVisible() and not self:IsMouseOver() and not self.anchor:IsMouseOver() then self:Hide() end
+            end)
+            p.inner=list(p,4,4,362,9)
+           end
+           p.anchor=anchor
+           p:SetSize(370,8+30*math.min(9,#rows))
+           p:ClearAllPoints()
+           if anchor:GetBottom() and anchor:GetBottom()<p:GetHeight()+10 then
+            p:SetPoint("BOTTOMRIGHT",anchor,"TOPRIGHT",0,2)
+           else p:SetPoint("TOPRIGHT",anchor,"BOTTOMRIGHT",0,-2) end
+           p.inner:SetHeight(30*math.min(9,#rows))
+           p.inner:load(rows,fn,true) p:Show()
+          end
+          local function filters(u,layer,db)
+           local mine,herb=N.professions()
+           db.hiddenNodes=db.hiddenNodes or {}
+           local hidden=db.hiddenNodes
+           local function toggle(x,y,text,k)
+            u.label(x,y,135,26,text,15)
+            u.btn(x+135,y,42,db[k] and "On" or "Off",function()
+             db[k]=not db[k] N.filtersChanged() u.refresh()
+            end)
+           end
+           for _,k in ipairs({"world","mini","ore","plants"}) do if db[k]==nil then db[k]=true end end
+           u.label(240,142,360,27,"Map filters",15,gold)
+           u.label(655,142,360,27,"Active professions",15,gold)
+           toggle(240,186,"World map","world") toggle(240,228,"Minimap","mini")
+           local function selector(y,kind,rows)
+            table.sort(rows,byName)
+            local function paint(r)
+             r.active=not hidden[r.code]
+             r.value=r.active and "On" or "Off"
+            end
+            for _,r in ipairs(rows) do paint(r) end
+            local anchor
+            anchor=u.btn(850,y,210,kind,function()
+             dropdown(layer,anchor,rows,function(r)
+              hidden[r.code]=not hidden[r.code] or nil
+              paint(r) layer.popup.inner:paint() N.filtersChanged()
+             end)
+            end)
+           end
+           if mine then
+            toggle(655,186,"Mining nodes","ore")
+            toggle(240,270,"Current Map","currentOre")
+            local rows={}
+            for code in pairs(N.Ore) do rows[#rows+1]={code=code,name=ores[code] or tostring(code)} end
+            selector(186,"Select mines",rows)
+           end
+           if herb then
+            toggle(655,228,"Herbs","plants")
+            local rows={}
+            for _,v in ipairs(N.HerbData.plants) do rows[#rows+1]={code=v.code,name=v.name} end
+            selector(228,"Select herbs",rows)
+           end
+           u.line(435,"Local records   "..#(db.rows or {}))
+          end
+          local function report(u,layer,G)
+           local colors={}
+           for i=1,(GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers() or 0) do
+            local name,_,_,_,_,_,_,_,_,_,class=GetGuildRosterInfo(i)
+            local full=G.fullName(name)
+            local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+            if full and c then colors[full]=string.format("%02x%02x%02x",math.floor(c.r*255+.5),math.floor(c.g*255+.5),math.floor(c.b*255+.5)) end
+           end
+           local people=N.report()
+           if not layer.people then
+            layer.people=list(layer,235,174,397,13)
+            layer.plants=list(layer,657,174,397,13)
+            layer.people.onWheel=function() if layer.popup then layer.popup:Hide() end end
+           end
+           local who
+           for _,p in ipairs(people) do
+            p.value=p.n p.color=colors[p.name]
+            p.active=p.name==layer.selected
+            if p.active then who=p end
+           end
+           local z=who and who.index[layer.zone]
+           local rows={}
+           if z then
+            local totals={}
+            for _,q in ipairs(z.spots) do
+             for k,n in pairs(q.herbs) do totals[k]=(totals[k] or 0)+n end
+            end
+            for k,n in pairs(totals) do
+             local plant=N.HerbData.plants[k]
+             rows[#rows+1]={name=plant and plant.name or tostring(k),value=n}
+            end
+            table.sort(rows,function(a,b) if a.value==b.value then return byName(a,b) end return a.value>b.value end)
+           end
+           u.label(240,130,300,30,"Characters",15,gold)
+           u.label(545,130,78,30,"Nodes",15,gold,"RIGHT")
+           u.label(665,130,300,30,z and z.name or "Herbs",15,gold)
+           u.label(967,130,78,30,"Nodes",15,gold,"RIGHT")
+           if #people==0 then u.label(243,180,360,26,"No shared records yet.",14) end
+           if not z then u.label(665,180,362,26,"Select a character and a map.",14) end
+           layer.people:load(people,function(p,i)
+            local maps={}
+            for _,m in ipairs(p.maps) do maps[#maps+1]={name=m.name,id=m.id,value=m.n,active=p.active and m.id==layer.zone} end
+            dropdown(layer,layer.people.buttons[i],maps,function(m)
+             layer.selected=p.name layer.zone=m.id layer.plants.offset=0
+             layer.popup:Hide() u.refresh()
+            end)
+           end)
+           layer.plants:load(rows)
+           u.btn(885,578,150,"Refresh",u.refresh)
+          end
+          local function render(u,tab)
+           local G=N.GuildHerbs
+           if not G or not N.report or not RaspuGatherDB then return u.line(154,"Reload UI to activate Gather.") end
+           if tab==2 then u.line(150,G.label()) return end
+           local layer=u.mount(tab==1 and "Gather.filters" or "Gather.report")
+           if layer.popup then layer.popup:Hide() end
+           if tab==1 then filters(u,layer,RaspuGatherDB) else report(u,layer,G) end
+          end
+          S.registerPanel("Gather","Gather",{"Map","Guild","Report"},render)
+          S.openGather=function() S.selectPanel("Gather",3) end
+          if N.report then SlashCmdList.RASPUINFORME=S.openGather end
+          END_SOURCE
+          echo '5ece8258c113ae605b7f86a1b117c800e5282e100680f10366fe4ba86600b9c8  RASPUI_Gather/Panel.lua' | sha256sum -c -
+          cat > RASPUI_Gather/Pins.lua <<'END_SOURCE'
+          local _,N=...
+          local G=N.GuildHerbs
+          local aliases={[36]=1428,[83]=1452,[76]=1447,[78]=1449}
+          local herb,mine,revision=false,false,0
+          local history,seen,scope,sharing={}, {},nil,nil
+          local cache,icons={},{}
+          local function profession()
+           local h,m=false,false
+           local function check(id,name)
+            if id==182 or name=="Herbalism" or name=="Herboristería" or name=="Herboristeria" then h=true end
+            if id==186 or name=="Mining" or name=="Minería" or name=="Mineria" then m=true end
+           end
+           if GetProfessions and GetProfessionInfo then
+            for _,i in pairs({GetProfessions()}) do
+             local name,_,_,_,_,_,id=GetProfessionInfo(i)
+             check(id,name)
+            end
+           end
+           if GetNumSkillLines and GetSkillLineInfo then
+            for i=1,GetNumSkillLines() do check(nil,GetSkillLineInfo(i)) end
+           end
+           local known=IsPlayerSpell or IsSpellKnown or (C_SpellBook and C_SpellBook.IsSpellKnown)
+           if known then
+            h=h or known(2383) or known(2366)
+            m=m or known(2580) or known(2575)
+           end
+           if h~=herb or m~=mine then herb,mine=h,m end
+          end
+          local function remember(map,k,x,y)
+           local p=N.HerbData.plants[tonumber(k)]
+           map,x,y=tonumber(map),tonumber(x),tonumber(y)
+           if not p or not map or map<=0 or not x or not y or x>10000 or y>10000 or x+y==0 then return end
+           map=aliases[map] or map
+           local t=history[map] or {};history[map]=t
+           local key=p.code*1e9+x*10001+y
+           if not t[key] then
+            t[key]={x=x/10000,y=y/10000,c=p.code}
+            cache[map]=nil;revision=revision+1
+           end
+          end
+          local function ingest(rows,own)
+           for i=(seen[rows] or 0)+1,#rows do
+            local m,k,x,y
+            if own then
+             m,k,x,y=rows[i]:match("^RH2,[^,]+,%d+,%d+,(%d+),%d+,RECOGIDA,(%d+),(%d+),(%d+),")
+            else
+             m,k,x,y=rows[i]:match("^(%d+),(%d+),%d+,%d+,R,(%d+),(%d+),")
+            end
+            if m then remember(m,k,x,y) end
+           end
+           seen[rows]=#rows
+          end
+          local function sync()
+           local s=G.currentRecords()
+           local on=s and s.on
+           if scope~=s or sharing~=on then
+            scope,sharing=s,on
+            history,seen,cache={},{},{}
+            revision=revision+1
+           end
+           if RaspuGatherDB and RaspuGatherDB.rows then ingest(RaspuGatherDB.rows,true) end
+           if on then for _,rows in pairs(s.logs) do ingest(rows,false) end end
+          end
+          local function priority(c)
+           if c==4201 then return 3 end
+           if c==215 or c==212 then return 2 end
+           return 0
+          end
+          local function selected(c)
+           local d=RaspuGatherDB
+           return not (d and d.hiddenNodes and d.hiddenNodes[c])
+          end
+          function N.professions() profession() return mine,herb end
+          local function points(m)
+           if cache[m] then return cache[m] end
+           local result,grid={},{}
+           local function add(x,y,c)
+            local a,b=math.floor(x*500),math.floor(y*500)
+            for i=a-1,a+1 do for j=b-1,b+1 do
+             local cell=grid[i*1024+j]
+             if cell then for _,p in ipairs(cell) do
+              if p.c==c and (x-p.x)^2+(y-p.y)^2<0.00000064 then return end
+             end end
+            end end
+            local p={x=x,y=y,c=c}
+            local id=a*1024+b
+            grid[id]=grid[id] or {};table.insert(grid[id],p)
+            result[#result+1]=p
+           end
+           local s=N.Atlas[m] or ""
+           for i=1,#s,12 do
+            add(tonumber(s:sub(i,i+3))/10000,tonumber(s:sub(i+4,i+7))/10000,tonumber(s:sub(i+8,i+11)))
+           end
+           for _,p in pairs(history[m] or {}) do add(p.x,p.y,p.c) end
+           -- The atlas retains all alternatives. Only the displayed ore is selected.
+           local best,chosen={},{}
+           for _,p in ipairs(result) do
+            if N.Ore[p.c] and selected(p.c) then
+             local key=math.floor(p.x*10000+.5)*10001+math.floor(p.y*10000+.5)
+             local prev=best[key]
+             if not prev or priority(p.c)>priority(prev.c) then best[key]=p end
+            end
+           end
+           for _,p in ipairs(result) do
+            local key=math.floor(p.x*10000+.5)*10001+math.floor(p.y*10000+.5)
+            local top=best[key]
+            if not N.Ore[p.c] or not top or priority(top.c)==0 or top==p then chosen[#chosen+1]=p end
+           end
+           result=chosen
+           table.sort(result,function(a,b)
+            local u,v=priority(a.c),priority(b.c)
+            if u~=v then return u<v end
+            if a.x~=b.x then return a.x<b.x end
+            if a.y~=b.y then return a.y<b.y end
+            return a.c<b.c
+           end)
+           cache[m]=result
+           return result
+          end
+          local function icon(c)
+           if icons[c] then return icons[c] end
+           local item=c==4201 and 248815 or N.Herb[c] or N.Ore[c]
+           local get=C_Item and C_Item.GetItemIconByID or GetItemIcon
+           local id=get and get(item)
+           if not id then
+            local info=C_Item and C_Item.GetItemInfoInstant or GetItemInfoInstant
+            if info then id=select(5,info(item)) end
+           end
+           if c==4201 and not id then id=3608331 end
+           icons[c]=id
+           return id or (N.Herb[c] and 134400 or 134566)
+          end
+          local current
+          local function visible(c,m)
+           local d=RaspuGatherDB or {}
+           if not selected(c) then return false end
+           if N.Herb[c] then return d.plants~=false and herb end
+           return d.ore~=false and mine and N.Ore[c] and (not d.currentOre or (aliases[m] or m)==current)
+          end
+          local world,mini,edges={},{},{}
+          local function trim(pool,n)
+           for i=n+1,pool.used or 0 do pool[i]:Hide();if edges[pool[i]] then edges[pool[i]]:Hide() end end
+           pool.used=n
+          end
+          local function draw(pool,parent,n,x,y,size,c,near)
+           if pool==mini then
+            local dot=pool[n]
+            if not dot then
+             dot=parent:CreateTexture(nil,"ARTWORK",nil,1)
+             if dot.SetMouseClickEnabled then dot:SetMouseClickEnabled(false) end
+             if dot.SetMouseMotionEnabled then dot:SetMouseMotionEnabled(false) end
+             dot:SetColorTexture(1,0,1,.85)
+             pool[n]=dot
+            end
+            local px=1/(parent.GetEffectiveScale and parent:GetEffectiveScale() or 1)
+            dot:SetSize(2*px,2*px)
+            dot:ClearAllPoints()
+            dot:SetPoint("CENTER",parent,"CENTER",x,y)
+            dot:Show()
+            return
+           end
+           if N.Ore[c] then
+            local t=pool[n]
+            if not t then
+             t=parent:CreateTexture(nil,"ARTWORK",nil,1)
+             if t.SetMouseClickEnabled then t:SetMouseClickEnabled(false) end
+             if t.SetMouseMotionEnabled then t:SetMouseMotionEnabled(false) end
+             pool[n]=t
+            end
+            if edges[t] then edges[t]:Hide() end
+            t:ClearAllPoints()
+            t:SetPoint("CENTER",parent,"TOPLEFT",x,y)
+            t:SetSize(size,size)
+            t:SetTexture(icon(c))
+            t:SetVertexColor(1,1,1,.80)
+            t:Show()
+            return
+           end
+          
+           local t=pool[n]
+           if not t then
+            t=parent:CreateTexture(nil,"ARTWORK",nil,1)
+            if t.SetMouseClickEnabled then t:SetMouseClickEnabled(false) end
+            if t.SetMouseMotionEnabled then t:SetMouseMotionEnabled(false) end
+            pool[n]=t
+           end
+           t:ClearAllPoints()
+           t:SetPoint("CENTER",parent,pool==mini and "CENTER" or "TOPLEFT",x,y)
+           t:SetSize(size,size)
+           local orePin=pool==mini and N.Ore[c] and not near
+           if pool==mini then t:SetBlendMode(orePin and "ADD" or "BLEND") end
+           local edge=edges[t]
+           local rich=priority(c)>0
+           if rich and not near then
+            if not edge then
+             edge=parent:CreateTexture(nil,"ARTWORK",nil,0)
+             edges[t]=edge
+             edge:SetPoint("CENTER",t,"CENTER",0,0)
+             if edge.SetMouseClickEnabled then edge:SetMouseClickEnabled(false) end
+             if edge.SetMouseMotionEnabled then edge:SetMouseMotionEnabled(false) end
+            end
+            if pool==mini then
+             edge:SetSize(size*1.55,size*1.55)
+             edge:SetTexture("Interface\\AddOns\\RASPUI_Gather\\Ring.tga")
+             edge:SetBlendMode("ADD")
+             if c==4201 then edge:SetVertexColor(.56,1,.08,.72) else edge:SetVertexColor(1,.75,.10,.72) end
+            else
+            edge:SetSize(size*1.25,size*1.25)
+            if c==4201 then edge:SetColorTexture(.56,1,.08,1) else edge:SetColorTexture(1,.75,.10,1) end
+            end
+            edge:Show()
+           elseif edge then
+            edge:Hide()
+           end
+           if near then
+            t:SetTexture("Interface\\AddOns\\RASPUI_Gather\\Ring.tga")
+            if c==4201 then t:SetVertexColor(.56,1,.08,.46)
+            elseif rich then t:SetVertexColor(1,.75,.10,.44)
+            else t:SetVertexColor(.22,1,.91,.37) end
+           else
+            t:SetTexture(icon(c))
+            if orePin then
+             if c==4201 then t:SetVertexColor(.75,1,.48,.42)
+             else t:SetVertexColor(1,1,.85,.42) end
+            elseif c==4201 then t:SetVertexColor(.75,1,.48,1)
+            else t:SetVertexColor(1,1,1,pool==mini and .9 or .92) end
+           end
+           t:Show()
+          end
+          -- World textures must sit above the canvas' tile frames.
+          local previous,canvas,layer
+          local function clearWorld()
+           trim(world,0)
+           if layer then layer:Hide() end
+           previous=nil
+          end
+          local function project(om,m,id,x,y)
+           if om.CanvasFromWorldPos and C_Map.GetWorldPosFromMapPos and CreateVector2D then
+            local continent,pos=C_Map.GetWorldPosFromMapPos(m,CreateVector2D(x,y))
+            if continent and pos then
+             local a,b=pos:GetXY()
+             local u,v=om.CanvasFromWorldPos(continent,a,b)
+             if u and v then return u,v end
+            end
+           end
+           if om.WorldFromMap and om.MapFromWorld then
+            local u,v=om.WorldFromMap(m,x,y)
+            if u and v then return om.MapFromWorld(id,u,v) end
+           end
+          end
+          local function stitched(om,id,width,height,scale,left,top,right,bottom)
+           local n,occupied,visited=0,{},{}
+           local function zone(m)
+            if visited[m] then return end
+            visited[m]=true
+            -- A zone is a rectangle in the stitched projection. Sample interior points.
+            local x,y=project(om,m,id,.25,.25)
+            local a,b=project(om,m,id,.75,.75)
+            if not (x and y and a and b) or a<=x or b<=y then
+             if m~=(aliases[id] or id) then return end
+             x,y,a,b=.25,.25,.75,.75
+            end
+            local dx,dy=2*(a-x),2*(b-y)
+            x,y=x-dx*.25,y-dy*.25
+            if x>right or x+dx<left or y>bottom or y+dy<top then return end
+            for _,p in ipairs(points(m)) do
+             if visible(p.c,m) then
+              local u,v=x+dx*p.x,y+dy*p.y
+              if u>=left and u<=right and v>=top and v<=bottom then
+               local px,py=u*width,v*height
+               local cell=math.floor(px*scale/9)..":"..math.floor(py*scale/9)
+               local rank=priority(p.c)
+               local zoomed=math.abs(dx*width*scale)>=750
+               if zoomed or not occupied[cell] or occupied[cell].rank<rank then
+                if zoomed or not occupied[cell] then n=n+1 end
+                local slot=zoomed and n or (occupied[cell] and occupied[cell].slot or n)
+                occupied[cell]={rank=rank,slot=slot}
+                draw(world,layer,slot,px,-py,13/scale,p.c,false)
+               end
+              end
+             end
+            end
+           end
+           local current=aliases[id] or id
+           if N.Atlas[current] or history[current] then zone(current) end
+           for m in pairs(N.Atlas) do zone(m) end
+           for m in pairs(history) do zone(m) end
+           return n
+          end
+          local function updateMap()
+           local w=WorldMapFrame
+           if (RaspuGatherDB and RaspuGatherDB.world==false) or not w or not w:IsVisible() or not (herb or mine) then clearWorld();return end
+           local scroll=w.ScrollContainer
+           local parent=(w.GetCanvas and w:GetCanvas()) or
+            (scroll and ((scroll.GetCanvas and scroll:GetCanvas()) or scroll.Child))
+           local id=(w.GetMapID and w:GetMapID()) or w.mapID
+           if not parent or not id then clearWorld();return end
+           local width,height=parent:GetSize()
+           if width<=0 or height<=0 then clearWorld();return end
+           if canvas~=parent then
+            clearWorld()
+            canvas=parent
+            if not layer then
+             layer=CreateFrame("Frame",nil,parent)
+             layer:EnableMouse(false)
+             if layer.EnableMouseWheel then layer:EnableMouseWheel(false) end
+            else
+             layer:ClearAllPoints()
+             layer:SetParent(parent)
+            end
+            layer:SetAllPoints(parent)
+           end
+           local om=OpenMapAPI
+           local active=om and om.major==1 and om.IsStitched and om.IsStitched()
+           local level=parent:GetFrameLevel()+12
+           if active then level=math.max(level,(om.ArtTopLevel and om.ArtTopLevel() or 2015)+2) end
+           if layer:GetFrameLevel()~=level then layer:SetFrameLevel(level) end
+           layer:Show()
+           local scale=(w.GetCanvasScale and w:GetCanvasScale()) or
+            (scroll and scroll.GetCanvasScale and scroll:GetCanvasScale()) or parent:GetScale() or 1
+           local key=table.concat({id,width,height,scale,revision,herb and 1 or 0,mine and 1 or 0},":")
+           if active then
+            local l,t,r,b=-2,-2,3,3
+            if scroll and scroll.GetLeft and parent.GetLeft and parent:GetLeft() and scroll:GetLeft() then
+             local ratio=scroll:GetEffectiveScale()/parent:GetEffectiveScale()
+             local pad=16/math.max(.1,scale)
+             l=(scroll:GetLeft()*ratio-parent:GetLeft()-pad)/width
+             r=(scroll:GetRight()*ratio-parent:GetLeft()+pad)/width
+             t=(parent:GetTop()-scroll:GetTop()*ratio-pad)/height
+             b=(parent:GetTop()-scroll:GetBottom()*ratio+pad)/height
+            end
+            local u,v,z
+            if om.GetView then u,v,z=om.GetView() end
+            key=table.concat({key,"open",level,l,t,r,b,u or 0,v or 0,z or 0},":")
+            if previous==key then return end
+            local ok,count=pcall(stitched,om,id,width,height,math.max(.1,scale),l,t,r,b)
+            if ok then trim(world,count);previous=key;return end
+           end
+           if previous==key then return end
+           local n=0
+           for _,p in ipairs(points(aliases[id] or id)) do
+            if visible(p.c,id) then
+             n=n+1;draw(world,layer,n,width*p.x,-height*p.y,13/math.max(.1,scale),p.c,false)
+            end
+           end
+           trim(world,n);previous=key
+          end
+          local diameters={466.667,400,333.333,266.667,200,133.333}
+          local indoor={300,240,180,120,80,50}
+          local function updateMini()
+           local mm=Minimap
+           if (RaspuGatherDB and RaspuGatherDB.mini==false) or not mm or not mm:IsVisible() or not (herb or mine) then trim(mini,0);return end
+           local m,x,y=N.visitPosition()
+           if not m then trim(mini,0);return end
+           local width,height=C_Map.GetMapWorldSize(m)
+           if not width or width<=0 or not height or height<=0 then
+            local raw=C_Map.GetBestMapForUnit("player")
+            if raw and raw~=m then width,height=C_Map.GetMapWorldSize(raw) end
+           end
+           if not width or width<=0 or not height or height<=0 then trim(mini,0);return end
+           local radius
+           if C_Minimap and C_Minimap.GetViewRadius then
+            local ok,value=pcall(C_Minimap.GetViewRadius)
+            if ok and not (issecretvalue and issecretvalue(value)) and type(value)=="number" and value>1 then radius=value end
+           end
+           if not radius or radius<=0 then
+            local sizes=IsIndoors and IsIndoors() and indoor or diameters
+            radius=(sizes[mm:GetZoom()+1] or sizes[1])/2
+           end
+           local size=math.min(mm:GetWidth(),mm:GetHeight())/2
+           local rot=GetCVarBool or (C_CVar and C_CVar.GetCVarBool)
+           local angle=rot and rot("rotateMinimap") and GetPlayerFacing() or 0
+           local sin,cos=math.sin(angle),math.cos(angle)
+           local n=0
+           for _,p in ipairs(points(m)) do
+            if visible(p.c,m) then
+             local dx,dy=(p.x-x/100)*width,(y/100-p.y)*height
+             local d=dx*dx+dy*dy
+             local near=d<=100^2
+             local margin=near and 9 or 6
+             if d<radius^2 and d*size^2<(size-margin)^2*radius^2 then
+              n=n+1
+              draw(mini,mm,n,(dx*cos+dy*sin)*size/radius,(dy*cos-dx*sin)*size/radius,near and 18 or 10,p.c,near)
+             end
+            end
+           end
+           trim(mini,n)
+          end
+          local function refreshZone()
+           local raw=C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+           local id=aliases[raw] or raw
+           if current~=id then current=id previous=nil end
+          end
+          function N.filtersChanged()
+           cache={} previous=nil revision=revision+1
+           refreshZone()
+           updateMini() updateMap()
+          end
+          local f=CreateFrame("Frame")
+          local dt,slow,ready=0,0,false
+          for _,event in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","SKILL_LINES_CHANGED","SPELLS_CHANGED","PLAYER_GUILD_UPDATE","ZONE_CHANGED_NEW_AREA"}) do
+           f:RegisterEvent(event)
+          end
+          f:SetScript("OnEvent",function(_,event)
+           if event=="PLAYER_LOGIN" or event=="PLAYER_ENTERING_WORLD" then ready=true end
+           slow=5;previous=nil
+          end)
+          f:SetScript("OnUpdate",function(_,elapsed)
+           if not ready then return end
+           dt=dt+elapsed;slow=slow+elapsed
+           if dt<.15 then return end
+           dt=0
+           if slow>=1 then
+            slow=0;profession();sync()
+           end
+           refreshZone();updateMini();updateMap()
+          end)
+          END_SOURCE
+          echo '958eeb3c36c9fdc616626e3888e6abc13cf5b1b89f31baa8853ae128447338a6  RASPUI_Gather/Pins.lua' | sha256sum -c -
+          cat > gtest.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local render
+          local N={}
+          SlashCmdList={}
+          RASPUIShared={registerPanel=function(_,_,_,f)render=f end}
+          RaspuGatherDB={rows={}}
+          local state={logs={a={}},byCharacter={a={}},on=true}
+          local current=36
+          C_Map={GetMapInfo=function(id)return {name="Zone "..id}end,GetBestMapForUnit=function()return current end}
+          GetNumGuildMembers=function()return 1 end
+          GetGuildRosterInfo=function()return "Raspu Sitoh",nil,nil,nil,nil,nil,nil,nil,nil,nil,"ROGUE" end
+          RAID_CLASS_COLORS={ROGUE={r=1,g=.96,b=.41}}
+          N.GuildHerbs={currentRecords=function()return state end,fullName=function(s)return s end,label=function()return "Guild" end}
+          for i=1,30 do
+           state.logs.a[i]="1428,"..i..",1,100,R,1,1,1,1"
+           state.byCharacter.a[i]="Raspu Sitoh"
+           state.logs.a[30+i]="1428,1,1,100,R,1,1,1,1"
+           state.byCharacter.a[30+i]="Player "..i
+          end
+          GetProfessions=function()return 1,2 end
+          GetProfessionInfo=function(i)return i==1 and "Mining" or "Herbalism" end
+          for _,k in ipairs({"HerbData","Resources","Informe","Pins","Panel"}) do
+           local fn=assert(loadfile("RASPUI_Gather/"..k..".lua"))
+           if k=="Pins" then
+            local h=io.open("RASPUI_Gather/Pins.lua")
+            fn=assert(load(h:read("*a").."\nN.testVisible=visible N.points=points"));h:close()
+           end
+           fn("RASPUI_Gather",N)
+          end
+          local layers,cmd={},{}
+          local u={line=noop,label=noop,btn=function(x,y,w,t,cb)cmd[x..":"..y]=cb return CreateFrame("Button")end,mount=function(k)layers[k]=layers[k] or CreateFrame("Frame") return layers[k]end}
+          local tab=1
+          u.refresh=function()cmd={} render(u,tab)end
+          u.refresh()
+          cmd["850:186"]()
+          local l=layers["Gather.filters"]
+          local m=l.popup.inner
+          assert(#m.data==21)
+          m.buttons[1]:emit("OnClick")
+          assert(RaspuGatherDB.hiddenNodes[m.data[1].code] and l.popup:IsShown())
+          cmd["850:228"]()
+          assert(#m.data==30)
+          m.buttons[2]:emit("OnClick")
+          assert(RaspuGatherDB.hiddenNodes[m.data[2].code])
+          cmd["375:270"]()
+          assert(N.testVisible(215,1428) and not N.testVisible(215,1452) and N.testVisible(426,1452))
+          current=83 N.filtersChanged()
+          assert(N.testVisible(215,1452) and not N.testVisible(215,1428))
+          N.Atlas={[1452]="500050000215500050000214"}
+          RaspuGatherDB.hiddenNodes[215]=true N.filtersChanged()
+          local small=false
+          for _,p in ipairs(N.points(1452))do if p.c==214 and N.testVisible(p.c,1452) then small=true end end
+          assert(small)
+          tab=2 u.refresh() assert(not next(cmd) and state.on)
+          tab=3 u.refresh()
+          local r=layers["Gather.report"]
+          assert(r.people.data[1].color and r.people.data[1].n==30)
+          r.people.buttons[1]:emit("OnClick")
+          assert(r.popup.inner.data[1].value==30)
+          r.popup.inner.buttons[1]:emit("OnClick")
+          assert(#r.plants.data==30 and r.plants.data[1].value==1)
+          r.plants.buttons[1]:emit("OnMouseWheel",-1)
+          assert(r.plants.offset==1 and r.people.offset==0)
+          r.people:emit("OnMouseWheel",-2)
+          assert(r.plants.offset==1 and r.people.offset==2)
+          print("PASS independent scrolling, filters, map change, alternate ore, totals, Guild")
+          END_SOURCE
+          echo 'f297b283d24621ec3ff7784e3c2e9a43e370281d03be277f8451afb6fa70a03e  gtest.lua' | sha256sum -c -
+          for f in RASPUI_Gather/*.lua; do luac5.1 -p "$f"; done
+          lua5.3 gtest.lua
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.97/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.97' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-gather-2097
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-gather-2097
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.97"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.97" --notes "RASPUI 2.0.97. Gather. Filtros individuales de minería y herboristería, Current Map para minas, informe por personaje y mapa con rueda independiente. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
