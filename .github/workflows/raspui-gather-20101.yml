@@ -1,0 +1,253 @@
+name: RASPUI Gather 2.0.101
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-gather-20101.yml']
+permissions:
+  contents: read
+concurrency: raspui-gather-20101
+env:
+  MODULES: RASPUI_Gather
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_Gather-v2.0.97 -p RASPUI_Gather.zip -D base
+          unzip -qo base/RASPUI_Gather.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Test guild sync and report
+        run: |
+          set -eu
+          patch -p1 <<'PATCH'
+          diff --git a/RASPUI_Gather/GuildHerbs.lua b/RASPUI_Gather/GuildHerbs.lua
+          index eb2905e..8b0879a 100644
+          --- a/RASPUI_Gather/GuildHerbs.lua
+          +++ b/RASPUI_Gather/GuildHerbs.lua
+          @@ -13,6 +13,11 @@ local root,key,state,changed,previous
+           local queue,sending,requests={}, {}, {}
+           local timer,heartbeat,dirty,refreshAfter=0,0,false,0
+           local live,latest
+          +local untilIdle,revision=0,0
+          +local function progress()
+          + revision=revision+1
+          + if untilIdle>0 then untilIdle=GetTime()+15 end
+          +end
+           -- Forever returns given name, family name, realm. Some clients already
+           -- include the family name in the first field.
+           local function part(s)
+          @@ -103,6 +108,7 @@ local function refresh()
+             state={id=GetServerTime().."-"..math.random(100000,999999),logs={},count=0,on=true}
+             root[key]=state
+            end
+          + untilIdle=0;revision=revision+1
+            queue={};sending={};requests={};heartbeat=0;dirty=true;refreshAfter=0
+           end
+           function G.init(db,fn,onLive)
+          @@ -123,8 +129,24 @@ function G.setSharing(on)
+            refresh()
+            if not key then return end
+            state.on=on
+          + untilIdle=0;revision=revision+1
+            queue={};sending={};requests={};heartbeat=0;dirty=true;refreshAfter=0
+           end
+          +function G.syncStatus()
+          + if not root or not active() then return revision,false,G.label() end
+          + if untilIdle>0 and GetTime()>=untilIdle then untilIdle=0 end
+          + return revision,untilIdle>0
+          +end
+          +function G.syncNow()
+          + if not root then return end
+          + refresh()
+          + local _,busy=G.syncStatus()
+          + if not active() or busy then return end
+          + -- Reuse the guild discovery protocol, ahead of queued history.
+          + if not sending["?"] then table.insert(queue,1,"?");sending["?"]=true end
+          + untilIdle=GetTime()+15
+          + return true
+          +end
+           local function parse(row)
+            local m,k,l,t,e,x,y,a,b=row:match("^(%d+),(%d+),(%d+),(%d+),([PRV]),(%d+),(%d+),(%d+),(%d+)$")
+            if not m then return end
+          @@ -171,7 +193,7 @@ local function receive(msg,sender)
+            if valid(aid) then
+             local i=tonumber(seq)
+             if aid~=state.id and state.logs[aid] and state.logs[aid][i]==body and body:find(",R,",1,true) and not creditAt(aid,i) and #who<=60 and not who:find("[%c|]") and full(who) then
+          -   G.credit(state,aid,i,who);dirty=true
+          +   G.credit(state,aid,i,who);dirty=true;progress()
+             end
+             return
+            end
+          @@ -196,6 +218,7 @@ local function receive(msg,sender)
+             local n=tonumber(num)
+             if op=="H" and to~=state.id and id~=state.id and n>#list then
+              if (requests[id] or 0)<=GetServerTime() then
+          +    if untilIdle>0 then untilIdle=GetTime()+30 end
+               add("Q "..to.." "..id.." "..(#list+1));requests[id]=GetServerTime()+8
+              end
+             elseif op=="Q" and to==state.id and n>=1 and n<=#list then
+          @@ -225,7 +248,7 @@ local function receive(msg,sender)
+            end
+            list[#list+1]=row;state.logs[origin]=list
+            if msg:sub(1,1)=="L" then pcall(G.credit,state,origin,n,sender) end
+          - state.count=state.count+1;dirty=true;requests[origin]=nil
+          + progress();state.count=state.count+1;dirty=true;requests[origin]=nil
+           end
+           local f=CreateFrame("Frame")
+           f:RegisterEvent("CHAT_MSG_ADDON")
+          @@ -251,7 +274,7 @@ function G.credit(s,id,n,name)
+            if not name then return end
+            s.byCharacter=s.byCharacter or {}
+            local a=s.byCharacter[id] or {};s.byCharacter[id]=a
+          - if not a[n] then a[n]=name end
+          + if not a[n] then a[n]=name;revision=revision+1 end
+           end
+           function G.currentRecords()
+            if root then refresh() end
+          diff --git a/RASPUI_Gather/Panel.lua b/RASPUI_Gather/Panel.lua
+          index 8f24d51..cea3e56 100644
+          --- a/RASPUI_Gather/Panel.lua
+          +++ b/RASPUI_Gather/Panel.lua
+          @@ -169,7 +169,25 @@ local function report(u,layer,G)
+             end)
+            end)
+            layer.plants:load(rows)
+          - u.btn(885,578,150,"Refresh",u.refresh)
+          + local rev,busy,reason=G.syncStatus()
+          + if reason then u.label(480,578,390,28,reason,14,gold,"RIGHT") end
+          + u.btn(885,578,150,busy and "Sincronizando..." or "Sync",function()
+          +  if not busy then G.syncNow();u.refresh() end
+          + end)
+          + -- Only refresh the visible report, coalescing incoming packets.
+          + if not layer.syncWatch then
+          +  local watch=CreateFrame("Frame",nil,layer)
+          +  layer.syncWatch=watch
+          +  local elapsed=0
+          +  watch:SetScript("OnUpdate",function(self,dt)
+          +   elapsed=elapsed+dt
+          +   if elapsed<1 or (layer.popup and layer.popup:IsShown()) then return end
+          +   elapsed=0
+          +   local r,b,msg=G.syncStatus()
+          +   if r~=self.rev or b~=self.busy or msg~=self.reason then u.refresh() end
+          +  end)
+          + end
+          + layer.syncWatch.rev,layer.syncWatch.busy,layer.syncWatch.reason=rev,busy,reason
+           end
+           local function render(u,tab)
+            local G=N.GuildHerbs
+          diff --git a/RASPUI_Gather/RASPUI_Gather.toc b/RASPUI_Gather/RASPUI_Gather.toc
+          index cd5e372..de60f1f 100644
+          --- a/RASPUI_Gather/RASPUI_Gather.toc
+          +++ b/RASPUI_Gather/RASPUI_Gather.toc
+          @@ -1,5 +1,5 @@
+           ## Interface: 16001, 16002
+          -## Version: 2.0.97
+          +## Version: 2.0.101
+           ## Title: RASPU Gather
+           ## Notes: Mapa y minimapa de plantas y minerales. Herboristería colaborativa. Comparte observaciones con la hermandad por defecto. Comparte el nombre del recolector en reenvíos. Informe con /rgpuntos. Usa /raspugather pausar para desactivarlo.
+           ## SavedVariables: RaspuGatherDB
+          PATCH
+          cat > sync.lua <<'LUA'
+          local now,clients,connected=100,{},false
+          function GetTime() return now end
+          function GetServerTime() return math.floor(now) end
+          function GetGuildInfo() return "guild" end
+          function GetRealmName() return "realm" end
+          function CreateFrame() return {RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end} end
+          local create=CreateFrame
+          local function new(id)
+           local x={HerbData={maps={},plants={[1]={}}},sent=0}
+           clients[#clients+1]=x
+           CreateFrame=function() x.f=create();return x.f end
+           C_ChatInfo={RegisterAddonMessagePrefix=function() return true end,SendAddonMessage=function(p,m,c)
+            assert(c=="GUILD")
+            if m=="?" then x.sent=x.sent+1 end
+            if connected then for _,y in ipairs(clients) do if x~=y then y.f:OnEvent("CHAT_MSG_ADDON",p,m,c,"Raspu Sitoh") end end end
+           end}
+           assert(loadfile("RASPUI_Gather/GuildHerbs.lua"))("",x)
+           x.g=x.GuildHerbs
+           x.g.init({},function() end)
+           x.s=x.g.currentRecords();x.s.id=id
+           return x
+          end
+          local a,b=new("1-1"),new("2-2")
+          for k,n in ipairs({140,30,22,19}) do
+           local id="9-"..k
+           for _,x in ipairs(clients) do
+            local t={};x.s.logs[id]=t
+            for i=1,(x==a and n or ({0,1,5,0})[k]) do
+             t[i]="1,1,0,50,R,"..i..",200,0,0"
+             x.g.credit(x.s,id,i,({[1]="Lola Möntez",[3]="Mew Sitah"})[k])
+            end
+           end
+          end
+          local function tick(n)
+           for i=1,n do now=now+.5;for _,x in ipairs(clients) do x.f:OnUpdate(.5) end end
+          end
+          tick(24);connected=true
+          CreateFrame=create
+          local render,click,label
+          RASPUIShared={registerPanel=function(_,_,_,r)render=r end}
+          RaspuGatherDB={};SlashCmdList={}
+          local function list() return {load=function(self,data) self.data=data end} end
+          local layer={people=list(),plants=list()}
+          local u={mount=function()return layer end,label=function()end,btn=function(_,_,_,l,f) label,click=l,f end}
+          u.refresh=function() render(u,3) end
+          b.report=function()local n=0 for _,v in pairs(b.s.logs) do n=n+#v end return {{name="Test",n=n,index={}}} end
+          assert(loadfile("RASPUI_Gather/Panel.lua"))("",b)
+          u.refresh();assert(label=="Sync" and layer.people.data[1].n==6)
+          click();assert(label=="Sincronizando..." and not b.g.syncNow())
+          tick(80);layer.syncWatch:OnUpdate(2);assert(layer.people.data[1].n>6 and b.sent==2)
+          tick(800);layer.syncWatch:OnUpdate(2)
+          print(label,layer.people.data[1].n,b.s.count,b.sent)
+          assert(label=="Sync" and layer.people.data[1].n==211 and b.s.count==205 and b.sent>2)
+          assert(b.s.byCharacter["9-1"][140]=="Lola Möntez")
+          click();tick(100);assert(b.s.count==205)
+          b.g.setSharing(false);assert(not b.g.syncNow())
+          print("PASS")
+          LUA
+          lua5.3 sync.lua
+          for f in RASPUI_Gather/*.lua; do luac5.1 -p "$f"; done
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.101/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.101' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-gather-20101
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-gather-20101
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.101"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.101" --notes "RASPUI 2.0.101. Gather. Sync manual en Report, actualización automática y reenvío del historial compartido de hermandad. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
