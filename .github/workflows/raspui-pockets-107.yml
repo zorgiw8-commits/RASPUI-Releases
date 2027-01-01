@@ -1,0 +1,63 @@
+name: RASPUI_Pockets 2.0.107
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-pockets-107.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Pockets-v2.0.106 -p RASPUI_Pockets.zip
+          unzip -q RASPUI_Pockets.zip
+          rm RASPUI_Pockets.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Pockets
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('Locks.lua')
+          s=p.read_text()
+          needle='buildCombatMenu()'
+          assert s.count(needle)==2 and 'RASPUIRoguePoisonMenu' in s
+          i=s.rindex(needle)+len(needle)
+          s=s[:i]+"""
+           local outside=CreateFrame("Frame")
+           outside:RegisterEvent("GLOBAL_MOUSE_DOWN")
+           outside:SetScript("OnEvent",function()
+            if combatMenu:IsShown() and not view:IsMouseOver() and not combatMenu:IsMouseOver() then
+             combatMenu:Hide()
+             resetPick()
+            end
+            if panel and panel:IsShown() and not InCombatLockdown() and not main:IsMouseOver() and not panel:IsMouseOver() then
+             pending=nil
+             panel:Hide()
+             resetPick()
+            end
+           end)
+          """+s[i:]
+          p.write_text(s)
+          PY
+          sed -i 's/^## Version:.*/## Version: 2.0.107/' RASPUI_Pockets.toc
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          zip -qr RASPUI_Pockets.zip RASPUI_Pockets
+          unzip -tq RASPUI_Pockets.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Pockets-v2.0.107
+          gh release create "$tag" RASPUI_Pockets.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Pockets 2.0.107' --notes 'Venenos: cerrar al pulsar fuera.'
+          gh release download "$tag" -p RASPUI_Pockets.zip -D verify
+          cmp RASPUI_Pockets.zip verify/RASPUI_Pockets.zip
