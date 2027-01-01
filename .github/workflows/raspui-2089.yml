@@ -1,0 +1,2021 @@
+name: RASPUI 2.0.89
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-2089.yml']
+permissions:
+  contents: read
+concurrency: raspui-2089
+env:
+  MODULES: RASPUI_Pull RASPUI_BiS
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for name in RASPUI RASPUI_Pull RASPUI_Debuffs RASPUI_BiS RASPUI_TigerGang RASPUI_Logs RASPUI_GPS RASPUI_Gather; do
+            gh release download "addon-${name}-v2.0.88" -p "$name.zip" -D base
+            unzip -qo "base/$name.zip"
+          done
+          echo '7f461b214ca1b2454c55942a8fdd83468ec2181bfabe077e81546e5f572c3440  RASPUI_Pull/Main.lua' | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3 ffmpeg
+      - name: Build and verify volume levels
+        run: |
+          set -eu
+          cat > RASPUI_BiS/BiS/Panel.lua <<'END_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("BiS") then return end
+          local _ = ...
+          local S = _G.RASPUIShared
+          local T,W=S.tools,S.widgets
+          local text,button,rect=W.text,W.button,W.rect
+          local classes={{"WARRIOR","Guerrero"},{"PALADIN","Paladín"},{"HUNTER","Cazador"},{"ROGUE","Pícaro"},{"PRIEST","Sacerdote"},{"SHAMAN","Chamán"},{"MAGE","Mago"},{"WARLOCK","Brujo"},{"DRUID","Druida"}}
+          local colors={WARRIOR="c79c6e",PALADIN="f58cba",HUNTER="abd473",ROGUE="fff569",PRIEST="ffffff",SHAMAN="0070de",MAGE="69ccf0",WARLOCK="9482c9",DRUID="ff7d0a"}
+          local function colored(class,label)
+           local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+           local hex=c and c.r and string.format("%02x%02x%02x",math.floor(c.r*255+.5),math.floor(c.g*255+.5),math.floor(c.b*255+.5)) or colors[class]
+           return "|cff"..hex..label.."|r"
+          end
+          local upperNames={WARRIOR="GUERRERO",PALADIN="PALADÍN",HUNTER="CAZADOR",ROGUE="PÍCARO",PRIEST="SACERDOTE",SHAMAN="CHAMÁN",MAGE="MAGO",WARLOCK="BRUJO",DRUID="DRUIDA"}
+          local slots={"Cabeza","Cuello","Hombros","Espalda","Pecho","Muñecas","Manos","Cintura","Piernas","Pies","Anillo 1","Anillo 2","Abalorio 1","Abalorio 2","Arma","Secundaria","A distancia","Reliquia","Camisa","Tabardo"}
+          for _,entry in ipairs(classes) do
+           local native=LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[entry[1]]
+           if native and S.locale~="esES" then
+            entry[2]=native
+            upperNames[entry[1]]=(strupper or string.upper)(native)
+           end
+          end
+          local keys={"HEAD","NECK","SHOULDER","CLOAK","CHEST","WRIST","HAND","WAIST","LEGS","FEET","FINGER","FINGER","TRINKET","TRINKET","WEAPONMAINHAND","WEAPONOFFHAND","RANGED","RELIC","BODY","TABARD"}
+          for i,key in ipairs(keys) do
+           local label=_G["INVTYPE_"..key]
+           if S.locale~="esES" then slots[i]=(type(label)=="string" and label or key)..(i>=11 and i<=14 and (" "..((i-11)%2+1)) or "") end
+          end
+          local frame,db,heading,count,filter,progress,empty,targetButton,returnButton,sourceText
+          local planner,toggle,help,phaseButton
+          local headers={}
+          local tabs,nav,rows={},{},{}
+          local gold,mint="|cffe9bb8a","|cff57dbcb"
+          local function selectButton(b,on)
+           if on then b.fill:SetColorTexture(.09,.30,.29,1) else b.fill:SetColorTexture(.135,.142,.159,1) end
+          end
+          local function tooltip(b)
+           local r=b.entry
+           GameTooltip:SetOwner(b,"ANCHOR_RIGHT")
+           local red,green,blue=S.bisQuality(r[7] or S.bisIDs[r[2]] or r[2])
+           GameTooltip:SetText(r[2],red,green,blue)
+           GameTooltip:AddLine(b.origin,1,1,1,true)
+           if r[5]~="" and S.bisCanEnchant({id=r[7] or S.bisIDs[r[2]]},r[1],db.class) then GameTooltip:AddLine(r[5],.34,.86,.8,true) end
+           if r[6]~="" then GameTooltip:AddLine(LL("Legendaria").." • "..r[6],1,.5,.1,true) end
+           GameTooltip:AddLine(b.equipped and LL("Equipada") or LL("Clic para marcar o desmarcar"),.76,.78,.82)
+           GameTooltip:Show()
+          end
+          local function refresh()
+           GameTooltip:Hide()
+           local list=S.bisLists[db.class]
+           local spec,phase=S.bisPhase(list[db.index],db)
+           if db.inspectName and db.class==db.inspectClass and not db.inspectApplied[spec.slug] then
+            local plan={}
+            for k,it in pairs(db.inspectPlan) do plan[k]=it end
+            db.plans[spec.slug]=plan
+            db.inspectApplied[spec.slug]=true
+           end
+           returnButton:SetShown(db.inspectName~=nil)
+           sourceText:SetShown(db.inspectName==nil)
+           phaseButton.caption:SetText(phase.."   >")
+           for _,c in ipairs(classes) do
+            selectButton(nav[c[1]],db.class==c[1])
+            if db.class==c[1] then heading:SetText("BiS   "..colored(c[1],upperNames[c[1]])) end
+           end
+           for i,b in ipairs(tabs) do
+            b:SetShown(list[i]~=nil)
+            if list[i] then b.caption:SetText(LL(list[i].title)) selectButton(b,i==db.index) end
+           end
+           local worn={}
+           local show=not db.listView
+           for _,h in ipairs(headers) do h:SetShown(not show) end
+           planner(db,spec,show)
+           toggle.caption:SetText(show and LL("Ver lista") or LL("Ver equipo"))
+           if S.bisSync and spec.options and S.bisUpdated and S.bisUpdated[db.phase] then
+            help:SetText(LL("Último cambio").."   •   "..S.bisSync.."     |cff57dbcb"..LL("# Posición en la lista   •   s/d sin porcentaje").."|r")
+           else
+           help:SetText(show and LL("Pasa el ratón por una opción para comparar sus atributos. La selección no cambia tu equipo real.") or LL("Clic para marcar una pieza   •   Pasa el ratón para ver el origen completo y el encantamiento."))
+           end
+           if db.inspectName then
+            help:SetText(LL("Objetivo")..": "..db.inspectName.." · "..LL("Selección temporal · Tus listas originales no cambian."))
+           end
+           for i=1,18 do
+            local link=T.call(GetInventoryItemLink,"player",i)
+            local name=type(link)=="string" and link:match("%[(.-)%]")
+            local id=T.call(GetInventoryItemID,"player",i)
+            name=id and ("id"..id) or name
+            if name then worn[name]=(worn[name] or 0)+1 end
+           end
+           local n,done,total=0,0,#spec.items
+           for _,r in ipairs(spec.items) do
+            local name=r[2]
+            local key=spec.slug..":"..r[1]..":"..name
+            local id=r[7] or S.bisIDs[name]
+            local token=id and ("id"..id) or name
+            if not worn[token] then token=name end
+            local equipped=(worn[token] or 0)>0
+            if equipped then worn[token]=worn[token]-1 end
+            local ok=equipped or db.checked[key]
+            if ok then done=done+1 end
+            if not db.missing or not ok then
+             n=n+1
+             local b=rows[n]
+             b.key,b.entry,b.equipped=key,r,equipped
+             b.origin=r[3]..(r[4]~="" and "  •  "..r[4] or "")
+             b.slot:SetText(gold..slots[r[1]].."|r")
+             b.name:SetText((id and T.call(C_Item and C_Item.GetItemNameByID,id)) or name)
+             b.name:SetTextColor(S.bisQuality(id or name))
+             b.enchant:SetText(id and S.bisCanEnchant({id=id},r[1],db.class) and r[5]~="" and "|cff70dc82"..r[5].."|r" or "")
+             b.source:SetText(b.origin)
+             b.mark:SetText(equipped and mint..LL("Puesto").."|r" or ok and mint..LL("Listo").."|r" or "|cff9da4b0[   ]|r")
+             b:SetShown(not show)
+            end
+           end
+           for i=n+1,#rows do rows[i]:Hide() end
+           empty:SetShown(not show and n==0)
+           count:SetText(mint..done.." / "..total.."|r "..LL("piezas"))
+           progress:SetWidth(math.max(1,164*done/total)) progress:SetShown(done>0)
+           filter.caption:SetText((not show and db.missing) and LL("Ver todas") or LL("Solo pendientes"))
+          end
+          local function build()
+           local p=CreateFrame("Frame","RASPUIBiS",UIParent,"BackdropTemplate")
+           frame=p
+           p:Hide() p:SetSize(930,606) p:SetFrameStrata("DIALOG") p:SetClampedToScreen(true)
+           p:SetMovable(true) p:EnableMouse(true) p:RegisterForDrag("LeftButton")
+           p:SetScript("OnDragStart",p.StartMoving) p:SetScript("OnDragStop",p.StopMovingOrSizing)
+           p:SetPoint("CENTER") table.insert(UISpecialFrames,"RASPUIBiS")
+           p:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+           p:SetBackdropColor(.056,.061,.071,1) p:SetBackdropBorderColor(.49,.37,.24,1)
+           rect(p,1,1,197,604,.082,.086,.096) rect(p,198,1,1,604,.31,.26,.21)
+           rect(p,199,1,730,92,.091,.099,.111) rect(p,199,93,121,2,.29,.76,.71)
+           rect(p,1,561,928,1,.31,.26,.21)
+           -- Use the original RASPUI brand artwork from the required core addon.
+           local logo=p:CreateTexture(nil,"ARTWORK")
+           logo:SetTexture("Interface\\AddOns\\RASPUI\\Logo")
+           logo:SetSize(164,82)
+           logo:SetPoint("TOPLEFT",p,"TOPLEFT",17,-5.5)
+           heading=text(p,220,12,630,"",22,true)
+           button(p,888,12,28,"X",function() p:Hide() end)
+           button(p,17,105,164,"<  "..LL("Panel principal"),S.home)
+           for i,c in ipairs(classes) do
+            nav[c[1]]=button(p,17,145+(i-1)*26,164,colored(c[1],c[2]),function()
+             db.class=c[1] db.index=db.last[c[1]] or 1 refresh()
+            end)
+           end
+           count=text(p,17,385,164,"",17,true)
+           rect(p,17,416,164,4,.2,.22,.23)
+           progress=rect(p,17,416,164,4,.29,.76,.71)
+           filter=button(p,17,429,164,LL("Solo pendientes"),function() db.missing=not db.listView or not db.missing db.listView=true refresh() end)
+           button(p,17,460,164,LL("Cargar mi equipo"),function()
+            S.cancelBiSInspect()
+            targetButton.caption:SetText(LL("Cargar equipo del target"))
+            if db.inspectName then db=T.me.bis end
+            local _,class=UnitClass("player")
+            if not S.bisLists[class] then T.say(LL("Esta clase no está disponible en BiS.")) return end
+            db.class=class
+            db.index=db.last[class] or 1
+            if not S.bisLists[class][db.index] then db.index=1 end
+            local spec=S.bisPhase(S.bisLists[class][db.index],db)
+            local equipped=S.bisEquippedPlan(spec)
+            if not next(equipped) then T.say(LL("No se pudo leer el equipo actual.")) return end
+            db.plans=db.plans or {}
+            db.plans[spec.slug]=equipped
+            db.listView=false
+            refresh()
+           end)
+           targetButton=button(p,17,491,164,LL("Cargar equipo del target"),function()
+            targetButton.caption:SetText(LL("Inspeccionando..."))
+            local function fail(message)
+             targetButton.caption:SetText(LL("Cargar equipo del target"))
+             T.say(message)
+            end
+            S.requestBiSInspect(function(class)
+             local list=S.bisLists[class]
+             if not list then return end
+             local idx=db.class==class and db.index or (T.me.bis.last[class] or 1)
+             if not list[idx] then idx=1 end
+             local tmp={class=class,phase=db.phase}
+             return S.bisPhase(list[idx],tmp)
+            end,function(plan,req,missing)
+             targetButton.caption:SetText(LL("Cargar equipo del target"))
+             local previous=db
+             local last={}
+             for k,v in pairs(T.me.bis.last or {}) do last[k]=v end
+             local idx=previous.class==req.class and previous.index or (last[req.class] or 1)
+             if not S.bisLists[req.class][idx] then idx=1 end
+             db={class=req.class,index=idx,last=last,checked={},plans={},phase=previous.phase,
+                 inspectName=req.name,inspectClass=req.class,inspectPlan=plan,inspectApplied={}}
+             db.listView=false
+             refresh()
+             if missing>0 then T.say(LL("Importado el equipo de").." "..req.name..". "..missing.." "..LL("piezas sin enlace completo; no se han inventado sus encantamientos.")) end
+            end,fail)
+           end)
+           button(p,17,522,164,LL("Exportar a WoWSims"),function()
+            local spec=S.bisPhase(S.bisLists[db.class][db.index],db)
+            S.openBiSExport(p,db,spec)
+           end)
+           for i=1,4 do
+            tabs[i]=button(p,216+(i-1)*175,55,169,"",function() db.index=i db.last[db.class]=i refresh() end)
+           end
+           for _,v in ipairs({{10,LL("RANURA")},{100,LL("OBJETO")},{358,LL("ORIGEN")},{642,LL("ESTADO")}}) do
+            headers[#headers+1]=text(p,216+v[1],102,85,gold..v[2].."|r",12)
+           end
+           empty=text(p,222,160,658,mint..LL("¡Lista completa! Ya tienes todas las piezas.").."|r",17,true)
+           for i=1,17 do
+            local b=CreateFrame("Button",nil,p)
+            rows[i]=b b:SetSize(694,24) b:SetPoint("TOPLEFT",216,-124-(i-1)*25)
+            local shade=i%2==1 and .107 or .083
+            rect(b,0,0,694,24,shade,shade+.008,shade+.023)
+            b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.35,.91,.85,.12)
+            b.slot=text(b,10,3,87,"",13) b.name=text(b,100,0,255,"",12,true) b.enchant=text(b,100,12,255,"",10)
+            b.source=text(b,358,3,280,"",13) b.mark=text(b,642,3,51,"",12)
+            b:SetScript("OnEnter",tooltip) b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+            b:SetScript("OnClick",function(self)
+             if self.equipped then return end
+             db.checked[self.key]=not db.checked[self.key] or nil
+             refresh()
+            end)
+           end
+           sourceText=text(p,17,576,165,gold.."WOWTBC.GG|r",12)
+           returnButton=button(p,17,570,164,LL("Volver a mi BiS"),function()
+            S.cancelBiSInspect()
+            targetButton.caption:SetText(LL("Cargar equipo del target"))
+            db=T.me.bis
+            refresh()
+           end)
+           planner=S.buildPlanner(p,slots)
+           phaseButton=button(p,577,12,161,"T1",function() S.bisPhase(S.bisLists[db.class][db.index],db,true) refresh() end)
+           toggle=button(p,747,12,130,LL("Ver lista"),function() db.listView=not db.listView refresh() end)
+           help=text(p,220,575,689,LL("Clic para marcar una pieza   •   Pasa el ratón para ver el origen completo y el encantamiento."),13)
+           p:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+           p:SetScript("OnEvent",function(_,event,id,ok)
+            if not p:IsShown() then return end
+            if event=="PLAYER_EQUIPMENT_CHANGED" then refresh()
+            elseif event=="GET_ITEM_INFO_RECEIVED" and ok then
+             for _,b in ipairs(rows) do
+              local entry=b.entry
+              if b:IsShown() and entry and (entry[7] or S.bisIDs[entry[2]])==id then b.name:SetText(T.call(C_Item and C_Item.GetItemNameByID,id) or entry[2]) b.name:SetTextColor(S.bisQuality(id)) end
+             end
+            end
+           end)
+           p:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+           p:SetScript("OnHide",function() S.cancelBiSInspect() targetButton.caption:SetText(LL("Cargar equipo del target")) GameTooltip:Hide() end)
+          end
+          function S.openBiS()
+           if not T.me then return end
+           if frame and frame:IsShown() then frame:Hide() return end
+           local _,class=UnitClass("player")
+           T.me.bis=T.me.bis or {class=class,index=1,last={},checked={}}
+           db=T.me.bis
+           db.last=db.last or {} db.checked=db.checked or {}
+           if not S.bisLists[db.class] then db.class="ROGUE" end
+           if not S.bisLists[db.class][db.index] then db.index=1 end
+           if not frame then build() end
+           if RASPUIHome then RASPUIHome:Hide() end
+           if RASPUITools then RASPUITools:Hide() end
+           frame:SetScale(math.min((S.db.scale or 100)/100,UIParent:GetWidth()/948,UIParent:GetHeight()/624))
+           refresh() frame:Show() frame:Raise()
+          end
+
+
+
+          local ranks={}
+          local function indexRank(id,phase,label,n)
+           if not id then return end
+           ranks[id]=ranks[id] or {}
+           local byPhase=ranks[id] byPhase[phase]=byPhase[phase] or {}
+           local list=byPhase[phase] list[label]=math.min(list[label] or 999,n)
+          end
+          local function phaseKey(s)
+           if not s or s=="tier1" or s=="phase1" or s=="t1" or s=="1" or s=="tier-1" or s=="phase-1" then return "T1" end
+           return s
+          end
+          for _,c in ipairs(classes) do
+           for _,spec in ipairs(S.bisLists[c[1]] or {}) do
+            local label=c[2].." · "..LL(spec.title)
+            local main=false
+            for phase,list in pairs(S.bisExtra[spec.slug] or {}) do
+             local k=phaseKey(phase) if k=="T1" then main=true end
+             for _,slot in ipairs(list) do for n,r in ipairs(slot[3]) do indexRank(r[1],k,label,n) end end
+            end
+            if not main then for _,r in ipairs(spec.items) do indexRank(r[7] or S.bisIDs[r[2]],"T1",label,1) end end
+           end
+          end
+          function S.journalRank(id)
+           local db=T.me and T.me.bis
+           local _,class=UnitClass("player")
+           class=db and db.class or class
+           local spec=(S.bisLists[class] or {})[db and db.index or 1]
+           local phase=phaseKey(db and db.phase)
+           for _,c in ipairs(classes) do
+            if c[1]==class and spec then
+             local label=c[2].." · "..LL(spec.title)
+             local list=ranks[id] and ranks[id][phase]
+             return list and list[label],label,phase
+            end
+           end
+          end
+          function S.bisTip(t,id)
+           local byPhase=ranks[id] if not byPhase then return end
+           local k=phaseKey(T.me and T.me.bis and T.me.bis.phase)
+           if not byPhase[k] then
+            for _,phase in ipairs({"T1","pre-raid","pre-raid-realistic"}) do if byPhase[phase] then k=phase break end end
+           end
+           local list=byPhase[k] if not list then return end
+           local sorted={} for label,n in pairs(list) do sorted[#sorted+1]={label,n} end
+           table.sort(sorted,function(a,b) if a[2]==b[2] then return a[1]<b[1] end return a[2]<b[2] end)
+           t:AddLine("RASPUI    ·    BiS    "..k,.34,.86,.8)
+           for _,v in ipairs(sorted) do t:AddDoubleLine(v[1],"#"..v[2],.9,.92,.94,1,.76,.45) end
+          end
+
+          -- Module-owned views. Keep legacy entry points for installations on older cores.
+          if not S.registerPanel then return end
+          local active,page,query,statsPage=1,1,"",1
+          local temp,session,waiting,queued,inspecting,liveKey
+          local expanded
+          local failedItems={}
+          local lastExport,needsRefresh
+          local function clearInspection()
+           expanded=nil temp=nil statsPage=1 lastExport=nil query="" page=1 waiting=nil
+          end
+          local dataEvents=CreateFrame("Frame")
+          dataEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+          dataEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+          dataEvents:RegisterEvent("PLAYER_TARGET_CHANGED")
+          dataEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+          dataEvents:SetScript("OnEvent",function(_,event,id,ok)
+           if event=="PLAYER_TARGET_CHANGED" then
+            if not temp then return end
+            clearInspection()
+           elseif event=="PLAYER_REGEN_ENABLED" then
+            if not needsRefresh then return end
+            needsRefresh=nil
+           end
+           if event=="GET_ITEM_INFO_RECEIVED" then
+            if not T.safe(id) or not T.safe(ok) then return end
+            if not id then return end
+            failedItems[id]=not ok or nil
+            if not waiting or not waiting[id] then return end
+           end
+           if queued or not S.dashboard or not S.dashboard:IsShown() or S.activePanel~="BiS" then return end
+           queued=true
+           C_Timer.After(.12,function()
+            queued=nil
+            if not S.dashboard:IsShown() or S.activePanel~="BiS" then return end
+            if InCombatLockdown() then needsRefresh=true return end
+            S.refreshDashboard()
+           end)
+          end)
+          local function copy(t) local a={} for k,v in pairs(t) do a[k]=v end return a end
+          local function itemColor(it)
+           local r,g,b=S.bisQuality(it.id or it.name)
+           return string.format("%02x%02x%02x",math.floor(255*r+.5),math.floor(255*g+.5),math.floor(255*b+.5))
+          end
+          local function render(u,tab)
+           if not T.me then return u.line(150,"Character data unavailable") end
+           local _,class=UnitClass("player")
+           T.me.bis=T.me.bis or {class=class,index=1}
+           if temp and T.call(UnitGUID,"target")~=temp.guid then clearInspection() end
+           local personal=tab==3
+           if personal and temp then clearInspection() end
+           local root=T.me.bis
+           if personal and not root.personal then
+            root.personal={class=root.class,index=root.index,last={},plans={},saved={}}
+           end
+           local d=personal and root.personal or temp or root
+           d.checked=d.checked or {} d.last=d.last or {} d.plans=d.plans or {}
+           if not S.bisLists[d.class] then d.class="ROGUE" end
+           local list=S.bisLists[d.class]
+           if not list[d.index] then d.index=1 end
+           local spec,phase=S.bisPhase(list[d.index],d)
+           local key=personal and ("personal:"..d.class..":"..list[d.index].slug) or spec.slug
+           if tab==2 then expanded=nil end
+           if session~=key then expanded=nil session=key active=1 page=1 statsPage=1 query="" end
+           local base={}
+           for _,v in ipairs(spec.items) do
+            base[v[1]]={name=v[2],id=v[7] or S.bisIDs[v[2]],source=(v[3] or "").." "..(v[4] or ""),enchant=v[5]}
+           end
+           if base[15] and not base[16] then base[15].two=true end
+           local equipped,missingLinks=S.bisEquippedPlan(spec)
+           if not temp and liveKey==key and class==d.class then d.plans[key]=equipped end
+           local plan=d.plans[key] or (personal and (d.saved[key] or {}) or base)
+           waiting=nil
+           local function repaint(msg) u.status(msg or "") u.refresh() end
+           local function choose(k,it)
+            local set=copy(plan)
+            local v=copy(it)
+            if not personal and not v.link and not v.enchant and not v.enchantID and base[k] then v.enchant=base[k].enchant end
+            set[k]=v
+            if k==17 then set[18]=nil elseif k==18 then set[17]=nil end
+            if k==15 and (v.two or S.bisKind(v.id)=="INVTYPE_2HWEAPON") then set[16]=nil end
+            if k==16 and set[15] and (set[15].two or S.bisKind(set[15].id)=="INVTYPE_2HWEAPON") then set[15]=nil end
+            if not temp and not personal then liveKey=nil end
+            expanded=nil lastExport=nil d.plans[key]=set statsPage=1 repaint()
+           end
+           local function item(x,y,w,k,it,fn)
+            if not it then return u.btn(x,y,w,slots[k].."   —",fn) end
+            local hex=itemColor(it)
+            local name,link,_,level=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,it.id or it.name)
+            local b=u.btn(x,y,w,"",fn)
+            u.box(x,y,w,26,"25282b",hex)
+            u.label(x+8,y,w-52,26,name or it.name or tostring(it.id),14,hex)
+            u.label(x+w-48,y,40,26,level and tostring(level) or "",13,nil,"RIGHT")
+            b:SetScript("OnEnter",function(self)
+             if not GameTooltip then return end
+             GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+             if it.id then GameTooltip:SetHyperlink(it.link or link or "item:"..it.id) else GameTooltip:SetText(it.name or "") end
+             if it.source then GameTooltip:AddLine(it.source,.34,.86,.8,true) end
+             GameTooltip:Show()
+            end)
+            b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+           end
+           local english=S.locale=="enUS"
+           local head=u.mount("BiS.header")
+           local popup=head.selector
+           if not popup then
+            popup=CreateFrame("Frame",nil,head,"BackdropTemplate")
+            head.selector=popup
+            popup:SetFrameStrata("FULLSCREEN_DIALOG")
+            popup:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+            popup:SetBackdropColor(.075,.10,.11,1)
+            popup:SetBackdropBorderColor(.33,.89,.83,1)
+            popup:EnableMouse(true)
+            popup.rows={}
+            popup:RegisterEvent("GLOBAL_MOUSE_DOWN")
+            popup:SetScript("OnEvent",function(self)
+             if self:IsVisible() and not self:IsMouseOver() and not self.anchor:IsMouseOver() then self:Hide() end
+            end)
+           end
+           popup:Hide()
+           local function selector(x,width,label,which)
+            local anchor
+            anchor=u.btn(x,122,width,label.." ▾",function()
+             if temp or inspecting then return end
+             if popup:IsShown() and popup.anchor==anchor then popup:Hide() return end
+             if expanded then
+              expanded=nil
+              local gear=u.mount("BiS.gear")
+              if gear.popup then gear.popup:Hide() end
+              repaint()
+             end
+             local options=which=="class" and classes or which=="spec" and list or S.bisPhaseKeys(list[d.index])
+             popup.anchor=anchor
+             popup:ClearAllPoints()
+             popup:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT",0,-2)
+             popup:SetSize(width,8+27*#options)
+             for _,row in ipairs(popup.rows) do row:Hide() end
+             for i,item in ipairs(options) do
+              local idx,val=i,item
+              local row=popup.rows[i]
+              if not row then
+               row=CreateFrame("Button",nil,popup)
+               popup.rows[i]=row
+               row:SetPoint("TOPLEFT",4,-4-(i-1)*27)
+               row:SetHighlightTexture(S.white)
+               row:GetHighlightTexture():SetVertexColor(.33,.89,.83,.2)
+               row.title=row:CreateFontString(nil,"OVERLAY")
+               row.title:SetFont(S.font,14,"")
+               row.title:SetPoint("LEFT",6,0)
+               row.title:SetJustifyH("LEFT")
+               row.title:SetWordWrap(false)
+              end
+              row:SetSize(width-8,26)
+              row.title:SetWidth(width-18)
+              row.title:SetText(which=="class" and colored(val[1],val[2]) or which=="spec" and LL(val.title) or S.bisPhaseName(val))
+              row:SetScript("OnClick",function()
+               popup:Hide()
+               if which=="class" then d.class=val[1] d.index=d.last[d.class] or 1
+               elseif which=="spec" then d.index=idx d.last[d.class]=idx
+               else d.phase=val end
+               expanded=nil lastExport=nil u.select(tab)
+              end)
+              row:Show()
+             end
+             popup:Show()
+            end)
+           end
+           selector(227,165,colored(d.class,personal and (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[d.class] or d.class) or (english and "Class" or "Clase")),"class")
+           selector(400,212,LL(spec.title),"spec")
+           if not personal then selector(620,164,phase,"phase") end
+           local function inspectTarget()
+            if inspecting then return end
+            inspecting=true repaint()
+            local inspect={}
+            S.requestBiSInspect(function(c)
+             local l=S.bisLists[c] if not l then return end
+             inspect={class=c,index=c==d.class and d.index or d.last[c] or 1,phase=d.phase,plans={}}
+             if not l[inspect.index] then inspect.index=1 end
+             return S.bisPhase(l[inspect.index],inspect)
+            end,function(set,req,missing)
+             inspecting=nil statsPage=1 lastExport=nil inspect.unresolved=missing or 0 inspect.guid=req.guid
+             local sp=S.bisPhase(S.bisLists[inspect.class][inspect.index],inspect)
+             inspect.plans[sp.slug]=set inspect.inspectName=req.name temp=inspect
+             if S.dashboard:IsShown() and S.activePanel=="BiS" then S.selectPanel("BiS",1) end
+            end,function(msg)
+             inspecting=nil T.say(msg)
+             if InCombatLockdown() then needsRefresh=true return end
+             if S.dashboard:IsShown() and S.activePanel=="BiS" then S.refreshDashboard() end
+            end)
+           end
+           if not personal then u.btn(619,558,448,temp and "Back · "..temp.inspectName or "Inspect target",function()
+            if temp then clearInspection() u.select(1) else expanded=nil inspectTarget() end
+           end) end
+           if inspecting then return u.line(177,S.locale=="enUS" and "Loading…" or "Cargando…") end
+           if tab==1 or personal then
+            local bottom=(plan[18] or (not plan[17] and base[18])) and 18 or 17
+            local groups={{1,2,3,4,5,19,20,6},{7,8,9,10,11,12,13,14},{15,16,bottom}}
+            local function rowTop(i) return 160+(i-1)*42 end
+            u.box(218,151,858,384,"1b1e21","576268")
+            u.box(507,156,278,335,"131a1d","45877f")
+            local layerIcons=u.mount("BiS.gear")
+            layerIcons.art=layerIcons.art or {}
+            for _,tex in pairs(layerIcons.art) do tex:Hide() end
+            local function icon(x,y,k,v)
+             local tex=layerIcons.art[k] or layerIcons:CreateTexture(nil,"ARTWORK")
+             layerIcons.art[k]=tex
+             tex:ClearAllPoints() tex:SetPoint("TOPLEFT",x+1,-y-1) tex:SetSize(30,30)
+             local id=v and v.id and T.call((C_Item and C_Item.GetItemIconByID) or GetItemIcon,v.id)
+             tex:SetTexture(id or (v and 134400 or "Interface/PaperDoll/UI-PaperDoll-Slot-Buttons"))
+             tex:SetTexCoord(.07,.93,.07,.93) tex:Show()
+            end
+            if layerIcons.popup then layerIcons.popup:Hide() end
+            local dropX,dropY
+            for col,group in ipairs(groups) do
+             for row,k in ipairs(group) do
+              local v=plan[k]
+              local x=col==3 and 226+(row-1)*286 or col==1 and 226 or 798
+              local y=col==3 and 494 or rowTop(row)
+              local hex=v and itemColor(v) or "89969c"
+              u.box(x,y,32,32,"15191c",hex) icon(x,y,k,v)
+              local name,_,_,lvl
+              if v then name,_,_,lvl=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,v.id or v.name) end
+              local title=name or (v and v.name) or slots[k]
+              local ench=v and k<19 and S.bisEnchantInfo and S.bisEnchantInfo(v,k,d.class) or ""
+              local click=u.btn(x+33,y,234,"",function()
+               expanded=expanded~=k and k or nil active=k page=1 query="" repaint()
+              end)
+              u.label(x+36,y,228,17,title,13,hex)
+              u.label(x+36,y+16,228,15,(lvl and lvl.."  " or "")..(ench~="" and ench or (v and slots[k] or "")),11,ench~="" and "70dc82" or "b9c3c6")
+              click:SetSize(234,32)
+              click:SetScript("OnEnter",function(self)
+               if not GameTooltip then return end
+               GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+               if v and v.id and GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(v.link or ("item:"..v.id)) else GameTooltip:SetText(title) end
+               GameTooltip:Show()
+              end)
+              click:SetScript("OnLeave",function()if GameTooltip then GameTooltip:Hide() end end)
+              if expanded==k then dropX,dropY=x,y+33 end
+             end
+            end
+            local sums,n,total,unknown=S.bisSumGear(plan,d.class)
+            local layer=u.mount("BiS.stats")
+            if not layer.wheel then
+             local w=CreateFrame("Frame",nil,layer)
+             w:SetPoint("TOPLEFT",507,-156) w:SetSize(278,335) w:EnableMouseWheel(true)
+             layer.wheel=w
+            end
+            local keys={}
+            for k,v in pairs(sums) do if v~=0 then keys[#keys+1]=k end end
+            table.sort(keys,function(a,b) return S.bisStatLabel(a)<S.bisStatLabel(b) end)
+            local visibleStats=13
+            local last=math.max(1,#keys-visibleStats+1)
+            statsPage=math.min(last,statsPage)
+            layer.wheel:SetScript("OnMouseWheel",function(_,delta)
+             statsPage=math.min(last,math.max(1,statsPage-delta)) repaint()
+            end)
+            if not temp and liveKey==key and (missingLinks or 0)>0 then
+             waiting={}
+             for _,it in pairs(plan) do if it.id then waiting[it.id]=true end end
+             u.label(506,172,278,27,S.locale=="enUS" and "Incomplete item links" or "Enlaces de equipo incompletos",14,"54e4d3","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",function() repaint() end)
+            elseif temp and (temp.unresolved or 0)>0 then
+             u.label(506,172,278,27,S.locale=="enUS" and "Incomplete inspection · Retry" or "Inspección incompleta · Reintenta",14,"ffd181","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",inspectTarget)
+            elseif n<total then
+             waiting={}
+             local unavailable=false
+             for _,it in pairs(plan) do
+              if not it.id or failedItems[it.id] then unavailable=true
+              elseif not T.call((C_Item and C_Item.GetItemStats) or GetItemStats,"item:"..it.id) then
+               waiting[it.id]=true
+               if C_Item and C_Item.RequestLoadItemDataByID and not T.call(C_Item.GetItemStats or GetItemStats,"item:"..it.id) and not T.call(C_Item.IsItemDataCachedByID,it.id) then
+                pcall(C_Item.RequestLoadItemDataByID,it.id)
+               end
+              end
+             end
+             local msg=unavailable and (S.locale=="enUS" and "Incomplete data " or "Datos incompletos ") or (S.locale=="enUS" and "Loading " or "Cargando ")
+             u.label(506,172,278,27,msg..n.."/"..total,15,"54e4d3","CENTER")
+             u.btn(584,220,117,S.locale=="enUS" and "Retry" or "Reintentar",function() failedItems={} repaint() end)
+            else
+             u.label(507,rowTop(1),278,32,(S.locale=="enUS" and "Equipment" or "Equipo")..(#keys>visibleStats and (" · "..statsPage.."–"..(statsPage+visibleStats-1).."/"..#keys) or ""),15,"54e4d3","CENTER")
+             for i=0,visibleStats-1 do
+              local k=keys[statsPage+i]
+              if k then
+               local y=194+i*22
+               u.label(518,y,193,22,S.bisStatLabel(k),13)
+               u.label(711,y,63,22,tostring(sums[k])..(k:find("_PERCENT$") and "%" or ""),14,"54e4d3","RIGHT")
+              end
+             end
+             if unknown>0 then u.label(788,608,280,24,"Unresolved enchants · "..unknown,13,"ffd181","CENTER") end
+            end
+            if personal then
+             u.btn(227,558,186,english and "Save" or "Guardar",function()
+              d.saved[key]=copy(plan) d.plans[key]=nil
+              repaint(english and "Set saved" or "Conjunto guardado")
+             end)
+             if d.saved[key] then
+              u.btn(423,558,186,english and "Restore" or "Restaurar",function()
+               d.plans[key]=nil expanded=nil statsPage=1 repaint()
+              end)
+             end
+             if expanded and plan[expanded] then
+              u.btn(619,558,185,english and "Clear slot" or "Vaciar ranura",function()
+               local set=copy(plan) set[expanded]=nil d.plans[key]=set expanded=nil statsPage=1 repaint()
+              end)
+             end
+            else
+            u.btn(227,558,186,"Equipped",function()
+             if next(equipped) and class==d.class and not temp then liveKey=key statsPage=1 d.plans[key]=equipped repaint("Equipped items loaded") else repaint("Select your character class first") end
+            end)
+            u.btn(423,558,186,"Reset to BiS",function() if not temp then liveKey=nil else temp.unresolved=nil end statsPage=1 d.plans[key]=nil repaint() end)
+            end
+            if expanded and dropX then
+            local k=expanded
+            local choices,seen={},{}
+            local function add(v)
+             if not v or not v.name or seen[v.id or v.name] then return end
+             seen[v.id or v.name]=true choices[#choices+1]=v
+            end
+            if query=="" then
+             if plan[k] and (plan[k].id or plan[k].name) then seen[plan[k].id or plan[k].name]=true end
+             add(base[k]) add(equipped[k])
+             if personal then
+              for _,rows in pairs((S.bisExtra or {})[list[d.index].slug] or {}) do
+               for _,slot in ipairs(rows) do
+                if slot[1]==k or (k==18 and slot[1]==17) then
+                 for _,r in ipairs(slot[3]) do add({id=r[1],name=r[2],source=r[3]}) end
+                end
+               end
+              end
+             end
+             for _,r in ipairs(spec.options and spec.options[k] or {}) do add({id=r[1],name=r[2],source=r[3]}) end
+             for _,r in ipairs(spec.items) do if r[1]==k and r[6] and r[6]~="" then add({id=S.bisIDs[r[6]],name=r[6]}) end end
+            else
+             local id=tonumber(query:match("item:(%d+)") or query)
+             if id then
+              local name=T.call((C_Item and C_Item.GetItemInfo) or GetItemInfo,id)
+              if S.bisAccepts(k,S.bisKind(id)) then add({name=name or "Item "..id,id=id,link=query:match("item:") and query or nil}) end
+             else
+              for _,v in ipairs(S.bisSearch(query,k,equipped)) do add(v) end
+             end
+            end
+            local menu=layerIcons.popup
+            if not menu then
+             menu=CreateFrame("Frame",nil,layerIcons,"BackdropTemplate")
+             layerIcons.popup=menu
+             menu:SetFrameStrata("FULLSCREEN_DIALOG")
+             menu:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+             menu:SetBackdropColor(.075,.10,.11,1)
+             menu:SetBackdropBorderColor(.33,.89,.83,1)
+             menu:EnableMouse(true) menu:EnableMouseWheel(true)
+             menu.rows={}
+             for i=1,5 do
+              local b=CreateFrame("Button",nil,menu)
+              menu.rows[i]=b
+              b:SetSize(258,27) b:SetPoint("TOPLEFT",5,-5-(i-1)*28)
+              b:SetHighlightTexture(S.white) b:GetHighlightTexture():SetVertexColor(.33,.89,.83,.15)
+              b.title=b:CreateFontString(nil,"OVERLAY")
+              b.icon=b:CreateTexture(nil,"ARTWORK")
+              b.icon:SetPoint("LEFT",3,0) b.icon:SetSize(22,22)
+              b.icon:SetTexCoord(.07,.93,.07,.93)
+              b.title:SetFont(S.font,14,"") b.title:SetPoint("LEFT",31,0)
+              b.title:SetWidth(222) b.title:SetJustifyH("LEFT") b.title:SetWordWrap(false)
+              b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+             end
+             menu.more=menu:CreateFontString(nil,"OVERLAY")
+             menu.more:SetFont(S.font,12,"") menu.more:SetPoint("BOTTOM",0,6)
+            end
+            local n=math.min(5,math.max(1,#choices))
+            local height=10+n*28+(#choices>5 and 20 or 0)
+            menu:ClearAllPoints() menu:SetSize(268,height)
+            menu:SetPoint("TOPLEFT",layerIcons,"TOPLEFT",dropX,-(dropY+height>586 and dropY-36-height or dropY))
+            local function paintOptions()
+             page=math.max(1,math.min(page,#choices-n+1))
+             for i,b in ipairs(menu.rows) do
+              local v=choices[page+i-1]
+              b:SetShown(i<=n)
+              local itemID=v and (v.id or S.bisIDs[v.name])
+              local tex=itemID and T.call((C_Item and C_Item.GetItemIconByID) or GetItemIcon,itemID)
+              if v and not tex then
+               local lookup=(C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+               if lookup then
+                tex=T.call(function(ref) return select(5,lookup(ref)) end,itemID or v.link or v.name)
+               end
+              end
+              b.icon:SetTexture(v and (tex or 134400) or nil)
+              b.icon:SetShown(v~=nil)
+              b.title:ClearAllPoints()
+              b.title:SetPoint("LEFT",v and 31 or 6,0)
+              b.title:SetText(v and ("|cff"..itemColor(v)..v.name.."|r") or (english and "No matches" or "Sin resultados"))
+              b:SetScript("OnClick",function()
+               if v then if GameTooltip then GameTooltip:Hide() end choose(k,v) end
+              end)
+              b:SetScript("OnEnter",function()
+               if v and v.id and GameTooltip and GameTooltip.SetHyperlink then
+                GameTooltip:SetOwner(b,"ANCHOR_RIGHT") GameTooltip:SetHyperlink(v.link or ("item:"..v.id)) GameTooltip:Show()
+               end
+              end)
+             end
+             menu.more:SetText(#choices>5 and (page.."–"..(page+n-1).." / "..#choices.."  ·  "..(english and "Scroll" or "Rueda")) or "")
+            end
+            menu:SetScript("OnMouseWheel",function(_,delta)
+             if GameTooltip then GameTooltip:Hide() end
+             page=page-delta paintOptions()
+            end)
+            paintOptions() menu:Show()
+            local e=u.field("item"..k,5,470,244,query)
+            e:SetMaxLetters(350)
+            if not e:HasFocus() then e:SetText(query) end
+            local function search() query=e:GetText():match("^%s*(.-)%s*$") page=1 e:ClearFocus() repaint() end
+            e:SetScript("OnEnterPressed",search)
+            u.btn(474,589,153,"Name / ID / link",search)
+            u.btn(630,589,68,"Clear",function() query="" page=1 e:SetText("") repaint() end)
+            u.btn(702,589,74,english and "Close" or "Cerrar",function()expanded=nil repaint()end)
+            if plan[k] and S.bisCanEnchant(plan[k],k,d.class) then
+             local enc=u.field("enchant",563,470,122,"")
+             local function apply(q)
+              local id,name=S.bisEnchantSelection(q,k,plan[k],d.class)
+              if not id then return repaint(name) end
+              local it=copy(plan[k]) it.enchantID=id it.enchant=name choose(k,it)
+             end
+             enc:SetScript("OnEnterPressed",function(self) self:ClearFocus() end)
+             enc:SetScript("OnEditFocusLost",function(self)
+              local q=self:GetText()
+              if q~="" and self:IsShown() and S.activePanel=="BiS" then
+               self:SetText("") apply(q)
+              end
+             end)
+             u.btn(912,589,102,"Recommended",function()apply(base[k] and base[k].enchant or "")end)
+             u.btn(1018,589,54,"Remove",function()apply("0")end)
+
+            end
+            end
+           else
+            u.line(180,"WoWSims · Equipment JSON")
+            local e=u.field("json",10,176,830,"")
+            if lastExport~=key then lastExport=key e:SetText("") end
+            e:SetWidth(830)
+            e:SetMaxLetters(32000)
+            local function export(real)
+             if not real and (inspecting or d~= (temp or T.me.bis) or (temp and ((temp.unresolved or 0)>0 or temp.guid~=T.call(UnitGUID,"target")))) then
+              e:SetText("") return repaint(S.locale=="enUS" and "Inspect the target again" or "Vuelve a inspeccionar al objetivo")
+             end
+             local gear,missing,ench=S.bisExportItems(d,spec,real)
+             e:SetText("") e:ClearFocus()
+             if #missing>0 then return repaint("Missing IDs: "..table.concat(missing,", ")) end
+             if not next(gear) then return repaint("No equipment available") end
+             local json=S.bisGearJSON(gear)
+             local ok,copied=false,false
+             if type(CopyToClipboard)=="function" then ok,copied=pcall(CopyToClipboard,json) end
+             local status=ok and copied==true and (S.locale=="enUS" and "Copied" or "Ya está copiado") or "Ctrl+C · Import > JSON"
+             repaint(status..(#ench>0 and (" · Unresolved enchantments: "..#ench) or ""))
+             e:SetText(json) e:SetWidth(830) e:SetFocus() e:HighlightText()
+            end
+            u.btn(230,235,220,"Equipped",function()export(true)end)
+            u.btn(461,235,220,"RASPUI",function()export(false)end)
+            u.btn(694,235,220,"Select text",function() e:SetFocus() e:HighlightText() end)
+            u.line(348,S.locale=="enUS" and "Import the JSON into WoWSims. If copying is unavailable, press Ctrl+C." or "Importa el JSON en WoWSims. Si no se copia automáticamente, pulsa Ctrl+C.")
+           end
+          end
+          S.registerPanel("BiS","BiS",{"Equipment","WoWSims","Personal"},render)
+          S.openBiS=function() S.selectPanel("BiS",1) end
+          END_SOURCE
+          echo '9bedf1e43e21d7b8ad91c22429dcc6c673d0311dab4527a48807f4db95ce24e7  RASPUI_BiS/BiS/Panel.lua' | sha256sum -c -
+          cat > overlaypreview89.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local S={cfg={layout={}},enabled=function() return true end,db={},windows={},tools={call=function(fn,...) if fn then return fn(...) end end,safe=function() return true end,me={}},widgets={rect=noop,text=function(p) return CreateFrame("Text",nil,p) end,button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) b.fn=fn return b end},Debuffs={},L=function(k)return k end}
+          RASPUIShared=S
+          assert(loadfile("RASPUI/Edit.lua"))("RASPUI",S)
+          local a,b=CreateFrame("Frame",nil,UIParent),CreateFrame("Frame",nil,UIParent)
+          a:Hide() b:Hide()
+          S.registerMover("First",a,"First") S.registerMover("Second",b,"Second")
+          assert(S.edit())
+          local live,bar={}
+          for _,o in ipairs(all) do if o.key then live[o.key]=o end if o.spacing then bar=o end end
+          assert(live.First:IsShown() and live.Second:IsShown() and not a:IsShown())
+          live.First:emit("OnMouseDown","LeftButton")
+          do
+          local late=CreateFrame("Frame",nil,UIParent)
+          late:Hide()
+          S.registerMover("Late",late,"Late")
+          bar:emit("OnUpdate")
+          local function find(id)
+           local result
+           for _,o in ipairs(all) do if o.key==id and o:IsShown() then assert(not result) result=o end end
+           return result
+          end
+          assert(find("Late") and not late:IsShown())
+          local ticker
+          C_Timer={NewTicker=function(_,fn)ticker=fn end,After=noop}
+          for _,o in ipairs(all) do if o.scripts.OnEvent then o:emit("OnEvent","PLAYER_LOGIN") end end
+          local f=CreateFrame("Frame","RASPUIExtra",UIParent)
+          f.IsMovable=function()return true end
+          f.GetName=function()return "RASPUIExtra" end
+          EnumerateFrames=function(prev) if not prev then return f end end
+          ticker() ticker()
+          assert(find("RASPUIExtra") and find("Late"))
+          EnumerateFrames=nil C_Timer=nil
+          print("PASS late registration and automatic discovery during drag, no duplicate")
+          end
+          mx=130 my=240 bar:emit("OnUpdate") live.First:emit("OnMouseUp")
+          assert(S.cfg.layout.First.x==30 and S.cfg.layout.First.y==40 and S.cfg.layout.Second==nil)
+          function W:SetFrameLevel(n) self.level=n end
+          live.First.hover=true live.Second.hover=true live.First:emit("OnMouseWheel",-1) assert(live.Second.level==350)
+          print("PASS Move overlap cycle")
+          bar:emit("OnKeyDown","ESCAPE")
+          assert(not live.First:IsShown() and not live.Second:IsShown())
+          print("PASS hidden elements, drag, persistence on release and Escape")
+          dofile("RASPUI_TigerGang/Config.lua")
+          local T=S.tigerGang
+          local label=CreateFrame("Text")
+          T.cfg.readyText="Test"
+          T.style("ready",label,"Ready") assert(label.text=="Test")
+          T.style("eko",label,"EKO") assert(label.text=="EKO")
+          local tab,render
+          S.registerPanel=function(id,title,tabs,fn) tab=tabs render=fn end
+          S.numberStep=noop S.playerName=function() return "Raspu Sitoh" end
+          local layer=CreateFrame("Frame")
+          local ui={btn=noop,label=noop,box=noop,field=function() return CreateFrame("EditBox") end,line=noop,fit=function() return 120 end,mount=function()return layer end}
+          dofile("RASPUI_TigerGang/Panel.lua")
+          assert(#tab==5)
+          for i=1,5 do render(ui,i) end
+          print("PASS Tiger Gang five tabs and independent text")
+          C_Item={GetItemStats=function(link) if link=="item:1" then return {ITEM_MOD_INTELLECT_SHORT=3,ITEM_MOD_AGILITY_SHORT=12} end end}
+          C_TooltipInfo={GetHyperlink=function() return {lines={{leftText="Equip: +22 Attack Power against Demons."}}} end}
+          S.bisEnchantStats=function() return {AGILITY=1} end
+          S.bisExtra={} S.bisIDs={} S.bisLists={ROGUE={{title="Test",slug="one",items={{1,"Ring","","","",nil,1}}}}}
+          dofile("RASPUI_BiS/BiS/Phases.lua")
+          dofile("RASPUI_BiS/BiS/Planner.lua")
+          local data,n,total=S.bisSumGear({{id=1}},"ROGUE")
+          assert(n==total and data.INTELLECT==3 and data.AGILITY==13 and data.ATTACK_POWER_VS_DEMONS==22)
+          local _,known,count=S.bisSumGear({{id=2}},"ROGUE")
+          assert(known==0 and count==1)
+          print("PASS item stats, enchant, enemy AP and uncached item")
+          UnitClass=function() return "Rogue","ROGUE" end
+          local dataIndex=#all+1
+          dofile("RASPUI_BiS/BiS/Panel.lua")
+          assert(#tab==3 and tab[2]=="WoWSims" and tab[3]=="Personal")
+          dofile('RASPUI_BiS/BiS/Data.lua')
+          dofile('RASPUI_BiS/BiS/Archive.lua')
+          S.locale='enUS'
+          S.tools.me.bis={class='ROGUE',index=2,phase='pre-raid'}
+          S.bisEquippedPlan=function()return {} end
+          S.bisQuality=function(id)if id==226831 or id==19426 then return .68,.43,1 end return .36,.69,1 end
+          S.bisSumGear=function()return {Agility=186,Armor=1154,["Attack Power"]=412,["Attack Power vs. Demons"]=22,["Critical Strike"]="7.4%",Expertise="3.5%",Haste="2%",Hit="8%",Stamina=134,Strength=54},17,17,0 end
+          S.bisStatLabel=function(s)return s end
+          S.bisEnchantInfo=function(v)return v.enchant or "" end
+          S.bisCanEnchant=function()return true end
+          S.bisLists.ROGUE[2].title="Combat"
+          local ops,clicks
+          local function add(...)
+           local a={...} for i=1,select("#",...) do a[i]=tostring(a[i] or "") end ops[#ops+1]=table.concat(a,"\t")
+          end
+          ui.btn=function(x,y,w,t,cb) add('b',x,y,w,t) clicks[x..':'..y]=cb return CreateFrame("Button") end
+          ui.label=function(...) add('l',...) end
+          ui.box=function(...)add('box',...)end
+          ui.field=function(k,x,y,w) add("field",x+221,y+119,w,k) return CreateFrame('EditBox') end
+          ui.status=noop ui.refresh=noop
+          local function paint(file)
+           ops={} clicks={}
+           render(ui,ui.testTab or 1)
+           local count=0
+           for k,v in pairs(layer.art) do if v:IsShown() then add("icon",v.x,-v.y,k) count=count+1 end end
+           assert(count==19)
+           for i,k in ipairs({1,2,3,4,5,19,20,6}) do assert(layer.art[k].y==layer.art[6+i].y and layer.art[k].y==-(161+(i-1)*42)) end
+           for i=15,17 do assert(layer.art[i].x==227+(i-15)*286) end
+           if layer.popup and layer.popup:IsShown() then
+            local m=layer.popup
+            add("box",m.x,-m.y,268,m.height,"131a1c","54e4d3")
+            for i,b in ipairs(m.rows) do if b:IsShown() then
+             add("l",m.x+11,-m.y+5+(i-1)*28,245,27,b.title.text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""),14,b.title.text:match("|cff(%x%x%x%x%x%x)") or "ffffff")
+            end end
+            add("l",m.x,-m.y+m.height-21,268,16,m.more.text,12,"ffffff","center")
+           end
+           if file then local f=io.open('../'..file..'.tsv','w') f:write(table.concat(ops,'\n')) f:close() end
+          end
+          paint('equipment')
+          for _,x in ipairs({259,831,545}) do
+           for i=0,(x==545 and 0 or 7) do
+            local y=x==545 and 494 or 160+i*42
+            local xx=x==545 and 545 or x
+            clicks[xx..':'..y]() paint(i==0 and x==259 and 'helmet' or nil)
+            clicks[xx..':'..(x==545 and 494 or 160+i*42)]() paint()
+           end
+          end
+          for _,x in ipairs({259,831}) do clicks[x..':494']() paint() clicks[x..':494']() paint() end
+          print("PASS 19 slots open/close in Equipment")
+          ui.select=noop
+          function W:SetTexture(id)self.texture=id end
+          GetItemIcon=function(id) return id+100000 end
+          local root=S.tools.me.bis
+          clicks["227:122"]()
+          assert(#layer.selector.rows==9)
+          clicks["620:122"]()
+          local real
+          for _,r in ipairs(layer.selector.rows) do if r:IsShown() and r.title.text=="Realistic" then real=r end end
+          assert(real) real:emit("OnClick")
+          assert(root.phase=="pre-raid-realistic")
+          paint()
+          assert(clicks["619:558"] and not clicks["792:122"])
+          ui.testTab=3 paint()
+          assert(not clicks["620:122"] and not clicks["619:558"])
+          local personal=root.personal
+          assert(not next(personal.plans))
+          local key="personal:ROGUE:"..S.bisLists.ROGUE[2].slug
+          clicks["259:160"]() paint()
+          local menu=layer.popup
+          local row=menu.rows[1]
+          assert(row.icon.texture)
+          local first=row.icon.texture
+          menu:emit("OnMouseWheel",-1)
+          assert(row.icon.texture and row.icon.texture~=first)
+          local id=row.icon.texture-100000
+          row:emit("OnClick") paint()
+          assert(personal.plans[key][1].id==id)
+          clicks["227:558"]() paint()
+          assert(personal.saved[key][1].id==id)
+          clicks["259:160"]() paint() clicks["619:558"]() paint()
+          assert(not personal.plans[key][1] and personal.saved[key][1].id==id)
+          clicks["423:558"]() paint()
+          assert(not personal.plans[key] and layer.art[1].texture==id+100000)
+          clicks["400:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.index==1 and root.index==2)
+          clicks["400:122"]() layer.selector.rows[2]:emit("OnClick") paint()
+          assert(layer.art[1].texture==id+100000)
+          clicks["227:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.class=="WARRIOR" and root.class=="ROGUE")
+          clicks["227:122"]() layer.selector.rows[4]:emit("OnClick") paint()
+          assert(personal.class=="ROGUE" and personal.index==2 and layer.art[1].texture==id+100000)
+          assert(root.phase=="pre-raid-realistic" and not next(root.plans))
+          print("PASS Personal save, remove, restore, spec and class isolation, dropdown icons and Realistic")
+          END_SOURCE
+          echo '3e912e1d7bddf8e0dd681ea8e470acb341fe1330cb490539211f6a255bdd5607  overlaypreview89.lua' | sha256sum -c -
+          cat > check8889.lua <<'END_SOURCE'
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local S={cfg={layout={}},enabled=function() return true end,db={},windows={},tools={call=function(fn,...) if fn then return fn(...) end end,safe=function() return true end,me={}},widgets={rect=noop,text=function(p) return CreateFrame("Text",nil,p) end,button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) b.fn=fn return b end},Debuffs={},L=function(k)return k end}
+          RASPUIShared=S
+          assert(loadfile("RASPUI/Edit.lua"))("RASPUI",S)
+          local a,b=CreateFrame("Frame",nil,UIParent),CreateFrame("Frame",nil,UIParent)
+          a:Hide() b:Hide()
+          S.registerMover("First",a,"First") S.registerMover("Second",b,"Second")
+          assert(S.edit())
+          local live,bar={}
+          for _,o in ipairs(all) do if o.key then live[o.key]=o end if o.spacing then bar=o end end
+          assert(live.First:IsShown() and live.Second:IsShown() and not a:IsShown())
+          live.First:emit("OnMouseDown","LeftButton")
+          do
+          local late=CreateFrame("Frame",nil,UIParent)
+          late:Hide()
+          S.registerMover("Late",late,"Late")
+          bar:emit("OnUpdate")
+          local function find(id)
+           local result
+           for _,o in ipairs(all) do if o.key==id and o:IsShown() then assert(not result) result=o end end
+           return result
+          end
+          assert(find("Late") and not late:IsShown())
+          local ticker
+          C_Timer={NewTicker=function(_,fn)ticker=fn end,After=noop}
+          for _,o in ipairs(all) do if o.scripts.OnEvent then o:emit("OnEvent","PLAYER_LOGIN") end end
+          local f=CreateFrame("Frame","RASPUIExtra",UIParent)
+          f.IsMovable=function()return true end
+          f.GetName=function()return "RASPUIExtra" end
+          EnumerateFrames=function(prev) if not prev then return f end end
+          ticker() ticker()
+          assert(find("RASPUIExtra") and find("Late"))
+          EnumerateFrames=nil C_Timer=nil
+          print("PASS late registration and automatic discovery during drag, no duplicate")
+          end
+          mx=130 my=240 bar:emit("OnUpdate") live.First:emit("OnMouseUp")
+          assert(S.cfg.layout.First.x==30 and S.cfg.layout.First.y==40 and S.cfg.layout.Second==nil)
+          function W:SetFrameLevel(n) self.level=n end
+          live.First.hover=true live.Second.hover=true live.First:emit("OnMouseWheel",-1) assert(live.Second.level==350)
+          print("PASS Move overlap cycle")
+          bar:emit("OnKeyDown","ESCAPE")
+          assert(not live.First:IsShown() and not live.Second:IsShown())
+          print("PASS hidden elements, drag, persistence on release and Escape")
+          dofile("RASPUI_TigerGang/Config.lua")
+          local T=S.tigerGang
+          local label=CreateFrame("Text")
+          T.cfg.readyText="Test"
+          T.style("ready",label,"Ready") assert(label.text=="Test")
+          T.style("eko",label,"EKO") assert(label.text=="EKO")
+          local tab,render
+          S.registerPanel=function(id,title,tabs,fn) tab=tabs render=fn end
+          S.numberStep=noop S.playerName=function() return "Raspu Sitoh" end
+          local layer=CreateFrame("Frame")
+          local ui={btn=noop,label=noop,box=noop,field=function() return CreateFrame("EditBox") end,line=noop,fit=function() return 120 end,mount=function()return layer end}
+          dofile("RASPUI_TigerGang/Panel.lua")
+          assert(#tab==5)
+          for i=1,5 do render(ui,i) end
+          print("PASS Tiger Gang five tabs and independent text")
+          C_Item={GetItemStats=function(link) if link=="item:1" then return {ITEM_MOD_INTELLECT_SHORT=3,ITEM_MOD_AGILITY_SHORT=12} end end}
+          C_TooltipInfo={GetHyperlink=function() return {lines={{leftText="Equip: +22 Attack Power against Demons."}}} end}
+          S.bisEnchantStats=function() return {AGILITY=1} end
+          S.bisExtra={} S.bisIDs={} S.bisLists={ROGUE={{title="Test",slug="one",items={{1,"Ring","","","",nil,1}}}}}
+          dofile("RASPUI_BiS/BiS/Phases.lua")
+          dofile("RASPUI_BiS/BiS/Planner.lua")
+          local data,n,total=S.bisSumGear({{id=1}},"ROGUE")
+          assert(n==total and data.INTELLECT==3 and data.AGILITY==13 and data.ATTACK_POWER_VS_DEMONS==22)
+          local _,known,count=S.bisSumGear({{id=2}},"ROGUE")
+          assert(known==0 and count==1)
+          print("PASS item stats, enchant, enemy AP and uncached item")
+          UnitClass=function() return "Rogue","ROGUE" end
+          local dataIndex=#all+1
+          dofile("RASPUI_BiS/BiS/Panel.lua")
+          assert(#tab==3 and tab[2]=="WoWSims" and tab[3]=="Personal")
+          S.bisEquippedPlan=function() return {} end S.bisQuality=function() return 1,1,1 end
+          ui.btn=function() return CreateFrame("Button") end
+          ui.status=noop ui.refresh=noop
+          render(ui,1) render(ui,2)
+          print("PASS BiS equipment and export rendering")
+          local clicks,drawn={},{}
+          ui.btn=function(x,y,w,title,fn) clicks[title]=fn return CreateFrame("Button") end
+          ui.label=function(x,y,w,h,t) drawn[tostring(t)]=true end
+          local agility=65
+          C_Item.GetItemStats=function(link) return {ITEM_MOD_AGILITY_SHORT=agility,ITEM_MOD_INTELLECT_SHORT=0} end
+          S.bisEquippedPlan=function() return {{id=4,name="Test",link="item:4"}},0 end
+          render(ui,1)
+          clicks.Equipped()
+          drawn={} agility=72 render(ui,1)
+          assert(drawn["73"] and not drawn["INTELLECT"])
+          clicks["Reset to BiS"]()
+          assert(not S.tools.me.bis.plans.one)
+          print("PASS equipped refresh, zero filtering and reset")
+          dofile("RASPUI_BiS/BiS/Export.lua")
+          local exportText=CreateFrame("EditBox")
+          ui.field=function() return exportText end
+          local message
+          ui.status=function(t)message=t end
+          S.bisEnchantInfo=function()return "",0 end
+          GetInventoryItemLink=function(_,slot) if slot==1 then return "item:410" end end
+          render(ui,2) clicks.Equipped() assert(message:find("Ctrl+C",1,true) and exportText.text:find("410"))
+          CopyToClipboard=function(json) return json:find("equipment")~=nil end
+          clicks.RASPUI() assert(message=="Ya está copiado" and not exportText.text:find("410"))
+          print("PASS WoWSims both sources, confirmed copy and Ctrl+C fallback")
+          local pendingTests={}
+          C_Timer={After=function(t,f) pendingTests[t]=f end}
+          local target,combat="A",false
+          function UnitGUID() return target end
+          function UnitIsPlayer()return true end
+          function UnitIsUnit()return false end
+          function CanInspect() return true end
+          function NotifyInspect()end
+          function UnitFullName() return "Test",target,"Server" end
+          function InCombatLockdown()return combat end
+          S.dashboard=CreateFrame("Frame") S.activePanel="BiS"
+          local paints=0
+          S.refreshDashboard=function() paints=paints+1 end
+          S.selectPanel=function() end S.tools.say=noop
+          local gearMissing=0
+          S.bisEquippedPlan=function(spec,unit) return {{id=unit=="target" and 555 or 2,name="Ring"}},gearMissing end
+          dofile("RASPUI_BiS/BiS/Inspect.lua")
+          local inspectIndex=#all+1
+          render(ui,1) clicks["Inspect target"]()
+          local inspectEvents=all[#all]
+          local changes=all[dataIndex]
+          inspectEvents:emit("OnEvent","INSPECT_READY","A")
+          render(ui,1) assert(clicks["Back · Test A"])
+          render(ui,2) clicks.RASPUI() assert(exportText.text:find("555"))
+          target="B" changes:emit("OnEvent","PLAYER_TARGET_CHANGED")
+          clicks.RASPUI() assert(exportText.text=="")
+          pendingTests[.12]()
+          render(ui,1) clicks["Inspect target"]()
+          target="C" inspectEvents:emit("OnEvent","PLAYER_TARGET_CHANGED")
+          inspectEvents:emit("OnEvent","INSPECT_READY","B")
+          clicks={} render(ui,1) assert(clicks["Inspect target"] and not clicks["Back · Test B"])
+          gearMissing=1 clicks["Inspect target"]()
+          inspectEvents:emit("OnEvent","INSPECT_READY","C")
+          for i=1,5 do pendingTests[.3]() end
+          render(ui,1) assert(clicks.Reintentar)
+          gearMissing=0 clicks.Reintentar() inspectEvents:emit("OnEvent","INSPECT_READY","C")
+          render(ui,1) assert(clicks["Back · Test C"])
+          combat=true local old=paints
+          changes:emit("OnEvent","PLAYER_EQUIPMENT_CHANGED") pendingTests[.12]() assert(paints==old)
+          combat=false changes:emit("OnEvent","PLAYER_REGEN_ENABLED") pendingTests[.12]() assert(paints==old+1)
+          print("PASS stale inspection, interrupted target, export guard, retry and combat refresh")
+          S.legacy={}
+          C_Timer={NewTicker=noop,NewTimer=noop}
+          C_EventUtils={IsEventValid=function()return true end}
+          LoggingCombat=function()return false end
+          local idx=#all+1
+          assert(loadfile("RASPUI_Logs/Logs/Main.lua"))("RASPUI_Logs")
+          all[idx]:emit("OnEvent","ADDON_LOADED","RASPUI_Logs")
+          local columns={}
+          ui.btn=function(x,y,w,caption,fn) if caption=="On" or caption=="Off" then columns[x<640 and 1 or 2]=fn end end
+          render(ui,1) assert(columns[1] and columns[2])
+          columns={} render(ui,2) assert(columns[1] and columns[2])
+          columns[1]() assert(not RASPUILogsDB.messages)
+          print("PASS Logs both columns, live chat toggle")
+          dofile("RASPUI_GPS/Panel.lua")
+          local edits={}
+          ui.field=function(k) edits[k]=CreateFrame("EditBox") return edits[k] end
+          ui.btn=function(x,y,w,caption,fn)clicks[caption]=fn end
+          SlashCmdList={RASPUI_GPS=noop}
+          render(ui,1)
+          edits.gpsY:SetText("99,95") clicks["+"]() assert(tonumber(edits.gpsY:GetText())==100)
+          edits.gpsY:SetText("0.04") clicks["−"]() assert(tonumber(edits.gpsY:GetText())==0)
+          print("PASS GPS decimal and clamp")
+          UISpecialFrames={}
+          local G={GuildHerbs={currentRecords=function()return nil end}}
+          assert(loadfile("RASPUI_Gather/Informe.lua"))("RASPUI_Gather",G)
+          assert(not RaspuGatherZona)
+          S.edit()
+          assert(RaspuGatherZona and not RaspuGatherZona:IsShown() and not RaspuGatherInforme:IsShown())
+          local shown={}
+          for _,o in ipairs(all) do if o.key and o:IsShown() then shown[o.key]=true end end
+          assert(shown.RaspuGatherZona and shown.RaspuGatherInforme)
+          bar:emit("OnKeyDown","ESCAPE")
+          SlashCmdList.RASPUINFORME()
+          assert(RaspuGatherInforme:IsShown() and not RaspuGatherInforme.scripts.OnDragStart)
+          print("PASS Gather both hidden elements before first use and report open")
+          C_QuestLog={IsComplete=noop}
+          local localized=S.tigerGang
+          S.prepareMover("Gather",function() end)
+          assert(loadfile("RASPUI_TigerGang/TurnIn.lua"))("RASPUI_TigerGang",{})
+          dofile("RASPUI_TigerGang/Panel.lua")
+          local buttons={}
+          ui.btn=function(x,y,w,text,fn) buttons[y]=fn end
+          render(ui,1)
+          buttons[320]() buttons[359]()
+          assert(localized.rivernSettings().hideSigns and localized.rivernSettings().hideRay)
+          buttons[320]() buttons[359]()
+          assert(not localized.rivernSettings().hideSigns and not localized.rivernSettings().hideRay)
+          assert(S.edit())
+          local count=0
+          for _,o in ipairs(all) do if (o.key=="TIGERRivernArrow" or o.key=="TIGERRivernHint") and o:IsShown() then count=count+1 end end
+          assert(count==2)
+          bar:emit("OnKeyDown","ESCAPE")
+          print("PASS Rivern two independent switches and hidden handles")
+
+          function W:GetScale() return self.z or 1 end
+          function W:SetScale(z) self.z=z end
+          function W:GetEffectiveScale()return self:GetScale() end
+          local icon=CreateFrame("Frame","RASPUIRoguePoisonDisplay",UIParent)
+          local hit=CreateFrame("Button","RASPUIRoguePoison",CreateFrame("Frame",nil,UIParent))
+          S.cfg.layout.RASPUIRoguePoisonDisplay={x=-100,y=205,z=1.25}
+          assert(S.restoreMover("RASPUIRoguePoisonDisplay"))
+          assert(hit.x==-80 and hit.y==164 and hit.x==icon.x and hit.y==icon.y and hit.z==icon.z)
+          print("PASS poison click target matches saved position and scale")
+          do
+          function W:GetFrameLevel() return 1 end
+          GameTooltip=CreateFrame("Frame")
+          S.tools.on=noop
+          C_Item.GetItemInfoInstant=function() return 1,nil,nil,"INVTYPE_CHEST" end
+          dofile("RASPUI_BiS/BiS/Enchants.lua")
+          local slots={}
+          for i=1,18 do slots[i]=tostring(i) end
+          local n=#all
+          local draw=S.buildPlanner(UIParent,slots)
+          local cfg={class="ROGUE",plans={}}
+          draw(cfg,{title="test",slug="custom",items={{5,"Chest","","","",nil,1}}},true)
+          local field,slot
+          for i=n+1,#all do local o=all[i]
+           if o.kind=="EditBox" and o.width==348 then field=o end
+           if o.k==5 and o.enchant then slot=o end
+          end
+          field.ClearFocus=function(self) self:emit("OnEditFocusLost") end
+          local function input(q)
+           field:SetText(q) field:emit("OnTextChanged",true)
+          end
+          slot:emit("OnClick","RightButton")
+          input("bad") field:ClearFocus() assert(not cfg.plans.custom)
+          input("24") field:ClearFocus() assert(cfg.plans.custom[5].enchantID==24)
+          slot:emit("OnClick","RightButton") input("0") field:emit("OnEscapePressed")
+          assert(cfg.plans.custom[5].enchantID==24)
+          slot:emit("OnClick","RightButton") input("0") field:emit("OnEnterPressed")
+          assert(cfg.plans.custom[5].enchantID==0)
+          print("PASS enchant autosave, invalid input, Escape, Enter")
+          end
+          END_SOURCE
+          echo 'b49af62f21031eec2d3188c0401a0742f22d655700f6ad6eec2ae2a1c7f4e323  check8889.lua' | sha256sum -c -
+          cat > RASPUI_Pull/Main.lua <<'END_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          local addon,S="RASPUI",RASPUIShared
+          if not S.enabled("Pull") then return end
+          local T,W=S.tools,S.widgets
+          local rect,text,button=W.rect,W.text,W.button
+          local function plate(id,w,h,y)
+           local p=CreateFrame("Frame",id,UIParent,"BackdropTemplate")
+           p:SetSize(w,h) p:SetPoint("CENTER",0,y) p:SetFrameStrata("HIGH") p:SetClampedToScreen(true)
+           p:SetBackdrop({bgFile=S.white,edgeFile=S.white,edgeSize=1})
+           p:SetBackdropColor(.056,.061,.071,.96) p:SetBackdropBorderColor(.49,.37,.24,1)
+           p:Hide()
+           return p
+          end
+          -- Floating alerts have no backdrop or border.
+          local function floating(id,y,size)
+           local p=CreateFrame("Frame",id,UIParent)
+           p:SetSize(380,size*2) p:SetPoint("CENTER",0,y) p:SetFrameStrata("HIGH")
+           p:EnableMouse(false) p:Hide()
+           local t=text(p,0,0,380,"",size,true)
+           t:ClearAllPoints() t:SetPoint("CENTER") t:SetJustifyH("CENTER")
+           t:SetShadowColor(0,0,0,1) t:SetShadowOffset(1,-2)
+           return p,t
+          end
+          local pull,number=floating("RASPUIPull",144,76)
+          local progress=pull:CreateTexture(nil,"ARTWORK")
+          progress:SetPoint("TOPLEFT",pull,"CENTER",-90,-50)
+          progress:SetSize(180,4)
+          progress:SetColorTexture(.29,.76,.71,1)
+          local client=GetLocale()
+          local prefix=client:sub(1,2)=="es" and "ES" or client:sub(1,2)=="en" and "EN" or ""
+          local ends,preview,shown,duration,sound
+          local function silence()
+           if sound and StopSound then pcall(StopSound,sound) end
+           sound=nil
+          end
+          local function cancel()
+           silence()
+           ends=nil preview=nil shown=nil
+           number:SetText("") progress:Hide() pull:Hide()
+          end
+          local faces={{"Oswald Bold",S.bold},{"Oswald",S.font},{"WoW",STANDARD_TEXT_FONT or S.font}}
+          local function applyFont()
+           number:SetFont((faces[T.me.pullFace] or faces[1])[2],T.me.pullSize or 76,"")
+          end
+          local function currentRGB()
+           if T.me.pullRGB then return unpack(T.me.pullRGB) end
+           if shown and shown<=3 then return 1,.68,.36 end
+           return .93,.95,.97
+          end
+          local function tint() number:SetTextColor(currentRGB()) end
+          local function level(value)
+           return math.max(0,math.min(100,math.floor((tonumber(value) or 100)/10+.5)*10))
+          end
+          local function volume()
+           return level(T.me.pullVolume)
+          end
+          local function audioPath(n,v)
+           local clip=prefix.."Pull"..n..".ogg"
+           if v==100 then return "Interface\\AddOns\\RASPUI\\Audio\\"..clip end
+           return "Interface\\AddOns\\RASPUI_Pull\\Audio\\"..v.."\\"..clip
+          end
+          local function volumeBar(ui,x,y)
+           local layer=ui.mount("Pull.Volume")
+           local bar=layer.volume
+           if not bar then
+            bar=CreateFrame("Slider",nil,layer)
+            layer.volume=bar
+            bar:SetSize(112,26)
+            bar:SetOrientation("HORIZONTAL")
+            bar:SetMinMaxValues(0,100)
+            bar:SetValueStep(10)
+            if bar.SetObeyStepOnDrag then bar:SetObeyStepOnDrag(true) end
+            bar:EnableMouse(true)
+            bar:EnableMouseWheel(true)
+            local track=bar:CreateTexture(nil,"BACKGROUND")
+            track:SetPoint("LEFT",5,0) track:SetSize(102,5)
+            track:SetColorTexture(.28,.32,.34,1)
+            local fill=bar:CreateTexture(nil,"ARTWORK")
+            fill:SetPoint("LEFT",track,"LEFT",0,0)
+            fill:SetHeight(5) fill:SetColorTexture(.33,.89,.83,1)
+            local thumb=bar:CreateTexture(nil,"OVERLAY")
+            thumb:SetSize(10,18) thumb:SetColorTexture(.95,.97,1,1)
+            bar:SetThumbTexture(thumb)
+            local value=bar:CreateFontString(nil,"OVERLAY")
+            value:SetPoint("LEFT",bar,"RIGHT",6,0)
+            value:SetFont(S.font,14,"")
+            value:SetTextColor(1,1,1)
+            bar.paint=function(v)
+             fill:SetWidth(math.max(1,102*v/100)) fill:SetShown(v>0)
+             value:SetText(v.."%")
+            end
+            bar:SetScript("OnValueChanged",function(self,n)
+             local v=level(n)
+             if not self.syncing then
+              T.me.pullVolume=v
+              if v==0 then silence() end
+             end
+             self.paint(v)
+            end)
+            bar:SetScript("OnMouseWheel",function(self,delta)
+             self:SetValue(level(volume()+delta*10))
+            end)
+           end
+           bar:ClearAllPoints() bar:SetPoint("TOPLEFT",layer,"TOPLEFT",x,-y)
+           bar.syncing=true bar:SetValue(volume()) bar.syncing=nil
+           bar.paint(volume())
+          end
+          local function render()
+           if not ends then return end
+           local left=ends-GetTime()
+           local n=math.ceil(left)
+           if n<=0 then cancel() return end
+           progress:SetWidth(math.max(1,180*math.min(1,left/duration)))
+           if n==shown then return end
+           shown=n
+           silence()
+           local v=volume()
+           if not T.me.mutePull and v>0 and n<=5 and PlaySoundFile then
+            local ok,played,handle=pcall(PlaySoundFile,audioPath(n,v),"Master")
+            if ok and played then sound=handle end
+           end
+           progress:Show()
+           number:SetText(tostring(n))
+           tint()
+          end
+          local function countdown(n,test,total)
+           if not T.safe(n) or type(n)~="number" then return end
+           if n<=0 then cancel() return end
+           preview=test ends=GetTime()+n shown=nil
+           duration=T.safe(total) and type(total)=="number" and math.max(total,n) or n
+           pull:Show() render()
+          end
+          pull:SetScript("OnUpdate",render)
+          function T.timer()
+           return S.Debuffs.db and S.Debuffs.db.markers or T.db
+          end
+          function T.pull(n,test)
+           n=math.floor(tonumber(n) or T.timer().seconds or 5)
+           if n~=0 and (n<3 or n>60) then T.say(LL("Elige entre 3 y 60 segundos.")) return end
+           if test or not IsInGroup() or n==0 and preview then countdown(n,true) return end
+           if IsInRaid() and not UnitIsGroupLeader("player") and not UnitIsGroupAssistant("player") then T.say(LL("Necesitas líder o ayudante de banda.")) return end
+           if C_PartyInfo and C_PartyInfo.DoCountdown then
+            local ok=pcall(C_PartyInfo.DoCountdown,n)
+            if not ok then T.say(LL("WoW no ha aceptado la cuenta atrás.")) end
+           else T.say(LL("Cuenta atrás de grupo no disponible.")) end
+          end
+          T.on("START_PLAYER_COUNTDOWN",function(_,who,n,total) countdown(n,false,total) end)
+          T.on("CANCEL_PLAYER_COUNTDOWN",cancel)
+          S.options("Pull",LL("Cuenta atrás"),{
+           {LL("Duración (3–60 s)"),function() return T.timer().seconds or 5 end,function(n) T.timer().seconds=math.floor(n) end,3,60},
+           {LL("Tamaño"),function() return T.me.pullSize or 76 end,function(n) T.me.pullSize=n applyFont() end,20,160},
+           S.toggle("mutePull",LL("Audio del 5 al 1"),true),
+           {LL("Color"),LL("Cambiar"),function() S.color(T.me,"pullRGB",tint) end,
+            control=function(ui,x,y)
+             local old=T.me.pullRGB
+             local function apply(value)
+              T.me.pullRGB=value
+              tint()
+              ui.refresh()
+             end
+             S.colorControl(ui,x,y,S.rgbHex(currentRGB()),function(r,g,b) apply({r,g,b}) end,function() apply(old) end)
+            end},
+           {LL("Tipografía"),function() return (faces[T.me.pullFace] or faces[1])[1] end,
+            function() if S.selectPanel then S.selectPanel("Debuffs",4) end end,
+            control=function(ui,x,y)
+             S.fontControl(ui,"Pull",x,y,faces,T.me.pullFace or 1,function(i)
+              T.me.pullFace=i applyFont() ui.refresh()
+             end)
+            end},
+           {client:sub(1,2)=="es" and "Volumen de voz" or "Voice volume",function() return volume().."%" end,
+            function() if S.selectPanel then S.selectPanel("Debuffs",4) end end,control=volumeBar},
+           {LL("Vista previa"),LL("Probar"),function() T.pull(nil,true) end},
+           {LL("Cuenta atrás de grupo"),LL("Iniciar"),function() T.pull() end},
+           {LL("Detener"),LL("Cancelar"),function() T.pull(0) end}
+          },function() return LL("Iniciar para enviar la cuenta atrás al grupo · Cancelar para detener") end)
+          T.on("PLAYER_LOGIN",applyFont)
+
+
+          if S.optionsPages and S.optionsPages.Pull then S.optionsPages.Pull.split=6 end
+          END_SOURCE
+          echo 'ea1b12ec31c92fc409a05fe8ae4494fcd5a2bab6a2bc17f203f88eefb2244b36  RASPUI_Pull/Main.lua' | sha256sum -c -
+          cat > levels89.py <<'END_SOURCE'
+          from pathlib import Path
+          import subprocess as sp, array,math,concurrent.futures
+          def rms(path):
+           data=array.array('h',sp.check_output(['ffmpeg','-v','error','-i',str(path),'-f','s16le','-']))
+           return math.sqrt(sum(x*x for x in data)/len(data))
+          def make(path):
+           orig=rms(path)
+           for v in range(10,100,10):
+            out=Path('RASPUI_Pull/Audio')/str(v)/path.name
+            out.parent.mkdir(exist_ok=True,parents=True)
+            sp.run(['ffmpeg','-v','error','-y','-i',str(path),'-af','volume='+str(v/100),'-c:a','libvorbis','-q:a','5',str(out)],check=True)
+            assert abs(rms(out)/orig-v/100)<.04,(path,v)
+          files=list(Path('RASPUI/Audio').glob('*Pull[1-5].ogg'))
+          assert len(files)==15
+          with concurrent.futures.ThreadPoolExecutor(4) as pool:list(pool.map(make,files))
+          print("Verified 135 audio levels")
+          END_SOURCE
+          echo '5890ae8f87f99366ae263bdf89cb5a5b3a188b6e129b25d64780021512a70ad2  levels89.py' | sha256sum -c -
+          cat > ui89.lua <<'END_SOURCE'
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          function UnitClass() return "Pícaro","ROGUE" end
+          function GetCursorPosition() return 500,500 end
+          function InCombatLockdown() return false end
+          function SetRaidTargetIconTexture(t,id) t.raid=id end
+          local enabled={Debuffs=true,Roster=true,Pull=true,Repair=true}
+          local function is(k) return enabled[k] end
+          local S={cfg={active=enabled,layout={}},enabled=is,moduleAvailable=is,modules={},legacy={},font="Oswald",optionsPages={},Debuffs={},L=function(k) return k end,tools={me={repairs={}},safe=function() return true end,on=noop},playerName=function() return "Raspu Sitoh" end}
+          RASPUIShared=S
+          local en=arg[1]=="enUS"
+          GetLocale=function() return en and "enUS" or "esES" end
+          assert(loadfile("RASPUI/Locale.lua"))("RASPUI",S)
+          assert(loadfile("RASPUI/Languages/enUS.lua"))("RASPUI",S)
+          local fields={}
+          function S.field(parent,x,y,w)
+           local e=CreateFrame("EditBox",nil,parent) fields[x.."/"..y]=e return e
+          end
+          function S.home() S.showDashboard() end
+          local duration=5
+          S.optionsPages.Pull={fields={{"Duración",function() return duration end,function(n) duration=n end,3,60}}}
+          S.optionsPages.Repair={split=3,fields={{"A","TestLeft",noop},{"A longer title","TestLong",noop},{"Limit",function()return 5 end,noop,1,10},{"Right","TestRight",noop},{"Much longer label","TestRightLong",noop},{"Gastos",S.L("Ver historial"),function() error("docked") end}}}
+          S.money=tostring date=os.date time=os.time
+          RASPUIRosterDB={slots={{name="Raspu Sitoh",class="ROGUE",role="DAMAGER"}},capacity=20,groupNames={}}
+          local R=S.Debuffs
+          R.locked=InCombatLockdown R.change=noop R.apply=noop R.layoutMarkers=noop
+          R.db={shape=1,size=30,wrap=7,gx=3,gy=3,font=13,dim=28,warn=5,stackSize=11,selected={[2]=true},extra={},markers={enabled=true,size=22,gap=5,seconds=5,order={1,2,3,4,5,6,7,8,9,10,11}}}
+          R.catalog={} R.personalList={} R.personalCfg={off={},extra={},enabled=true}
+          for i=1,16 do
+           R.catalog[i]={id=i,name="Spell "..i,icon=100+i}
+           R.personalList[i]={id=i+20,name="Mine "..i,ids={i+20},icon=i}
+          end
+          R.index={}
+          R.setPersonalPreview=function(v) R.testing=v end
+          local ev=#all+1
+          assert(loadfile("RASPUI/DesignPreview.lua"))("RASPUI",S)
+          dofile("RASPUI_Debuffs/Order.lua")
+          dofile("RASPUI_Debuffs/Debuffs/Native.lua")
+          R.apply=noop
+          dofile("RASPUI_Debuffs/Debuffs/Typography.lua")
+          dofile("RASPUI_Debuffs/Debuffs/Options.lua")
+          local orig=print
+          local function initPersonal()
+           dofile("RASPUI_Debuffs/Debuffs/Personal.lua")
+           R.personalCatalog={ROGUE={}}
+           R.db.personal={ROGUE=R.personalCfg}
+           local list=R.personalList
+           R.initPersonal()
+           R.personalList=list
+          end
+          local oldPreview=R.setPersonalPreview
+          R.db.vertical=false R.db.timer=true R.db.stacks=true R.db.border=true
+          initPersonal()
+          R.personalCfg.timer=false R.personalCfg.size=38
+          initPersonal()
+          assert(R.personalCfg.timer==false and R.personalCfg.size==38 and R.db.size==30)
+          R.setPersonalPreview=oldPreview
+          orig("PASS personal migration and preserving false on reload")
+          print=function(t) error(t) end
+          all[ev]:emit("OnEvent","PLAYER_LOGIN")
+          local function pick(i) S.selectPanel("Debuffs",i) end
+          local function click(k)
+           for _,b in ipairs(all) do if b:IsVisible() and b.key==k then b:emit("OnClick") return b end end
+           error("missing "..k)
+          end
+          local function layer()
+           for _,v in ipairs(all) do if v.rows and v:IsVisible() then return v end end
+          end
+          local function drag(i,j,save,list)
+           local l=assert(layer()) local rows=l.rows
+           local id=list[i].id or list[i]
+           local a,b=rows[i],rows[j]
+           assert(a.width==b.width and a.icon.width==b.icon.width)
+           a:emit("OnMouseDown") a:emit("OnDragStart") b.hover=true
+           for _,f in ipairs(all) do if f.parent==l and f.scripts.OnUpdate and f.visible then f:emit("OnUpdate") end end
+           assert(l.to==j and not b.icon.visible)
+           assert((list[i].id or list[i])==id)
+           b.hover=save a:emit("OnDragStop") b.hover=false
+           assert((list[save and j or i].id or list[save and j or i])==id)
+          end
+          pick(1) assert(S.activePanel=="Debuffs" and not RaspuRaidDebuffsOptions)
+          do
+           for _,tab in ipairs({"Debuffs","Personal"}) do
+            click(tab)
+            local n=0
+            for _,o in ipairs(all) do if o:IsVisible() and o.raspNumber then n=n+1 assert(o.x==250) end end
+            assert(n==8,n)
+            local function choose(label,i)
+             click(label.."  |cff54e4d3v|r")
+             for _,o in ipairs(all) do if o.menu and o.menu.items and o.menu:IsVisible() then
+              o.menu.items[i]:emit("OnClick") return
+             end end
+             error("missing dropdown")
+            end
+            local cfg=tab=="Personal" and R.personalCfg or R.db
+            local other=tab=="Personal" and R.db or R.personalCfg
+            local size=cfg.size local untouched=other.size
+            choose(en and "Square" or "Cuadrado",3) assert(cfg.shape==3 and other.shape==1)
+            choose(en and "Circle" or "Circular",1) assert(cfg.shape==1)
+            choose(en and "Rows" or "Por filas",2) assert(cfg.vertical and not other.vertical)
+            choose(en and "Columns" or "Por columnas",1) assert(not cfg.vertical)
+            click("+") assert(cfg.size==size+1 and other.size==untouched) click("−") assert(cfg.size==size)
+           end
+           click("Debuffs")
+           orig("PASS Debuffs and Personal layout, 8 aligned fields, shape and direction menus")
+          end
+          local l=layer()
+          assert(l.slider.visible and l.rows[1].item.id==1 and l.rows[1].width<452)
+          l.rows[3]:emit("OnMouseWheel",-1) assert(l.rows[1].item.id==2)
+          l.rows[2].eye:emit("OnMouseWheel",-1) assert(l.rows[1].item.id==3)
+          l.rows[2].knob:emit("OnMouseWheel",-1) assert(l.rows[1].item.id==4)
+          l.slider:emit("OnValueChanged",6) assert(l.rows[10].item.id==16)
+          click("Personal") assert(layer().rows[1].item.id==21)
+          layer().wheel:emit("OnMouseWheel",-3) assert(layer().rows[1].item.id==24)
+          click("Debuffs") assert(layer().rows[1].item.id==7)
+          l.slider:emit("OnValueChanged",0)
+          local first=l.rows[1]
+          first:emit("OnMouseDown") first:emit("OnDragStart")
+          l.rows[10].hover=true l.wheel:emit("OnMouseWheel",-6)
+          first:emit("OnDragStop") l.rows[10].hover=false
+          assert(R.catalog[16].id==1 and R.catalog[1].id==2)
+          local last=l.rows[10]
+          last:emit("OnMouseDown") last:emit("OnDragStart")
+          l.rows[1].hover=true l.wheel:emit("OnMouseWheel",6)
+          last:emit("OnDragStop") l.rows[1].hover=false
+          assert(R.catalog[1].id==1)
+          click("Personal") assert(layer().rows[1].item.id==24)
+          layer().wheel:emit("OnMouseWheel",100)
+          click("Debuffs")
+          local q=fields["381/15"]
+          q.text="Spell 13" q:emit("OnTextChanged",true) assert(l.rows[1].item.id==13 and not l.slider.visible)
+          q.text="" q:emit("OnTextChanged",true) assert(l.slider.visible)
+          orig("PASS mouse wheel, thumb, separate scroll positions, live filter, drag across window")
+
+          local e=fields["407/438"] assert(e)
+          e:SetText("7") local small=e.width e:SetText("1234567890") assert(e.width>small and e.width<=100)
+          e:SetText("") assert(e.width==small)
+          local function toggleEye(n)
+           local row=layer().rows[n]
+           row.eye:emit("OnClick")
+          end
+          toggleEye(2)
+          assert(R.db.visibility[2]==false and R.db.selected[2] and not R.personalCfg.visibility)
+          layer().rows[2].knob:emit("OnClick")
+          assert(not R.db.selected[2] and R.db.visibility[2]==false)
+          layer().rows[2].knob:emit("OnClick")
+          assert(R.db.selected[2] and not R.keepMissing(R.db,2))
+          click(en and "Preview" or "Probar") assert(R.edit)
+          drag(1,3,false,R.catalog) drag(1,3,true,R.catalog)
+          click("Personal") assert(not R.edit)
+          toggleEye(4)
+          assert(R.personalCfg.visibility[24]==false and not R.personalCfg.off[24])
+          assert(R.keepMissing(R.personalCfg,2) and R.keepMissing(R.db,24))
+
+          click(en and "Preview" or "Probar") assert(R.testing)
+          drag(4,1,true,R.personalList)
+          assert(layer().rows[1].item.id==24 and layer().rows[1].item.keep==false)
+          click("Markers") assert(not R.testing)
+          local ma={} for i=1,11 do ma[i]={id=i} end
+          local l=layer() local rows=l.rows
+          rows[1]:emit("OnDragStart") rows[11].hover=true rows[1]:emit("OnDragStop") assert(R.db.markers.order[11]==1)
+          click("Pull") assert(S.activePanel=="Pull" and not layer())
+          local live for _,v in pairs(fields) do if v.raspRead and v:IsVisible() and v.raspRead()==5 then live=v end end assert(live)
+          live.text="12" live:emit("OnTextChanged",true) assert(duration==12)
+          live.text="-" live:emit("OnTextChanged",true) assert(duration==12)
+          live:emit("OnEditFocusLost") assert(live.text=="12")
+          orig("PASS core live setting and invalid input")
+          click("Roster") assert(S.activePanel=="Roster")
+          local row
+          for _,v in ipairs(all) do if v.slot==1 and v:IsVisible() then row=v end end
+          local count=0 for _,o in ipairs(all) do if o.slot and o.slot>40 and o:IsVisible() then assert(o.width==139 and o.height==22 and o.x==490+((o.slot-41)%4)*144 and o.y==-401-math.floor((o.slot-41)/4)*26) count=count+1 end end assert(count==10)
+          for _,idx in ipairs({2,41}) do local empty for _,o in ipairs(all) do if o.slot==idx and o:IsVisible() then empty=o end end assert(empty and not RASPUIRosterDB.slots[idx]) empty:emit("OnClick","LeftButton") assert(row:IsVisible() and not RASPUIRosterDB.slots[idx]) end
+          assert(row) row:emit("OnClick") assert(RASPUIRosterDB.slots[1].role=="HEALER" and RASPUIRosterDB.slots[1].name=="Raspu Sitoh")
+          do
+           local function verify(n)
+            local seen={}
+            for _,o in ipairs(all) do if o.slot and o:IsVisible() then
+             assert(not seen[o.slot] and (o.slot<=n or o.slot>40))
+             seen[o.slot]=true
+             if n==40 then assert(o.height==22 and -o.y+22<597) end
+            end end
+            for i=1,50 do assert((seen[i] or false)==(i<=n or i>40)) end
+           end
+           verify(20) click("40") verify(40)
+           local saved={name="Jugador Prueba",role="TANK",class="WARRIOR"}
+           RASPUIRosterDB.slots[40]=saved
+           click("20") verify(20) click("40") verify(40)
+           assert(RASPUIRosterDB.slots[40]==saved)
+           click("20") verify(20)
+           orig("PASS 20 / 40 opposite label, all groups and reserves, saved assignments")
+          end
+          click("Auto Repair") assert(S.activePanel=="Repair")
+          local xPos={}
+          for _,o in ipairs(all) do if o.key and o:IsVisible() then xPos[o.key]=o.x end end
+          assert(xPos.TestLeft and xPos.TestLeft==xPos.TestLong and xPos.TestLeft==xPos["−"])
+          assert(xPos.TestRight and xPos.TestRight==xPos.TestRightLong and xPos.TestRight==xPos[S.L("Ver historial")])
+          orig("PASS Auto Repair control alignment in both columns")
+          click(S.L("Ver historial")) click(en and "Back" or "Volver")
+          local b=click("Debuffs")
+          local search=fields["381/15"]
+          search:SetText("Spell 13") search:emit("OnEnterPressed")
+          assert(layer().rows[1].item.id==13 and not layer().rows[2].visible)
+          search:SetText("") search:emit("OnEnterPressed")
+          local function listCount() return #R.personalList end
+          click("Personal")
+          C_Spell={GetSpellInfo=function(id) return {name="Test",iconID=121} end}
+          local idbox=fields["407/438"]
+          local function add(id) idbox:SetText(id) idbox:emit("OnEnterPressed") end
+          add("12345") assert(listCount()==17)
+          add("12345") assert(listCount()==17)
+          add("-1") assert(listCount()==17)
+          click("Markers")
+          click("Debuffs")
+           assert(b.width<100)
+          local f=CreateFrame("Text") R.setGlobalFont(f,13,1) assert(f.font==S.font)
+          orig("PASS 6 tabs, compact field, fonts, live drag, cancel, preview cleanup, roster, expenses")
+          dofile("RASPUI_Debuffs/Debuffs/Native.lua")
+          function W:SetDesaturated(v) self.gray=v end
+          function W:GetFrameLevel() return 1 end
+          function W:SetAllPoints(f) self.base=f end
+          local slots={}
+          function W:AddAuraSlot(k,filter,opts)
+           local slot=CreateFrame("Frame",nil,self)
+           slots[filter..k]=slot
+           opts.initializeFrame(slot)
+           return slot
+          end
+          function W:SetAuraSlotEnabled(k,on) self[k]=on end
+          function W:SetEnabled(v) self.enabled=v end
+          function UnitExists() return true end
+          function UnitCanAttack() return true end
+          C_StringUtil={CreateNumericRuleFormatter=function() return {SetBreakpoints=noop} end}
+          Enum={NumericRuleFormatRounding={Up=1,Down=2}}
+          R.layout=noop R.placeBar=noop R.coords=function(i) return i-1,0 end
+          R.decorate=function(b)
+           for _,n in ipairs({"tex","bg","cd","time","stack"}) do b[n]=CreateFrame("Frame",nil,b) end
+          end
+          local anchor=CreateFrame("Frame",nil,UIParent)
+          local list={{id=1,icon=11},{id=2,icon=12}}
+          R.personalApply=function() R.personalNative(anchor,list,R.personalCfg) end
+          R.catalog=list R.ranks={}
+          R.personalCfg.warn=0 R.personalCfg.shape=2 R.personalCfg.gx=11 R.personalCfg.vertical=true
+          R.layout=function(b,w,h,d) b:SetSize(w,h) end
+          R.db.warn=0 R.db.gray=true R.db.border=true R.db.selected={[1]=true,[2]=true}
+          R.db.visibility={[1]=true,[2]=false}
+          R.personalCfg.visibility={[1]=false,[2]=true}
+          R.apply()
+          assert(slots["HARMFULrrd1"].width==30 and slots["HARMFUL|PLAYERrrd1"].height==28)
+          assert(slots["HARMFULrrd1"].time.visible and not slots["HARMFUL|PLAYERrrd1"].time.visible)
+          local function check(filter,id,keep)
+           local f=assert(slots[filter.."rrd"..id])
+           assert(f.parent.enabled and f.parent["rrd"..id])
+           assert(f.base.tex.gray and f.base.tex.visible==keep and f.base.bg.visible==keep)
+           f:Show() assert(f.tex.gray==false and f.tex:IsVisible())
+           f:Hide() assert(not f.tex:IsVisible() and f.base.tex:IsVisible()==keep)
+          end
+          check("HARMFUL",1,true) check("HARMFUL",2,false)
+          check("HARMFUL|PLAYER",1,false) check("HARMFUL|PLAYER",2,true)
+          R.db.visibility[2]=true R.apply()
+          check("HARMFUL",2,true) check("HARMFUL|PLAYER",1,false)
+          orig("PASS independent native aura placeholders, filters, color and slot reuse")
+          list[1].name="A" list[2].name="B" R.personalList=list
+          AnchorUtil={FlowLayoutAxis={Vertical=1,Horizontal=2},FlowDirection={Right=1,Down=2}}
+          AuraContainerSortMethod={Default=1}
+          local flows={}
+          function W:AddAuraGroup(k,filter,options) self.layoutTest=options.layout self.filter=options.candidateFilters flows[filter]=self end
+          function W:SetAuraGroupCandidateFilters(k,filter) self.filter=filter end
+          local function flip(y)
+           for _,b in ipairs(all) do
+            if b:IsVisible() and b.key and b.key:match("^toggle%-") and b.y==-y then
+             local x=b.x
+             if x<395 then b:emit("OnClick") return end
+            end
+           end
+           error("no switch "..y)
+          end
+          R.change=R.apply
+          pick(1) flip(516)
+          assert(R.isDynamic(R.db) and not R.isDynamic(R.personalCfg))
+          assert(flows.HARMFUL.enabled and flows.HARMFUL.filter.includeSpellIDs[1])
+          check("HARMFUL|PLAYER",1,false)
+          pick(2) flip(516)
+          assert(flows["HARMFUL|PLAYER"].layoutTest.elementWidth==38 and flows.HARMFUL.layoutTest.elementWidth==30)
+          assert(flows["HARMFUL|PLAYER"].enabled and flows.HARMFUL.enabled)
+          pick(1) flip(516)
+          assert(not flows.HARMFUL.enabled and flows["HARMFUL|PLAYER"].enabled)
+          check("HARMFUL",1,true)
+          pick(2) flip(516)
+          check("HARMFUL|PLAYER",1,false) check("HARMFUL|PLAYER",2,true)
+          R.db.all=true R.apply() assert(flows.HARMFUL.enabled and not flows.HARMFUL.filter.includeSpellIDs)
+          R.setDynamic(R.db,false) R.apply() assert(not R.db.all and not flows.HARMFUL.enabled)
+          orig("PASS independent dynamic switches, native filters, fixed slots, restored eyes and all-active transition")
+          S.widgets={button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) return b end}
+          S.bold="Oswald Bold"
+          assert(loadfile("RASPUI/Selectors.lua"))("RASPUI",S)
+          ColorPickerFrame=CreateFrame("Frame")
+          function ColorPickerFrame:SetupColorPickerAndShow(opts)self.opts=opts self:Show()end
+          function ColorPickerFrame:GetColorRGB()return 1,0,.5 end
+          for i,cfg in ipairs({R.db,R.personalCfg}) do
+           pick(i)
+           click(en and "Fonts and colors" or "Fuentes y colores")
+           click("Oswald  ▾")
+           for _,o in ipairs(all) do if o.menu and o.menu.rows and o.menu:IsVisible() then o.menu.rows[2]:emit("OnClick") break end end
+           assert(cfg.timeFace=="Oswald Bold")
+           if i==1 then assert(R.personalCfg.timeFace==nil) end
+           click("|cffFFFFFF■|r  FFFFFF  ▾")
+           ColorPickerFrame.opts.swatchFunc()
+           assert(cfg.timeColor=="FF0080")
+           if i==1 then assert(R.personalCfg.timeColor==nil) end
+           ColorPickerFrame.opts.cancelFunc()
+           assert(cfg.timeColor=="FFFFFF")
+           click(en and "Back to bar" or "Volver a la barra")
+          end
+          orig("PASS independent fonts RGB and cancel")
+          S.widgets.text=function(p) return CreateFrame("Text",nil,p) end
+          S.options=function(key,title,spec,refresh) S.optionsPages[key]={fields=spec,refresh=refresh} end
+          S.toggle=function()return {"audio","On",noop} end
+          local events14={}
+          S.tools.on=function(k,v)events14[k]=v end
+          local tm=S.tools.me
+          dofile("RASPUI_Pull/Main.lua")
+          events14.PLAYER_LOGIN()
+          pick(4)
+          local rgb14=click("|cffEDF2F7■|r  EDF2F7  ▾")
+          ColorPickerFrame.opts.swatchFunc()
+          assert(S.rgbHex(unpack(tm.pullRGB))=="FF0080")
+          ColorPickerFrame.opts.cancelFunc()
+          assert(tm.pullRGB==nil)
+          local f14=click("Oswald Bold  ▾")
+          assert(f14.x==rgb14.x)
+          for _,o in ipairs(all) do if o.menu and o.menu.rows and o.menu:IsVisible() then o.menu.rows[2]:emit("OnClick") break end end
+          assert(tm.pullFace==2)
+          tm.pullRGB={.135,.542,.789}
+          pick(4)
+          local old=tm.pullRGB
+          local code=S.rgbHex(unpack(old))
+          click("|cff"..code.."■|r  "..code.."  ▾")
+          ColorPickerFrame.opts.swatchFunc()
+          ColorPickerFrame.opts.cancelFunc()
+          assert(tm.pullRGB==old)
+          orig("PASS Pull restored automatic and custom RGB, font choice and alignment")
+          local slider
+          for _,o in ipairs(all) do if o.kind=="Slider" and o.paint and o:IsVisible() then slider=o end end
+          assert(slider and slider.x==f14.x and slider.y==f14.y-36)
+          function W:SetValue(v) self:emit("OnValueChanged",v) end
+          local played,stopped={},0
+          PlaySoundFile=function(path)
+           local f=path:gsub("\\","/"):gsub("^Interface/AddOns/","")
+           assert(io.open(f,"rb")):close()
+           played[#played+1]=f
+           return true,1
+          end
+          StopSound=function() stopped=stopped+1 end
+          local now=0
+          GetTime=function() return now end
+          local function start() S.tools.pull(5,true) end
+          assert(tm.pullVolume==nil)
+          start()
+          assert(played[1]:find("RASPUI/Audio/"))
+          slider:SetValue(0) assert(stopped==1)
+          now=1 RASPUIPull:emit("OnUpdate") assert(#played==1 and RASPUIPull:IsVisible())
+          slider:emit("OnMouseWheel",1) assert(tm.pullVolume==10)
+          now=2 RASPUIPull:emit("OnUpdate")
+          assert(played[2]=="RASPUI_Pull/Audio/10/"..(en and "EN" or "ES").."Pull3.ogg")
+          for i=10,90,10 do
+           slider:SetValue(i)
+           start()
+           assert(played[#played]=="RASPUI_Pull/Audio/"..i.."/"..(en and "EN" or "ES").."Pull5.ogg")
+          end
+          tm.mutePull=true
+          local count=#played
+          slider:SetValue(40) start() assert(#played==count)
+          tm.mutePull=false
+          pick(1) pick(4)
+          assert(tm.pullVolume==40)
+          start() assert(played[#played]:find("Audio/40/"))
+          events14.CANCEL_PLAYER_COUNTDOWN()
+          orig("PASS volume slider alignment, wheel, muted countdown, language, persistence and cancel")
+          END_SOURCE
+          echo '5c7aaea2cb51b74d42a8788eec7a465829e134047eb62b739dd4df01f1ecefa2  ui89.lua' | sha256sum -c -
+          cat > pull13.lua <<'END_SOURCE'
+          local noop=function() end
+          local now,live,tick
+          local events={}
+          local w=setmetatable({},{__index=function()return noop end})
+          function w:SetScript(k,f) tick=f end
+          function w:CreateTexture() return w end
+          function CreateFrame() return w end
+          function GetTime() return now end
+          local T={me={},on=function(e,f) events[e]=f end,safe=function() return true end}
+          RASPUIShared={enabled=function()return true end,options=noop,toggle=noop,widgets={text=function()return w end},tools=T}
+          local paths={}
+          function PlaySoundFile(path,channel)
+           assert(channel=="Master")
+           local file=path:gsub("\\","/"):gsub("^Interface/AddOns/","")
+           assert(io.open(file,"rb")):close()
+           paths[#paths+1]=file
+           live=#paths
+           return true,live
+          end
+          function StopSound(h) assert(h==live) live=nil end
+          for locale,prefix in pairs({esES="ES",esMX="ES",enUS="EN",enGB="EN",frFR=""}) do
+           GetLocale=function()return locale end
+           dofile("RASPUI_Pull/Main.lua")
+           now=0 paths={}
+           events.START_PLAYER_COUNTDOWN(nil,"Raid",7,7)
+           for i=0,70 do now=i/10 tick() end
+           assert(#paths==5 and not live)
+           for i,p in ipairs(paths) do assert(p=="RASPUI/Audio/"..prefix.."Pull"..(6-i)..".ogg",p) end
+           T.pull(5,true) assert(live) T.pull(0,true) assert(not live)
+           T.me.mutePull=true T.pull(5,true) assert(#paths==6) events.CANCEL_PLAYER_COUNTDOWN() T.me.mutePull=false
+           print("PASS",locale)
+          end
+          unpack=unpack or table.unpack
+          local S=RASPUIShared
+          local fields
+          S.options=function(_,_,rows) fields=rows end
+          local last
+          function w:SetTextColor(r,g,b) last={r,g,b} end
+          assert(loadfile("RASPUI/Selectors.lua"))("RASPUI",S)
+          dofile("RASPUI_Pull/Main.lua")
+          local launch
+          local ui={btn=function(x,y,w,s,cb) launch=cb end,refresh=noop}
+          ColorPickerFrame={IsShown=function()return false end,GetColorRGB=function()return 0,0,0 end,SetupColorPickerAndShow=function(self,o) self.opts=o end}
+          T.pull(3,true)
+          assert(last[1]==1 and last[2]==.68)
+          fields[4].control(ui,1,1) launch()
+          ColorPickerFrame.opts.swatchFunc()
+          assert(last[1]==0 and last[2]==0 and last[3]==0)
+          ColorPickerFrame.opts.cancelFunc()
+          assert(T.me.pullRGB==nil and last[1]==1 and last[2]==.68)
+          T.pull(0,true)
+          print("PASS active last three seconds, black preview and automatic color on cancel")
+          END_SOURCE
+          echo '8050456652c7b6c45df701be78d8dda6fd7d9fe269a7f3b88f6440dd6329128e  pull13.lua' | sha256sum -c -
+          python3 levels89.py
+          luac5.1 -p RASPUI_Pull/Main.lua
+          for lang in esES enUS; do lua5.3 ui89.lua "$lang"; done
+          lua5.3 pull13.lua
+          luac5.1 -p RASPUI_BiS/BiS/Panel.lua
+          lua5.3 overlaypreview89.lua
+          lua5.3 check8889.lua
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.89/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.89' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-2089
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-2089
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.89"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.89" --notes "RASPUI 2.0.89. BiS Personal, guardado de conjuntos, iconos y menús flotantes. Pull. Volumen de voz por personaje de 0 a 100 % en pasos de 10. Requiere núcleo RASPUI 2.0.88. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
