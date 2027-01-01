@@ -1,0 +1,123 @@
+name: RASPUI Robar 2.0.106
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-pockets-20106.yml']
+permissions:
+  contents: read
+env:
+  GH_REPO: ${{ github.repository }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch pinned Robar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_Pockets-v2.0.88 -p RASPUI_Pockets.zip -D base
+          echo '6187de766b56720ea83fb8b713ecaaaf1a592a7fdb7520dd13ee3ae9b82a5fc2  base/RASPUI_Pockets.zip' | sha256sum -c -
+          unzip -q base/RASPUI_Pockets.zip
+      - name: Pass the nameplate directly and test restricted frames
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+          cd RASPUI_Pockets
+          cat > ../patch.py <<'PY'
+          from pathlib import Path
+          m,l=Path('Main.lua'),Path('Locks.lua')
+          s=m.read_text()
+          a=s.index(' b:ClearAllPoints()',s.index('local function draw(u,plate)'))
+          z=s.index(' b:Show()',a)
+          assert 'b:SetPoint(' in s[a:z] and z-a<350
+          s=s[:a]+' if P.skinMark then\n  P.skinMark(b,plate)\n else\n' + ''.join(' '+x for x in s[a:z].splitlines(True))+' end\n'+s[z:]
+          m.write_text(s)
+          s=l.read_text()
+          a=s.index('local function watch(b)',s.index('local function skinMark(b)'))
+          z=s.index('for _,field in ipairs(schema.fields)',a)
+          s=s[:a]+'P.skinMark=skinMark\n'+s[z:]
+          s=s.replace('local function skinMark(b)','local function skinMark(b,plate)').replace(' local _,plate=b:GetPoint(1)\n if not plate then return end\n','').replace(' local a=anchors[c.side]', ' -- Colour refreshes only repaint the existing mark.\n if not plate then return end\n local a=anchors[c.side]').replace('skinMark(mark) mark:SetShown','skinMark(mark,layer.plate) mark:SetShown')
+          assert 'GetPoint(' not in s and 'skinMark(mark,layer.plate)' in s
+          l.write_text(s)
+          PY
+          python3 ../patch.py
+          echo '188f6fa4a1d911ef501fdb2fd8cd0e0ccb94a798013e67925126e237aa7c3fce  Locks.lua' | sha256sum -c -
+          cat > ../check.lua <<'LUA'
+          local function part(file,a,z)
+           local f=assert(io.open(file))
+           local s=f:read("*a")
+           f:close()
+           assert(loadfile(file))
+           local i=assert(s:find(a,1,true))
+           return s:sub(i,assert(s:find(z,i,true))-1)
+          end
+          P={plates={},cfg={size=8,x=5,y=-2}}
+          cfg=P.cfg
+          unpack=table.unpack or unpack
+          T={call=function(f,...) if f then return f(...) end end}
+          local noop=function() end
+          local function obj()
+           return setmetatable({GetPoint=function() error("restricted") end,
+           SetPoint=function(b,...) b.pos={...} end,
+           ClearAllPoints=function(b) b.pos=nil end,
+           SetColorTexture=function(b,r) b.r=r end,
+           CreateTexture=function() return CreateFrame() end,
+           Show=function(b) assert(b.pos) end},{__index=function() return noop end})
+          end
+          CreateFrame=obj
+          addon="RASPUI"
+          assert(load(part("Locks.lua","local anchors=","for _,field in ipairs(schema.fields)")..
+           part("Main.lua","local function draw(u,plate)","local function paint(u)").." return draw"))() -- syntax
+          local draw=assert(load(part("Main.lua","local function draw(u,plate)","local function paint(u)").." return draw"))()
+          for i=1,100 do
+           local p={IsVisible=function() return true end}
+           local n=i%4+1
+           cfg.side=n
+           assert(draw("nameplate1",p))
+           local b=P.plates.nameplate1
+           local v=b.pos
+           assert(v[2]==p and v[1]==({"RIGHT","LEFT","BOTTOM","TOP"})[n])
+           assert(v[4]==({2,8,5,5})[n] and v[5]==({-2,-2,1,-5})[n])
+           cfg.rgb={i/100,1,1}
+           P.skinMark(b)
+           assert(b.pos==v and b.edge.r==i/100)
+           local preview={edge=obj(),core=obj(),ClearAllPoints=noop,SetPoint=b.SetPoint}
+           P.skinMark(preview,p)
+           assert(preview.pos[2]==p)
+          end
+          print("PASS: 100 restricted marks, recycled frames, 4 anchors, colour and preview")
+          LUA
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          lua5.3 ../check.lua
+          sed -i 's/^## Version:.*/## Version: 2.0.106/' RASPUI_Pockets.toc
+          grep -Fx '## Version: 2.0.106' RASPUI_Pockets.toc
+          cd ..
+          zip -qr RASPUI_Pockets.zip RASPUI_Pockets
+          unzip -tq RASPUI_Pockets.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robar-20106
+          path: RASPUI_Pockets.zip
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: robar-20106
+      - name: Publish and verify Updater package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=addon-RASPUI_Pockets-v2.0.106
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI_Pockets.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI Robar 2.0.106' --notes 'Corrige FrameMeasurement al mostrar marcas de Robar sin medir placas restringidas. Pruebas simuladas, pendiente de verificar en WoW Forever.'
+          fi
+          gh release download "$tag" -p RASPUI_Pockets.zip -D verify
+          cmp RASPUI_Pockets.zip verify/RASPUI_Pockets.zip
+          sha256sum RASPUI_Pockets.zip
