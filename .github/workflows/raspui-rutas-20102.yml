@@ -1,0 +1,281 @@
+name: RASPUI Rutas 2.0.102
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-rutas-20102.yml']
+permissions:
+  contents: read
+concurrency: raspui-rutas-20102
+env:
+  MODULES: RASPUI_Rutas
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_Rutas-v2.0.88 -p RASPUI_Rutas.zip -D base
+          unzip -qo base/RASPUI_Rutas.zip
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Test Burning Steppes laps
+        run: |
+          set -eu
+          patch -p1 <<'PATCH'
+          diff --git a/RASPUI_Rutas/Herbs.lua b/RASPUI_Rutas/Herbs.lua
+          index a229198..177af14 100644
+          --- a/RASPUI_Rutas/Herbs.lua
+          +++ b/RASPUI_Rutas/Herbs.lua
+          @@ -142,9 +142,62 @@ local lastManual,lastAuto
+           local selector,mapButton,plantButton,start,choiceMenu,layerButton
+           local dropdown,optionButtons=nil,{}
+           local groups,visited,hits,links,arrival,origin,originTime,reason
+          +local mix={lap=1,paths={},points={
+          + {45.58,56.93,"B01",lotus=false},
+          + {36.87,47.73,"B02",lotus=true},
+          + {52.43,55.57,"B03",lotus=false},
+          + {43.09,37.69,"B04",lotus=false},
+          + {50.34,38.83,"B05",lotus=false},
+          + {33.33,69.16,"B06",lotus=false},
+          + {22.18,60.55,"B07",lotus=true},
+          + {55.21,66.59,"B08",lotus=false},
+          + {66.25,57.59,"B09",lotus=false},
+          + {67.34,35.86,"B10",lotus=false},
+          + {23.05,69.49,"B11",lotus=false},
+          + {73.85,46.99,"B12",lotus=false},
+          + {88.85,44.91,"B13",lotus=false},
+          + {36.95,65.05,"B14",lotus=false},
+          + {74.12,66.69,"B15",lotus=false},
+          + {62.12,56.56,"B16",lotus=false},
+          + {48.59,55.91,"B17",lotus=false},
+          + {87.9,38.62,"B18",lotus=true},
+          + {15.79,59.2,"B19",lotus=true},
+          + {91.76,53.35,"B20",lotus=false},
+          + {66.5,44.98,"B21",lotus=true},
+          + {40.57,52.34,"B22",lotus=true},
+          + {86.47,60.8,"B23",lotus=false},
+          + {86.75,71.34,"B24",lotus=false},
+          + {58.38,43.77,"B25",lotus=false},
+          + {56.3,55.15,"B26",lotus=false},
+          + {33.3,55.15,"B27",lotus=false},
+          + {27.0,61.35,"B28",lotus=false},
+          + {42.04,30.91,"B29",lotus=false},
+          + {38.04,39.76,"B30",lotus=false},
+          + {75.56,52.1,"B31",lotus=false},
+          + {27.9,43.09,"B32",lotus=true},
+          + {59.79,34.68,"B33",lotus=false},
+          + {57.49,23.41,"B34",lotus=false},
+          + {86.78,57.56,"B35",lotus=false},
+          +}}
+          +mix.paths[1]={32,27,28,7,19,11,6,14,8,16,9,15,24,23,35,20,13,18,31,12,21,10,33,34,29,4,5,25,26,3,17,1,22,2,30}
+          +mix.paths[2]={32,27,28,7,19,11,6,14,8,16,9,15,24,23,35,20,13,18,12,31,21,10,34,33,29,4,5,25,26,3,17,1,22,2,30}
+          +mix.paths[3]={32,27,28,7,19,11,6,14,8,16,9,15,24,23,35,20,13,18,10,12,31,21,33,34,29,4,5,25,26,3,17,1,22,2,30}
+          +function mix.path(lap)
+          + mix.lap=lap
+          + local path={}
+          + for i,id in ipairs(mix.paths[lap]) do path[i]=mix.points[id] end
+          + return path
+          +end
+          +function mix.step(path,i)
+          + if i==#path then
+          +  path=mix.path(mix.lap%3+1)
+          +  return path,1
+          + end
+          + return path,(i or 0)+1
+          +end
+           local function resetTrial()
+          - visited={};arrival=nil;origin=nil;reason=nil;idx=nil
+          - epoch=epoch+1;blanks={};picks={};pending=nil;lastManual=nil;lastAuto=nil;last=nil
+          + visited={};arrival=nil;origin=nil;reason=nil;if mode~=6 then idx=nil end
+          + epoch=epoch+1;mix.session=GetServerTime().."-"..epoch;blanks={};picks={};pending=nil;lastManual=nil;lastAuto=nil;last=nil
+           end
+           local function valid(v)
+            return (not issecretvalue or not issecretvalue(v)) and type(v)=="number" and v==v
+          @@ -495,7 +548,12 @@ local function follow(x,y,dt)
+            end
+            return d,a,b
+           end
+          -local function nextStop() if mode==2 then reason=nil;advance();return end; if route and #route>0 then idx=(idx or 0)%#route+1;arrival=nil end end
+          +local function nextStop()
+          + if mode==6 then
+          +  if idx then route,idx=mix.step(route,idx);arrival=nil end
+          +  return
+          + end
+          + if mode==2 then reason=nil;advance();return end; if route and #route>0 then idx=(idx or 0)%#route+1;arrival=nil end end
+           start=button(12,127,145,"Iniciar",function()
+            if not db then return end
+            if not run and NS.Interface and NS.Interface.StopFarm then NS.Interface.StopFarm() end
+          @@ -568,6 +626,10 @@ local function record(event,k,x,y,loot,stamp,l)
+            -- RH1 records are untouched; RH2 adds canonical map ID and selected plant.
+            local row=table.concat({"RH2",db.id,db.serial,stamp or GetServerTime(),map().id,l or layer,event,k,math.floor(x*100+.5),math.floor(y*100+.5),loot or "",kind},",")
+            db.rows[#db.rows+1]=row
+          + if mode==6 and idx then
+          +  db.burningSamples=db.burningSamples or {}
+          +  db.burningSamples[db.serial]={variant=mix.lap,stop=route[idx][3],session=mix.session}
+          + end
+            if mode==2 and trip.epoch==epoch and event~="VACIO" then
+                     for _,p in ipairs(trip.sources) do
+                      if (p.species or kind)==k and dist(x,y,p)<=20 then trip.seen[p]=nil;trip.blocked[p]=true end
+          @@ -598,7 +660,7 @@ local function record(event,k,x,y,loot,stamp,l)
+            status:SetText(event.." · "..(herbs[k] or "Origen incierto").." · #"..db.serial)
+           end
+           function RaspuRoutesProbableEmpty(m,k,x,y,t)
+          - if mode==2 then return end
+          + if mode==2 or mode==6 then return end
+            if not db or not run or m~=map().id or k~=kind or pending or UnitAffectingCombat("player") then return end
+            if lastManual and t-lastManual.t<15 and dist(x,y,{lastManual.x,lastManual.y})<=18 then return end
+            if lastAuto and t-lastAuto.t<15 and dist(x,y,{lastAuto.x,lastAuto.y})<=18 then return end
+          @@ -709,8 +771,9 @@ local function navigate(dt)
+            end
+            if not idx then hud:Hide();return end
+            d,a,b=dist(x,y,route[idx])
+          + if mode==6 and arrival and dist(x,y,arrival)>8 then arrival=nil end
+            if mode==2 and d<=20 then reason=nil;plan(x,y);advance()
+          -         elseif (mode==1 or mode==5) and d<=20 and #route>1 and not arrival then
+          +         elseif ((mode==6 and d<=5) or ((mode==1 or mode==5) and d<=20)) and #route>1 and not arrival then
+                     nextStop();arrival={x,y};d,a,b=dist(x,y,route[idx])
+                    elseif arrival and dist(x,y,arrival)>8 then arrival=nil end
+                    end
+          @@ -722,6 +785,8 @@ local function navigate(dt)
+            if scan<=0 then
+             yards:SetText((approx and "~" or "")..math.floor(d+.5).." yd")
+             if mode==2 and reason~="Revisar" then target:SetText("Ruta · "..trip.i.."/"..#trip.points)
+          +  elseif mode==6 then
+          +   target:SetText(("Burning %s · %d/%d%s"):format(string.char(64+mix.lap),idx,#route,route[idx].lotus and " · Lotus" or ""))
+             elseif mode==5 then
+              local q=route[idx];local age=GetServerTime()-q.last
+              target:SetText(q.n.." recogidas · "..idx.."/"..#route..(age>=0 and age<60 and " · ¡Reciente!" or ""))
+          @@ -841,6 +906,18 @@ end)
+           
+           
+           NS.herbPanel={
+          + mixed=function()
+          +  for i,m in ipairs(maps) do
+          +   if m.id==1428 then
+          +    selectProfile(i,1)
+          +    mode=6;route=mix.path(1);idx=nil;arrival=nil
+          +    selector.caption:SetText("Burning A/B/C")
+          +    start:Click()
+          +    return
+          +   end
+          +  end
+          + end,
+          + isMixed=function() return mode==6 end,
+            ready=function()return db~=nil end,
+            info=function()return map().name,herbs[kind],herbs[second] or "None",run end,
+            state=function()return status:GetText() or "" end,
+          diff --git a/RASPUI_Rutas/Panel.lua b/RASPUI_Rutas/Panel.lua
+          index 529a86a..6fc52a2 100644
+          --- a/RASPUI_Rutas/Panel.lua
+          +++ b/RASPUI_Rutas/Panel.lua
+          @@ -30,7 +30,15 @@ local function render(u,tab)
+              u.btn(624,y,28,">",act(function() h.cycle(k,1) end))
+             end
+             local a,b,c,running=h.info()
+          -  cycle(156,"Zone",a,1) cycle(214,"Plant",b,2) cycle(272,"Second plant",c,3)
+          +  cycle(156,"Zone",a,1)
+          +  if h.isMixed() then
+          +   u.line(214,en and "All five herbs" or "Las cinco plantas")
+          +   u.line(272,en and "35 stops · A / B / C" or "35 paradas · A / B / C")
+          +  else
+          +   cycle(214,"Plant",b,2) cycle(272,"Second plant",c,3)
+          +  end
+          +  u.btn(697,330,212,en and "Burning · Mixed" or "Burning · Mixta",act(h.mixed))
+          +  u.label(240,330,437,26,en and "Rotating circuits · Estimated range 60 yd" or "Circuitos alternos · Alcance estimado de 60 yd",14)
+             u.btn(697,156,212,running and "Pause" or "Start herbalism",act(h.start))
+             u.btn(697,214,212,"Next node",act(h.next))
+             u.btn(697,272,212,"Change mode",act(h.mode))
+          diff --git a/RASPUI_Rutas/RASPUI_Rutas.toc b/RASPUI_Rutas/RASPUI_Rutas.toc
+          index 1c119a2..644f3f8 100644
+          --- a/RASPUI_Rutas/RASPUI_Rutas.toc
+          +++ b/RASPUI_Rutas/RASPUI_Rutas.toc
+          @@ -1,7 +1,7 @@
+           ## Interface: 16001, 16002
+           ## Title: RASPUI - Rutas
+           ## Notes: Rutas - Minería y Herboristería
+          -## Version: 2.0.88
+          +## Version: 2.0.102
+           ## Dependencies: RASPUI
+           ## Author: Treymanblok (TMB); see CREDITS.md for history and data sources
+           ## SavedVariables: RaspuPersonalDB, RaspuRutasHerbsDB
+          PATCH
+          cat > route_test.lua <<'LUA'
+          UISpecialFrames={}
+          unpack=table.unpack or unpack
+          local function noop() end
+          local function frame()
+           return setmetatable({SetScript=function(s,k,f)s[k]=f end,Click=function(s)s:OnClick() end,GetWidth=function()return 1920 end,GetHeight=function()return 1080 end,IsShown=function()return false end},{__index=function(s,k) if k:match("^Create") or k=="GetFontString" then return CreateFrame end return noop end})
+          end
+          CreateFrame=frame;UIParent=frame();GetServerTime=function()return 1800000000 end
+          GetPlayerFacing=function()return 0 end
+          local x,y=27.9,43.09
+          C_Map={GetBestMapForUnit=function()return 1428 end,GetPlayerMapPosition=function()return {GetXY=function()return x/100,y/100 end}end}
+          RASPUIShared={modules={},window=frame(),windows={},widgets={font=noop},cfg={},live={},enabled=function()return true end}
+          local N={Skin={Panel=noop,Chrome=noop,Label=frame,Accent={},Muted={},Close=frame,Button=frame,Block=noop}}
+          assert(loadfile("RASPUI_Rutas/HerbData.lua"))("Rutas",N)
+          GetGuildInfo=function()return nil end
+          assert(loadfile("RASPUI_Rutas/GatherHistory.lua"))("Rutas",N)
+          local s=io.open("RASPUI_Rutas/Herbs.lua"):read("*a")
+          assert(load(s..[[
+           driver:OnEvent("PLAYER_LOGIN")
+           local h=NS.herbPanel
+           h.mixed();assert(run and mode==6 and map().id==1428)
+           NS.test=function(x,y)navigate(.3);return idx,mix.lap,route[idx],route end
+          ]]))("Rutas",N)
+          local i,l,q,t=N.test()
+          assert(i==2 and l==1)
+          for j=1,105 do
+           local old=i
+           x,y=q[1],q[2]
+           i,l,q,t=N.test()
+           if old==35 then assert(i==1 and #t==35) else assert(i==old+1) end
+          end
+          assert(l==1 and i==2)
+          N.herbPanel.start();N.herbPanel.start();assert(N.test()==2)
+          N.herbPanel.mode();assert(not N.herbPanel.isMixed())
+          print("PASS 105 stops, nearest start, pause, mode change")
+          LUA
+          lua5.3 route_test.lua
+          for f in RASPUI_Rutas/*.lua; do luac5.1 -p "$f"; done
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.102/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.102' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-rutas-20102
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-rutas-20102
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.102"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.102" --notes "RASPUI 2.0.102. Rutas. Burning Steppes, circuito mixto opcional con tres variantes de 35 paradas. Radio estimado de 60 yardas. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
+
