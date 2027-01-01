@@ -1,0 +1,20 @@
+name: RASPUI Check panel packages
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-inspect-modules-2098.yml']
+permissions:
+  contents: read
+concurrency: raspui-inspect-modules-2098
+env:
+  MODULES: RASPUI_Farm RASPUI_Stats RASPUI_Mail RASPUI_Fog
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.tag_name, (.assets[].name)]|@tsv' |grep -Ei 'farm|loot|fog|mail|tracker'|cut -c1-220|head -60 || true
