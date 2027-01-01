@@ -1,0 +1,37 @@
+name: RASPUI Debuffs 2.0.104
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-20104.yml']
+permissions:
+  contents: write
+concurrency: raspui-debuffs-20104
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: packages/debuffs-2.0.104
+      - name: Validate Raid Tools package
+        run: |
+          set -eu
+          cp packages/debuffs-2.0.104/RASPUI_Debuffs-2.0.104.zip RASPUI_Debuffs.zip
+          echo '029872fafd6eb46d46ef8bdebc7e3f487bab17e6390e54bd21fadfd5b1363ef3  RASPUI_Debuffs.zip' | sha256sum -c -
+          unzip -tq RASPUI_Debuffs.zip
+          unzip -p RASPUI_Debuffs.zip RASPUI_Debuffs/RASPUI_Debuffs.toc | grep -F '## Version: 2.0.104'
+          unzip -Z1 RASPUI_Debuffs.zip | grep -Fx RASPUI_Debuffs/Debuffs/Consumables.lua
+      - name: Publish and verify Updater download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          tag=addon-RASPUI_Debuffs-v2.0.104
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.104' --notes 'Raid Tools · Nueva sección de Consumibles. Requiere el núcleo RASPUI.'
+          fi
+          gh release view "$tag" --json isDraft,isPrerelease --jq '[.isDraft,.isPrerelease] | any' | grep -Fx false
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
