@@ -1,0 +1,927 @@
+name: RASPUI BiS 2.0.95
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-bis-2095.yml']
+permissions:
+  contents: read
+concurrency: raspui-bis-2095
+env:
+  MODULES: RASPUI_BiS
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for name in RASPUI RASPUI_TigerGang RASPUI_BiS; do
+            version=2.0.88
+            if [ "$name" = RASPUI_BiS ]; then version=2.0.94; fi
+            gh release download "addon-${name}-v$version" -p "$name.zip" -D base
+            unzip -qo "base/$name.zip"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+      - name: Verify Equipment, Guild, Personal and WOWTBC relay
+        run: |
+          set -eu
+          echo 'bd5ff232901cad8ff038d726843c0579ce13647a9ab9b2f62701181f1738a3c8  RASPUI_BiS/Host.lua' | sha256sum -c -
+          echo '8191ca20afeb93313d81347cff91f76e7107ba541d2fbaf3899a121b0f415f9a  RASPUI_BiS/WOWTBC-Local.cmd' | sha256sum -c -
+          echo '97c3fc5c5dec3d1d2a25f13d31694b833389064f1607b020a68f71a5815c9328  RASPUI_BiS/RASPUI_BiS.toc' | sha256sum -c -
+          echo 'b50d33ddbe0d9d157e807eed157a0077307b03a93aa731aa46128f1d2f0855bc  RASPUI_BiS/Locale.lua' | sha256sum -c -
+          cat > RASPUI_BiS/Window.lua <<'END_SOURCE'
+          local _,N=...
+          local S=N.host
+          if not S.enabled("BiS") then return end
+          SLASH_RASPUBIS1="/rbis"
+          SlashCmdList.RASPUBIS=function(msg)
+           if (msg or ""):lower():match("^%s*guild%s*$") then return S.bisGuild.diagnose() end
+           if S.openBiS then S.openBiS() end
+          end
+          if S~=N then return end
+          local f=CreateFrame("Frame","RaspuBiSWindow",UIParent)
+          S.dashboard=f
+          f:Hide()
+          f:SetSize(882,648)
+          f:SetPoint("CENTER")
+          f:SetFrameStrata("DIALOG")
+          f:SetClampedToScreen(true)
+          f:SetMovable(true)
+          f:EnableMouse(true)
+          f:RegisterForDrag("LeftButton")
+          f:SetScript("OnDragStart",function(self) self:StartMoving() end)
+          f:SetScript("OnDragStop",function(self) self:StopMovingOrSizing() end)
+          table.insert(UISpecialFrames,"RaspuBiSWindow")
+          local canvas=CreateFrame("Frame",nil,f)
+          canvas:SetPoint("TOPLEFT",f,"TOPLEFT",-206,0)
+          canvas:SetSize(1100,648)
+          local pools,used,layers,edits={},{},{},{}
+          local tab,notice,draw=1,""
+          local function rgb(s)
+           s=s or "ffffff"
+           return tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255
+          end
+          local function place(o,x,y,w,h)
+           o:ClearAllPoints()
+           o:SetPoint("TOPLEFT",canvas,"TOPLEFT",x,-y)
+           o:SetSize(w,h)
+           o:Show()
+           return o
+          end
+          local function take(k,x,y,w,h)
+           local pool=pools[k] or {}
+           pools[k]=pool
+           used[k]=(used[k] or 0)+1
+           local i=used[k]
+           local o=pool[i]
+           if not o then
+            if k=="text" then o=canvas:CreateFontString(nil,"OVERLAY")
+            elseif k=="click" then
+             o=CreateFrame("Button",nil,canvas)
+             local t=o:CreateTexture(nil,"HIGHLIGHT")
+             t:SetAllPoints(o) t:SetColorTexture(.3,.9,.8,.12)
+            else o=canvas:CreateTexture(nil,"BACKGROUND",nil,k) end
+            pool[i]=o
+           end
+           return place(o,x,y,w,h)
+          end
+          local function rect(x,y,w,h,color,level)
+           take(level,x,y,w,h):SetColorTexture(rgb(color))
+          end
+          local function box(x,y,w,h,color,border)
+           rect(x,y,w,h,border or "404850",1)
+           rect(x+1,y+1,w-2,h-2,color or "25282b",2)
+          end
+          local function label(x,y,w,h,msg,size,c,align)
+           local t=take("text",x,y,w,h)
+           t:SetFont(S.font,size or 14,"")
+           t:SetTextColor(rgb(c)) t:SetJustifyH(align or "LEFT") t:SetJustifyV("MIDDLE")
+           t:SetWordWrap(false) t:SetText(msg)
+          end
+          local function btn(x,y,w,msg,fn)
+           box(x,y,w,26)
+           label(x+2,y,w-4,26,msg,14,nil,"CENTER")
+           local b=take("click",x,y,w,26)
+           b:SetScript("OnEnter",nil) b:SetScript("OnLeave",nil)
+           b:SetScript("OnClick",fn)
+           return b
+          end
+          local meter=canvas:CreateFontString(nil,"OVERLAY")
+          meter:Hide()
+          local function fit(msg,limit,padMin,pad,face,size)
+           meter:SetFont(face or S.font,size or 14,"")
+           meter:SetText(msg)
+           return math.min(limit,math.max(padMin,meter:GetStringWidth()+pad))
+          end
+          local function mount(key)
+           local l=layers[key]
+           if not l then
+            l=CreateFrame("Frame",nil,canvas)
+            l:SetAllPoints(canvas)
+            layers[key]=l
+           end
+           l:Show()
+           return l
+          end
+          local function field(key,x,y,w,value)
+           x,y=x+221,y+119
+           local e=edits[key]
+           if not e then
+            e=CreateFrame("EditBox",nil,canvas)
+            e:SetAutoFocus(false) e:SetFont(S.font,14,"")
+            e:SetTextInsets(5,5,0,0) e:SetTextColor(1,1,1)
+            e:SetScript("OnEscapePressed",function(self) self:ClearFocus() end)
+            e:SetText(value or "")
+            edits[key]=e
+           end
+           e.keep=true
+           box(x,y,w,26,"11171a","45877f")
+           return place(e,x,y,w,26)
+          end
+          local function selectTab(i,status)
+           tab=i notice=status or ""
+           draw()
+          end
+          local u={mount=mount,fit=fit,btn=btn,box=box,label=label,field=field,select=selectTab,
+           line=function(y,s) label(227,y,843,26,s,15) end,
+           status=function(msg) notice=msg end,
+           refresh=function() draw() end}
+          draw=function()
+           if not f:IsShown() then return end
+           for _,l in pairs(layers) do l:Hide() end
+           for _,pool in pairs(pools) do for _,o in ipairs(pool) do o:Hide() end end
+           for _,e in pairs(edits) do e.keep=false end
+           used={}
+           if not S.tabs[tab] then tab=1 end
+           rect(206,0,882,648,"45877f",-3)
+           rect(207,1,880,646,"1b1e21",-2)
+           label(227,10,145,34,"RASPU  |  BiS",22,"54e4d3")
+           local guildName=S.tools.call(GetGuildInfo,"player")
+           if type(guildName)=="string" and guildName:find("%S") then
+            local title="<"..guildName:match("^%s*(.-)%s*$")..">"
+            local size=22
+            while size>12 and fit(title,900,0,2,nil,size)>532 do size=size-1 end
+            label(381,10,532,34,title,size,"ffd181","CENTER")
+           end
+           btn(1032,14,35,"X",function() f:Hide() end)
+           for i,title in ipairs(S.tabs) do
+            local index=i
+            local x=227+(i-1)*153
+            btn(x,64,146,title,function()selectTab(index)end)
+            if i==tab then rect(x,90,146,2,"54e4d3",3) end
+           end
+           S.render(u,tab)
+           for _,e in pairs(edits) do if not e.keep then e:Hide() end end
+           label(227,617,844,24,notice,13,"e7ca85")
+          end
+          S.refreshDashboard=draw
+          S.selectPanel=function(_,i)
+           if not S.tools.me then return end
+           f:SetScale(math.min(1,UIParent:GetWidth()/902,UIParent:GetHeight()/668))
+           S.activePanel="BiS"
+           f:Show()
+           selectTab(i or 1)
+          end
+          f:SetScript("OnHide",function()
+           S.activePanel=nil
+           if S.cancelBiSInspect then S.cancelBiSInspect() end
+          end)
+          END_SOURCE
+          echo 'f44293db58a044e356c237a22ffe232b8c5da7d22f086b3cb6706cf25389bf23  RASPUI_BiS/Window.lua' | sha256sum -c -
+          echo '71faf300811b71dda06b1eb66cdf2eb53aa4b3017e2a734f9be9af16ad593290  RASPUI_BiS/BiS/Planner.lua' | sha256sum -c -
+          echo 'e90343b1b7d929b06090092e912c7c7f08bdd7f61f74f4e53b8f8c157643bf35  RASPUI_BiS/BiS/Enchants.lua' | sha256sum -c -
+          echo 'd442d517afb95c3c3588529101f1889b70edcd7da4096183c296ae8c3dc1fdee  RASPUI_BiS/BiS/Panel.lua' | sha256sum -c -
+          echo '0866635bcbe9776cb38ab519cab9982ed949eb00862b83aa13d924652b64146b  RASPUI_BiS/BiS/Inspect.lua' | sha256sum -c -
+          echo 'ae1be8aa77edc554493dd439d88db61bf9d33903c5217766cd222d394e77633d  RASPUI_BiS/BiS/Data.lua' | sha256sum -c -
+          echo 'f3f6ac0b62f5eaf81d0899bda058b776dd266de3b6b11e9e0014e19fac01d38f  RASPUI_BiS/BiS/Phases.lua' | sha256sum -c -
+          echo 'd26fee64eb4536327b96a14421e09117bfdfb9b5f7bc07b4802188c72a73712b  RASPUI_BiS/BiS/Guild.lua' | sha256sum -c -
+          echo '6686e2726dbe5ee670a524571c6d1a3ab11a09d7ff39536a13ac7135dd217fd3  RASPUI_BiS/BiS/IDs.lua' | sha256sum -c -
+          echo 'd297d385e25df310d0314bedc1c9beb428e52f10c85f87ed243736a7bf0b04b2  RASPUI_BiS/BiS/Baseline.lua' | sha256sum -c -
+          echo 'e885623494256bf1266cd1197b3526d9483559883734a376e901fd5e9cbf4143  RASPUI_BiS/BiS/Archive.lua' | sha256sum -c -
+          echo 'a90ab1cc608abe2023b41611f840d7a061c43ef56bdd4df7d54bf080bcc01fe9  RASPUI_BiS/BiS/Presets.lua' | sha256sum -c -
+          echo '3f15baa7d26d5ad9bb2284fbd826617dacecb17ab9ce304b12620f92f69978a7  RASPUI_BiS/BiS/WoWSims-LICENSE.txt' | sha256sum -c -
+          echo '7c35bb1f7040ae23950e383100b2d471964a4ee2a63a0a5c78d26e8a78336877  RASPUI_BiS/BiS/Export.lua' | sha256sum -c -
+          echo '10fe6a47623080e301b491864a38c5787675c888dc7f3f77d8d02d511f2bee86  RASPUI_BiS/BiS/Update.lua' | sha256sum -c -
+          echo '7cfa3181492614829168e6296215e136ddd5bc2ab5b7dd4071b44e846239b7e6  RASPUI_BiS/Sync/convert.cjs' | sha256sum -c -
+          echo 'acd7bea319e1614e0f60c024f8a9605a3c64de0ff295e54417012cc6a7b7d54c  RASPUI_BiS/Sync/local.cjs' | sha256sum -c -
+          echo 'e35718cedf82defb0c81097f19e480bdebfc516059457fbaf614465bb9104f7b  RASPUI_BiS/Sync/sync.cjs' | sha256sum -c -
+          echo '825e3abc56712399dfbe7bb5a3ee26e0f89793432b807f4975a256fd8d372653  RASPUI_BiS/Languages/zhCN.lua' | sha256sum -c -
+          echo 'a9622cdb967e66517957b4d583164d729788e1842ded2bc1ae01e2506e2c4988  RASPUI_BiS/Languages/zhTW.lua' | sha256sum -c -
+          echo '397f9da4f3a4f7355014c1eb3a5b8168f2e75bac0f51a8d34a7fd484670453c0  RASPUI_BiS/Languages/enUS.lua' | sha256sum -c -
+          echo 'd6538819988fd9c06cf8650b7c0f1b5b7752f4427d3a59cd12a54ac8032ca6dc  RASPUI_BiS/Languages/ruRU.lua' | sha256sum -c -
+          echo 'ebc28063131ce58b614b52e8c99f271b8626346cdab0158fa97d836a3eaf339e  RASPUI_BiS/Languages/frFR.lua' | sha256sum -c -
+          echo '9c0dd5c39bc2706cbe27358bfc0ad7bd83409529dcbf1863a5e5f382854a303a  RASPUI_BiS/Languages/koKR.lua' | sha256sum -c -
+          echo '82cfe8f46777cc59ea1f20f77abf784535faa28f6b514421ec9c8836241806a0  RASPUI_BiS/Languages/itIT.lua' | sha256sum -c -
+          echo 'e615a899e0cca44b86182074287ec56a18a52aa372b6fdae98af98f9f7e4b2ea  RASPUI_BiS/Languages/deDE.lua' | sha256sum -c -
+          echo 'e84d0d5b06f99a9da8abcb0a439da9f047284368fd207208c9ebdafe28fb664e  RASPUI_BiS/Languages/ptBR.lua' | sha256sum -c -
+          echo '147373bfe10a9b1e0eb649bcf6408566d0cb7334271845f24d4c224cca1c4412  RASPUI_BiS/Fonts/Oswald_400Regular.ttf' | sha256sum -c -
+          echo '21843a0ccca2e97030da1330961646510ed6e9b8bb39620974c1195b9803034a  RASPUI_BiS/Fonts/Oswald_700Bold.ttf' | sha256sum -c -
+          echo '0fd731a904b729a4e02eaf5e8ebd06783edd9abe400e8882760160230675b652  RASPUI_BiS/Fonts/OFL.txt' | sha256sum -c -
+          cat > names95.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          SlashCmdList={}
+          GetLocale=function()return "enUS" end
+          GetRealmName=function()return "Forever" end
+          UnitFullName=function()return "Raspu","Sitoh","Forever" end
+          UnitClass=function()return "Rogue","ROGUE" end
+          GetSpecialization=function()return 2 end
+          GetTime=function()return 1 end
+          GetGuildInfo=function()return nil end
+          GetServerTime=GetTime
+          GetItemIcon=function(i)return i end
+          C_Item={GetItemStats=function()return {AGILITY=12} end,GetItemInfo=function(i)return "Item "..i end}
+          function W:SetText(t) self.text=tostring(t) end
+          function W:SetTexture(t) self.texture=t end
+          function W:GetStringWidth()return #(self.text or "")*6 end
+          local function loadAddon()
+           local n={}
+           for p in io.lines("RASPUI_BiS/RASPUI_BiS.toc") do
+            if p:match("%.lua$") then assert(loadfile("RASPUI_BiS/"..p))("RASPUI_BiS",n) end
+           end
+           return n
+          end
+          local n=loadAddon()
+          assert(n.host==n and not RASPUIShared and n.tabs[3]=="Personal")
+          for _,cb in ipairs(n.tools.events.PLAYER_LOGIN) do cb("PLAYER_LOGIN") end
+          assert(n.tools.who=="Raspu Sitoh-Forever")
+          local function header()
+           for _,v in ipairs(all) do
+            if v.visible and v.x==381 and v.y==-10 and v.width==532 then return v.text end
+           end
+          end
+          SlashCmdList.RASPUBIS()
+          assert(not header())
+          GetGuildInfo=function()return "Luz del Alba" end
+          n.refreshDashboard()
+          assert(header()=="<Luz del Alba>")
+          GetGuildInfo=function()return nil end
+          n.refreshDashboard()
+          assert(not header())
+          print("PASS standalone guild header and no-guild state")
+          assert(n.dashboard:IsShown() and n.tools.me.bis.class=="ROGUE")
+          for _,i in ipairs({2,3,1}) do n.selectPanel("BiS",i) end
+          n.dashboard:Hide()
+          print("PASS standalone /rbis, full name, Equipment, WoWSims, Personal")
+          local counter,opened=0,0
+          RASPUIShared={enabled=function()return true end,tools=n.tools,widgets={},registerPanel=function(id)assert(id=="BiS") counter=counter+1 end,selectPanel=function(id)assert(id=="BiS") opened=opened+1 end}
+          local prev=RaspuBiSWindow
+          local b=loadAddon()
+          SlashCmdList.RASPUBIS()
+          assert(b.host==RASPUIShared and counter==1 and opened==1 and prev==RaspuBiSWindow and not prev:IsShown())
+          print("PASS integrated single registration, no standalone window")
+          local own=RaspuBiSCharacter
+          own.bis.personal.saved={test={{id=10}}}
+          n.tools.me={bis={personal={saved={test={{id=11}},other={{id=12}}}}}}
+          n.tools.events.PLAYER_LOGIN[2]()
+          assert(n.tools.me.bis.personal.saved.test[1].id==10 and own.beforeLink.personal.saved.test[1].id==11)
+          assert(n.tools.me.bis.personal.saved.other[1].id==12)
+          n.tools.me.bis.personal.saved.third={{id=13}}
+          assert(own.bis.personal.saved.third[1].id==13)
+          print("PASS shared saves and conflict backup")
+          local role="Raid Leader"
+          GetGuildInfo=function()return "Test",role,2 end
+          GetNumGuildMembers=function()return 1 end
+          GetGuildRosterInfo=function()return "Raspu Dos-Forever","GM",0,nil,nil,nil,nil,nil,true end
+          n.tools.who="Raspu-Forever"
+          n.bisGuild.diagnose()
+          assert(n.bisGuild.tabs[4]=="Guild" and n.bisGuild.player()=="Raspu Sitoh" and not n.bisGuild.listed)
+          role="Member"
+          n.bisGuild.diagnose()
+          assert(not n.bisGuild.tabs[4])
+          GetGuildInfo=function()return "Test" end
+          GetGuildRosterInfo=function()return "Raspu  Sitoh-Forever","Oficial",2,nil,nil,nil,nil,nil,true end
+          n.bisGuild.diagnose()
+          assert(n.bisGuild.listed and n.bisGuild.tabs[4])
+          print("PASS split surname, realm removal, missing roster, namesakes, demotion")
+          END_SOURCE
+          echo 'b78e01b9700095d50b5eafcbd28c3caf27f1437e40963454c31049d225eeadca  names95.lua' | sha256sum -c -
+          cat > check94.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local S={cfg={layout={}},enabled=function() return true end,db={},windows={},tools={call=function(fn,...) if fn then return fn(...) end end,safe=function() return true end,me={}},widgets={rect=noop,text=function(p) return CreateFrame("Text",nil,p) end,button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) b.fn=fn return b end},Debuffs={},L=function(k)return k end}
+          RASPUIShared=S
+          assert(loadfile("RASPUI/Edit.lua"))("RASPUI",S)
+          local a,b=CreateFrame("Frame",nil,UIParent),CreateFrame("Frame",nil,UIParent)
+          a:Hide() b:Hide()
+          S.registerMover("First",a,"First") S.registerMover("Second",b,"Second")
+          assert(S.edit())
+          local live,bar={}
+          for _,o in ipairs(all) do if o.key then live[o.key]=o end if o.spacing then bar=o end end
+          assert(live.First:IsShown() and live.Second:IsShown() and not a:IsShown())
+          live.First:emit("OnMouseDown","LeftButton")
+          do
+          local late=CreateFrame("Frame",nil,UIParent)
+          late:Hide()
+          S.registerMover("Late",late,"Late")
+          bar:emit("OnUpdate")
+          local function find(id)
+           local result
+           for _,o in ipairs(all) do if o.key==id and o:IsShown() then assert(not result) result=o end end
+           return result
+          end
+          assert(find("Late") and not late:IsShown())
+          local ticker
+          C_Timer={NewTicker=function(_,fn)ticker=fn end,After=noop}
+          for _,o in ipairs(all) do if o.scripts.OnEvent then o:emit("OnEvent","PLAYER_LOGIN") end end
+          local f=CreateFrame("Frame","RASPUIExtra",UIParent)
+          f.IsMovable=function()return true end
+          f.GetName=function()return "RASPUIExtra" end
+          EnumerateFrames=function(prev) if not prev then return f end end
+          ticker() ticker()
+          assert(find("RASPUIExtra") and find("Late"))
+          EnumerateFrames=nil C_Timer=nil
+          print("PASS late registration and automatic discovery during drag, no duplicate")
+          end
+          mx=130 my=240 bar:emit("OnUpdate") live.First:emit("OnMouseUp")
+          assert(S.cfg.layout.First.x==30 and S.cfg.layout.First.y==40 and S.cfg.layout.Second==nil)
+          function W:SetFrameLevel(n) self.level=n end
+          live.First.hover=true live.Second.hover=true live.First:emit("OnMouseWheel",-1) assert(live.Second.level==350)
+          print("PASS Move overlap cycle")
+          bar:emit("OnKeyDown","ESCAPE")
+          assert(not live.First:IsShown() and not live.Second:IsShown())
+          print("PASS hidden elements, drag, persistence on release and Escape")
+          dofile("RASPUI_TigerGang/Config.lua")
+          local T=S.tigerGang
+          local label=CreateFrame("Text")
+          T.cfg.readyText="Test"
+          T.style("ready",label,"Ready") assert(label.text=="Test")
+          T.style("eko",label,"EKO") assert(label.text=="EKO")
+          local tab,render
+          S.registerPanel=function(id,title,tabs,fn) tab=tabs render=fn end
+          S.numberStep=noop S.playerName=function() return "Raspu Sitoh" end
+          local layer=CreateFrame("Frame")
+          local ui={btn=noop,label=noop,box=noop,field=function() return CreateFrame("EditBox") end,line=noop,fit=function() return 120 end,mount=function()return layer end}
+          dofile("RASPUI_TigerGang/Panel.lua")
+          assert(#tab==5)
+          for i=1,5 do render(ui,i) end
+          print("PASS Tiger Gang five tabs and independent text")
+          C_Item={GetItemStats=function(link) if link=="item:1" then return {ITEM_MOD_INTELLECT_SHORT=3,ITEM_MOD_AGILITY_SHORT=12} end end}
+          C_TooltipInfo={GetHyperlink=function() return {lines={{leftText="Equip: +22 Attack Power against Demons."}}} end}
+          S.bisEnchantStats=function() return {AGILITY=1} end
+          S.bisExtra={} S.bisIDs={} S.bisLists={ROGUE={{title="Test",slug="one",items={{1,"Ring","","","",nil,1}}}}}
+          dofile("RASPUI_BiS/BiS/Phases.lua")
+          dofile("RASPUI_BiS/BiS/Planner.lua")
+          local data,n,total=S.bisSumGear({{id=1}},"ROGUE")
+          assert(n==total and data.INTELLECT==3 and data.AGILITY==13 and data.ATTACK_POWER_VS_DEMONS==22)
+          local _,known,count=S.bisSumGear({{id=2}},"ROGUE")
+          assert(known==0 and count==1)
+          print("PASS item stats, enchant, enemy AP and uncached item")
+          UnitClass=function() return "Rogue","ROGUE" end
+          local dataIndex=#all+1
+          dofile("RASPUI_BiS/BiS/Panel.lua")
+          assert(#tab==3 and tab[2]=="WoWSims" and tab[3]=="Personal")
+          dofile('RASPUI_BiS/BiS/Data.lua')
+          dofile('RASPUI_BiS/BiS/Archive.lua')
+          S.locale='enUS'
+          S.tools.me.bis={class='ROGUE',index=2,phase='pre-raid'}
+          S.bisEquippedPlan=function()return {} end
+          S.bisQuality=function(id)if id==226831 or id==19426 then return .68,.43,1 end return .36,.69,1 end
+          S.bisSumGear=function()return {Agility=186,Armor=1154,["Attack Power"]=412,["Attack Power vs. Demons"]=22,["Critical Strike"]="7.4%",Expertise="3.5%",Haste="2%",Hit="8%",Stamina=134,Strength=54},17,17,0 end
+          S.bisStatLabel=function(s)return s end
+          S.bisEnchantInfo=function(v)return v.enchant or "" end
+          S.bisCanEnchant=function()return true end
+          S.bisLists.ROGUE[2].title="Combat"
+          local ops,clicks
+          local function add(...)
+           local a={...} for i=1,select("#",...) do a[i]=tostring(a[i] or "") end ops[#ops+1]=table.concat(a,"\t")
+          end
+          ui.btn=function(x,y,w,t,cb) add('b',x,y,w,t) clicks[x..':'..y]=cb return CreateFrame("Button") end
+          ui.label=function(...) add('l',...) end
+          ui.box=function(...)add('box',...)end
+          ui.field=function(k,x,y,w) add("field",x+221,y+119,w,k) return CreateFrame('EditBox') end
+          ui.status=noop ui.refresh=noop
+          local function paint(file)
+           ops={} clicks={}
+           render(ui,ui.testTab or 1)
+           for k,button in pairs(layer.targets) do if button:IsShown() then local target=button clicks[(target.x+33)..":"..(-target.y)]=function(_,mouse) target:emit("OnClick",mouse or "LeftButton") end end end
+           local count=0
+           for k,v in pairs(layer.art) do if v:IsShown() then add("icon",v.x,-v.y,k) count=count+1 end end
+           assert(count==19)
+           for i,k in ipairs({1,2,3,4,5,19,20,6}) do assert(layer.art[k].y==layer.art[6+i].y and layer.art[k].y==-(161+(i-1)*42)) end
+           for i=15,17 do assert(layer.art[i].x==227+(i-15)*286) end
+           if layer.popup and layer.popup:IsShown() then
+            local m=layer.popup
+            add("box",m.x,-m.y,268,m.height,"131a1c","54e4d3")
+            for i,b in ipairs(m.rows) do if b:IsShown() then
+             add("l",m.x+11,-m.y+5+(i-1)*28,245,27,b.title.text:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""),14,b.title.text:match("|cff(%x%x%x%x%x%x)") or "ffffff")
+            end end
+            add("l",m.x,-m.y+m.height-21,268,16,m.more.text,12,"ffffff","center")
+           end
+           if file then local f=io.open('../'..file..'.tsv','w') f:write(table.concat(ops,'\n')) f:close() end
+          end
+          paint('equipment')
+          for _,x in ipairs({259,831,545}) do
+           for i=0,(x==545 and 0 or 7) do
+            local y=x==545 and 494 or 160+i*42
+            local xx=x==545 and 545 or x
+            clicks[xx..':'..y]() paint(i==0 and x==259 and 'helmet' or nil)
+            clicks[xx..':'..(x==545 and 494 or 160+i*42)]() paint()
+           end
+          end
+          for _,x in ipairs({259,831}) do clicks[x..':494']() paint() clicks[x..':494']() paint() end
+          print("PASS 19 slots open/close in Equipment")
+          ui.select=noop
+          function W:SetTexture(id)self.texture=id end
+          GetItemIcon=function(id) return id+100000 end
+          local root=S.tools.me.bis
+          clicks["227:122"]()
+          assert(#layer.selector.rows==9)
+          clicks["620:122"]()
+          local real
+          for _,r in ipairs(layer.selector.rows) do if r:IsShown() and r.title.text=="Realistic" then real=r end end
+          assert(real) real:emit("OnClick")
+          assert(root.phase=="pre-raid-realistic")
+          paint()
+          assert(clicks["619:558"] and not clicks["792:122"])
+          ui.testTab=3 paint()
+          assert(not clicks["620:122"] and not clicks["619:558"])
+          local personal=root.personal
+          assert(not next(personal.plans))
+          local key="personal:ROGUE:"..S.bisLists.ROGUE[2].slug
+          clicks["259:160"]() paint()
+          local menu=layer.popup
+          local row=menu.rows[1]
+          assert(row.icon.texture)
+          local first=row.icon.texture
+          menu:emit("OnMouseWheel",-1)
+          assert(row.icon.texture and row.icon.texture~=first)
+          local id=row.icon.texture-100000
+          row:emit("OnClick") paint()
+          assert(personal.plans[key][1].id==id)
+          clicks["227:558"]() paint()
+          assert(personal.saved[key][1].id==id)
+          clicks["259:160"]() paint() clicks["619:558"]() paint()
+          assert(not personal.plans[key][1] and personal.saved[key][1].id==id)
+          clicks["423:558"]() paint()
+          assert(not personal.plans[key] and layer.art[1].texture==id+100000)
+          clicks["400:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.index==1 and root.index==2)
+          clicks["400:122"]() layer.selector.rows[2]:emit("OnClick") paint()
+          assert(layer.art[1].texture==id+100000)
+          clicks["227:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(personal.class=="WARRIOR" and root.class=="ROGUE")
+          clicks["227:122"]() layer.selector.rows[4]:emit("OnClick") paint()
+          assert(personal.class=="ROGUE" and personal.index==2 and layer.art[1].texture==id+100000)
+          assert(root.phase=="pre-raid-realistic" and not next(root.plans))
+          print("PASS Personal save, remove, restore, spec and class isolation, dropdown icons and Realistic")
+          S.bisSumGear=function() return {SPIRIT=5,STAMINA=2,INTELLECT=1,AGILITY=10,HIT_RATING=80,CRIT_RATING=28,EXPERTISE_RATING=65,FIRE_RESISTANCE=10,RESISTANCE3_NAME=15,MELEE_CRIT_PERCENT=1},1,1,0 end
+          for _,t in ipairs({1,3}) do
+           ui.testTab=t paint()
+           local labels={}
+           for _,s in ipairs(ops) do
+            local x,y,v=s:match("^l\t(%d+)\t(%d+)\t%d+\t%d+\t([^\t]+)")
+            if x then labels[x..":"..y]=v end
+           end
+           assert(labels["518:193"]=="STAMINA" and labels["518:213"]=="INTELLECT" and labels["518:233"]=="SPIRIT")
+           assert(labels["711:273"]=="8%" and labels["711:293"]=="2%" and labels["711:313"]=="6.5%" and labels["711:333"]=="1%")
+           assert(labels["541:419"]=="10" and labels["675:419"]=="15" and #layer.resists==5)
+          end
+          print("PASS Equipment + Personal order, ratings, fixed resistance icons")
+          for _,t in ipairs({1,3}) do
+           ui.testTab=t
+           S.bisSumGear=function() local a={DPS=100,DAMAGE_PER_SECOND=200,FIRE_RESISTANCE=5} for j=1,24 do a["TEST"..j]=j end return a,1,1,0 end
+           paint()
+           local num=0
+           for _,s in ipairs(ops) do
+           local x,y,h,v=s:match("^l\t(%d+)\t(%d+)\t%d+\t(%d+)\t([^\t]+)")
+           if x and (x=="518" or x=="650") and tonumber(y)>=193 and tonumber(y)<419 then assert(tonumber(y)+tonumber(h)<=419 and v:match("^TEST"),v) num=num+1 end
+           end
+           assert(num==24 and not layer.wheel,num)
+           layer.targets[1]:emit("OnClick","RightButton") paint()
+           if t==3 then assert(not personal.plans[key][1] and personal.saved[key][1]) else local sp=S.bisPhase(S.bisLists[root.class][root.index],root) assert(not root.plans[sp.slug][1] and root.plans[sp.slug][2]) end
+          end
+          print("PASS right click, no DPS, 24 stats without scroll on both tabs")
+          GetRealmName=function()return "Forever" end
+          GetGuildInfo=function()return "Guild One" end
+          GetNumGuildMembers=function()return 1 end
+          GetGuildRosterInfo=function()return "Raspu Sitoh","GM",0,nil,nil,nil,nil,nil,true end
+          GetServerTime=function()return 1000 end
+          S.tools.who="Raspu Sitoh-Forever"
+          dofile("RASPUI_BiS/BiS/Guild.lua")
+          all[#all]:emit("OnEvent","PLAYER_ENTERING_WORLD")
+          assert(S.bisGuild.tabs[4]=="Guild")
+          ui.testTab=3 paint()
+          clicks["423:558"]() paint() clicks["227:558"]()
+          ui.testTab=4
+          ui.line=noop
+          render(ui,4)
+          clicks["227:160"]()
+          paint()
+          local received=S.tools.me.bisGuild["Guild One"].sets["Raspu Sitoh"]["ROGUE:2"].plan
+          assert(received[1].id==id)
+          layer.targets[1]:emit("OnClick","RightButton")
+          assert(received[1].id==id and personal.saved[key][1].id==id)
+          print("PASS Personal to Guild, read-only view, separate saved data")
+          S.dashboard=CreateFrame("Frame")
+          GetSpecialization=function()return 3 end
+          GetSpecializationInfo=function()return 261,"Subtlety" end
+          ui.testTab=1 paint()
+          S.dashboard:Hide() S.dashboard:Show() paint()
+          assert(root.class=="ROGUE" and root.index==3 and root.phase=="T1")
+          clicks["227:122"]()
+          local count=0
+          for i=1,9 do
+           local r=layer.selector.rows[i]
+           assert(r.title.text:find("ClassIcon_") and r.title.text:find(":18:18:0:0:64:64:6:58:6:58|t"))
+           r:emit("OnClick") paint()
+           clicks["400:122"]()
+           for _,v in ipairs(layer.selector.rows) do if v:IsShown() then
+           assert(v.title.text:find(":18:18:0:0:64:64:6:58:6:58|t"),v.title.text)
+           count=count+1 end end
+           for _,v in ipairs(ops) do assert(not v:find("▾")) end
+           clicks["227:122"]()
+          end
+          assert(count==30,count)
+          print("PASS class icons 9, specs 30, default Rogue Subtlety Tier 1")
+          root.class="ROGUE" root.index=2
+          local sp=S.bisPhase(S.bisLists.ROGUE[2],root)
+          root.plans[sp.slug]={[2]={id=102,enchantID=47}}
+          local saved=personal.saved[key]
+          personal.plans[key]={[1]={id=777}}
+          local openedTab
+          ui.select=function(t)openedTab=t end
+          paint() clicks["844:558"]()
+          assert(personal.plans[key][1].id==777)
+          clicks["844:558"]()
+          assert(openedTab==3 and personal.index==2 and personal.class=="ROGUE")
+          assert(not personal.plans[key][1] and personal.plans[key][2].enchantID==47 and personal.saved[key]==saved)
+          personal.plans[key][2].id=500
+          assert(root.plans[sp.slug][2].id==102)
+          print("PASS export draft, confirmation, gear isolation")
+          local sets=S.tools.me.bisGuild["Guild One"].sets["Raspu Sitoh"]
+          sets["ROGUE:3"]={plan={{id=555}}}
+          sets["WARRIOR:1"]={plan={{id=222}}}
+          ui.testTab=4 paint()
+          assert(clicks["227:122"] and clicks["400:122"] and not clicks["423:558"])
+          clicks["400:122"]()
+          assert(layer.selector.rows[2]:IsShown() and not layer.selector.rows[3]:IsShown())
+          layer.selector.rows[2]:emit("OnClick") paint()
+          assert(layer.art[1].texture==100555)
+          clicks["227:122"]() layer.selector.rows[1]:emit("OnClick") paint()
+          assert(layer.art[1].texture==100222)
+          layer.targets[1]:emit("OnClick","RightButton")
+          assert(sets["WARRIOR:1"].plan[1].id==222 and personal.saved[key]==saved)
+          clicks["227:558"]() clicks={} render(ui,4)
+          assert(clicks["227:160"])
+          print("PASS Guild shared-only class and spec selectors, same slot positions, read only and return")
+          END_SOURCE
+          echo '85b3ea4385244db8e52f4f57738acd0e6854fcd7d490dca569bc483ed4adf55c  check94.lua' | sha256sum -c -
+          cat > hostes.lua <<'END_SOURCE'
+          INVTYPE_BODY="Shirt" INVTYPE_TABARD="Tabard"
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          SlashCmdList={}
+          GetLocale=function()return "esES" end
+          GetRealmName=function()return "Forever" end
+          UnitFullName=function()return "Raspu","Sitoh","Forever" end
+          UnitClass=function()return "Rogue","ROGUE" end
+          GetSpecialization=function()return 2 end
+          GetTime=function()return 1 end
+          GetGuildInfo=function()return nil end
+          GetServerTime=GetTime
+          GetItemIcon=function(i)return i end
+          C_Item={GetItemStats=function()return {AGILITY=12} end,GetItemInfo=function(i)return "Item "..i end}
+          function W:SetText(t) self.text=tostring(t) end
+          function W:SetTexture(t) self.texture=t end
+          function W:GetStringWidth()return #(self.text or "")*6 end
+          local function loadAddon()
+           local n={}
+           for p in io.lines("RASPUI_BiS/RASPUI_BiS.toc") do
+            if p:match("%.lua$") then assert(loadfile("RASPUI_BiS/"..p))("RASPUI_BiS",n) end
+           end
+           return n
+          end
+          local n=loadAddon()
+          assert(n.host==n and not RASPUIShared and n.tabs[3]=="Personal")
+          for _,cb in ipairs(n.tools.events.PLAYER_LOGIN) do cb("PLAYER_LOGIN") end
+          assert(n.tools.who=="Raspu Sitoh-Forever")
+          SlashCmdList.RASPUBIS()
+          assert(n.dashboard:IsShown() and n.tools.me.bis.class=="ROGUE")
+          for _,i in ipairs({2,3,1}) do n.selectPanel("BiS",i) end
+          n.dashboard:Hide()
+          print("PASS standalone /rbis, full name, Equipment, WoWSims, Personal")
+          local counter,opened=0,0
+          RASPUIShared={enabled=function()return true end,tools=n.tools,widgets={},registerPanel=function(id)assert(id=="BiS") counter=counter+1 end,selectPanel=function(id)assert(id=="BiS") opened=opened+1 end}
+          local prev=RaspuBiSWindow
+          local b=loadAddon()
+          SlashCmdList.RASPUBIS()
+          assert(b.host==RASPUIShared and counter==1 and opened==1 and prev==RaspuBiSWindow and not prev:IsShown())
+          print("PASS integrated single registration, no standalone window")
+          local own=RaspuBiSCharacter
+          own.bis.personal.saved={test={{id=10}}}
+          n.tools.me={bis={personal={saved={test={{id=11}},other={{id=12}}}}}}
+          n.tools.events.PLAYER_LOGIN[2]()
+          assert(n.tools.me.bis.personal.saved.test[1].id==10 and own.beforeLink.personal.saved.test[1].id==11)
+          assert(n.tools.me.bis.personal.saved.other[1].id==12)
+          n.tools.me.bis.personal.saved.third={{id=13}}
+          assert(own.bis.personal.saved.third[1].id==13)
+          print("PASS shared saves and conflict backup")
+          END_SOURCE
+          echo '87afdd937cebd2e0bd615fd96c93657ace7162d01c8df169196d7727a03cc9cf  hostes.lua' | sha256sum -c -
+          cat > relay91.lua <<'END_SOURCE'
+          local names={"Uno Test","Dos Test","Tres Test"}
+          local clients,clock={},1
+          local online={true,true,false}
+          local dropped=false
+          local guild="Team"
+          local function client(i)
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local S={tools={who=names[i].."-Forever",me={bis={personal={saved={keep=true}}}}},enabled=function()return true end}
+           local env=setmetatable({RASPUIShared=S,GetTime=function()return clock end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return guild end,GetNumGuildMembers=function()return 3 end,GetGuildRosterInfo=function(j)return names[j],nil,nil,nil,nil,nil,nil,nil,online[j] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)
+           assert(#m<=240 and not m:find("%c"))
+           if i==1 and m:match("^D|%d+|3|") and not dropped then dropped=true return end
+           for j,b in ipairs(clients) do if online[j] and i~=j and (not n or n==names[j]) then b.f:OnEvent("CHAT_MSG_ADDON",p,m,c,names[i]) end end
+           end}},{__index=_G})
+           env._G=env
+           for _,file in ipairs({"Data","Archive","Baseline","Presets"}) do
+           if i==1 and file=="Presets" then
+           S.bisUpdated={["pre-raid"]=true}
+           S.bisLocalVersion="2.10.1"
+           local old=S.bisExtra["balance-druid"]["pre-raid"]
+           local rows={} for k,v in ipairs(old) do rows[k]=v end
+           rows[1]={1,"Test",{{987654,"Helm 5%","Test",0}}}
+           S.bisExtra["balance-druid"]["pre-raid"]=rows
+           end
+           assert(loadfile("RASPUI_BiS/BiS/"..file..".lua","t",env))()
+           end
+           clients[i]={f=f,S=S}
+          end
+          for i=1,3 do client(i) end
+          local function roster() for _,b in ipairs(clients) do b.f:OnEvent("PLAYER_ENTERING_WORLD") end end
+          local function run(n)
+           for step=1,n do clock=clock+.3 for j,b in ipairs(clients) do if online[j] then b.f:OnUpdate(.3) end end end
+          end
+          local function get(i) return clients[i].S.bisExtra["balance-druid"]["pre-raid"][1][3][1][1] end
+          roster()
+          local old=get(2)
+          run(23)
+          assert(dropped and get(2)==old)
+          run(300)
+          assert(get(2)==987654 and get(3)==old)
+          online={false,true,true} roster() run(600)
+          assert(get(3)==987654)
+          local b=clients[3]
+          b.f:OnEvent("CHAT_MSG_ADDON","RUISETS913","H|2.9.9|123|1","GUILD",names[2])
+          assert(b.S.tools.me.bisPresets.Team.v=="2.10.1" and b.S.tools.me.bis.personal.saved.keep)
+          guild="New" roster() assert(get(3)==old)
+          print("PASS dropped packet, retry, offline relay, guild change and Personal isolation")
+          END_SOURCE
+          echo '68a2367bab6b1b52637e052dff11962de423f256978b1e2d6c1db23104033d78  relay91.lua' | sha256sum -c -
+          cat > change91.lua <<'END_SOURCE'
+          local now=1000
+          local roster={{"Raspu Sitoh","Member",4,true},{"Raid Uno","Raid Leader",2,false},{"Raspu Dos","Member",4,true}}
+          local function client(i)
+           local me=roster[i][1]
+           local S={tools={me={},who=me.."-Forever"},enabled=function()return true end,bisLists={ROGUE={{title="Combat"},{title="Sub"}}},bisEnchantInfo=function()return "",0 end}
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local messages={}
+           local env=setmetatable({RASPUIShared=S,GetServerTime=function()return now end,GetTime=function()return now end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return "Guild" end,GetNumGuildMembers=function()return #roster end,GetGuildRosterInfo=function(j)local r=roster[j] return r[1],r[2],r[3],nil,nil,nil,nil,nil,r[4] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)messages[#messages+1]={p,m,c,me,n} end}},{__index=_G})
+           assert(loadfile("RASPUI_BiS/BiS/Guild.lua","t",env))()
+           f:OnEvent("PLAYER_ENTERING_WORLD")
+           return {S=S,env=env,f=f,g=S.bisGuild,db=S.tools.me.bisGuild.Guild,m=messages}
+          end
+          local a=client(1)
+          local plan={}
+          for k=1,20 do plan[k]={id=1234567,enchantID=1234} end
+          assert(a.g.save("ROGUE",1,plan))
+          plan[1].id=7654321
+          assert(a.g.save("ROGUE",1,plan))
+          assert(not a.g.tabs[4] and #a.m==0)
+          roster[2][4]=true
+          a.f:OnEvent("GUILD_ROSTER_UPDATE")
+          local b=client(2)
+          assert(b.g.tabs[4]=="Guild")
+          local function tick(c)now=now+1 c.f:OnUpdate(1)end
+          local function deliver(c,d)
+           local msg=table.remove(c.m,1)
+           if msg[3]=="WHISPER" then assert(msg[5]==(d==a and "Raspu Sitoh" or "Raid Uno")) end
+           d.f:OnEvent("CHAT_MSG_ADDON",table.unpack(msg))
+          end
+          tick(b) deliver(b,a)
+          tick(a) deliver(a,b)
+          assert(not next(b.db.sets))
+          tick(a) deliver(a,b)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:1"].plan[1].id==7654321)
+          deliver(b,a)
+          a.f:OnEvent("CHAT_MSG_ADDON","RUIBIS91","READY|12-34","GUILD","Raspu Dos")
+          tick(a) assert(#a.m==0)
+          assert(a.g.save("ROGUE",2,{}))
+          tick(a) deliver(a,b) deliver(b,a)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:2"])
+          roster[2][2]="Member"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("GUILD_ROSTER_UPDATE") end
+          assert(not b.g.tabs[4])
+          a.g.save("ROGUE",1,plan) tick(a) assert(#a.m==0)
+          for _,rank in ipairs({"GM","Oficial","Officer","Raid Leader"}) do
+           roster[2][2]=rank b.f:OnEvent("GUILD_ROSTER_UPDATE") assert(b.g.tabs[4])
+          end
+          print("PASS reconnect, latest save, multiple specs, private whispers, partial frames, full names, rank checks")
+          local me=a.S.tools.me
+          a.S.bisLists.ROGUE[1].slug="combat"
+          a.S.bisLists.ROGUE[2].slug="sub"
+          local key="personal:ROGUE:combat"
+          me.bis={personal={saved={[key]={{id=333}},["personal:ROGUE:sub"]={{id=444}}},plans={[key]={{id=999}}}}}
+          a.db.sets["Old Officer"]={}
+          local guildName
+          for _,c in ipairs({a,b}) do
+           c.env.GetGuildInfo=function()return guildName end
+           c.f:OnEvent("PLAYER_GUILD_UPDATE")
+          end
+          tick(a) assert(#a.m==0)
+          guildName="Nueva"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("PLAYER_GUILD_UPDATE") end
+          assert(not next(me.bisGuild.Nueva.sets))
+          tick(b) deliver(b,a)
+          for j=1,2 do tick(a) deliver(a,b) deliver(b,a) end
+          local sets=b.S.tools.me.bisGuild.Nueva.sets["Raspu Sitoh"]
+          assert(sets["ROGUE:1"].plan[1].id==333 and sets["ROGUE:2"].plan[1].id==444)
+          assert(me.bis.personal.plans[key][1].id==999)
+          a.g.save("ROGUE",1,{{id=777}})
+          guildName="Guild"
+          a.f:OnEvent("PLAYER_GUILD_UPDATE")
+          assert(a.db.out["ROGUE:1"].plan[1].id==333)
+          tick(a) assert(#a.m==0)
+          print("PASS guild leave, new guild, saved specs, drafts excluded, return, pending reset")
+          END_SOURCE
+          echo '4c4e5bd37a91e819e7b6c270c0ddcae0c88b64bda58bd1dcdbdd5b4afd0623c3  change91.lua' | sha256sum -c -
+          for f in RASPUI_BiS/{,BiS/,Languages/}*.lua; do luac5.1 -p "$f"; done
+          for t in check94 change91 relay91 names95 hostes; do lua5.3 "$t.lua"; done
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.95/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.95' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-bis-2095
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-bis-2095
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.95"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.95" --notes "RASPUI 2.0.95. Nombre de hermandad centrado en dorado en la ventana independiente. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
