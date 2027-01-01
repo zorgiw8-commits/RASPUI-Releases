@@ -1,0 +1,397 @@
+name: Updater 1.4.40 arranque seguro del motor
+on:
+  push:
+    paths: ['.github/workflows/startup1440.yml']
+permissions: {}
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar sobre el instalador verificado
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force packages/updater-1.4.40 | Out-Null
+          @'
+          """Install per-module release discovery after the 1.4.38 build steps."""
+          from pathlib import Path
+          
+          def once(s, old, new):
+              assert s.count(old)==1,old
+              return s.replace(old,new)
+          
+          p=Path("v1423/Engine/releases.cjs")
+          s=p.read_text(encoding="utf8")
+          assert "version='1.4.40'" in s
+          s=once(s,"  const v=tag.replace(/^addon-/,'');",r"""  // The tag carries the exact module folder. Never borrow another module's version.
+            const single=/^addon-(RASPUI(?:_[A-Za-z0-9]+)?)-(v2\.\d+\.\d+)$/.exec(tag);
+            if(single && (r.prerelease || !Object.hasOwn(mods,single[1]) ||
+               r.assets?.length!==1 || r.assets[0].name!==single[1]+'.zip'))continue;
+            const v=single ? single[2] : tag.replace(/^addon-/,'');""")
+          s=once(s,"if((pieces.RASPUI && Object.keys(pieces).length>1)","if(single || (pieces.RASPUI && Object.keys(pieces).length>1)")
+          s=once(s,"if(a)pieces[n]={...asset(a,tag),version:v};","if(a)pieces[n]={...asset(a,tag),version:v,independent:!!single};")
+          s=once(s,"   if(key(v)>key(addon.version))addon.version=v;","")
+          s=once(s,"  if(key(local)>key(addon.version))addon.version=local;", """  addon.version=addon.pieces.RASPUI.version;
+            // Manual confirmation and notification deduplication follow the catalog, even
+            // if only a module with a lower version than the core was just published.
+            const revision=Object.keys(addon.pieces).sort().map(n=>{
+             const a=addon.pieces[n];return [n,a.version,a.digest];
+            });
+            addon.revision=require('node:crypto').createHash('sha256').update(JSON.stringify(revision)).digest('hex');""")
+          s=once(s,"if(req.remote&&addon.version!==req.remote)","if((req.revision&&addon.revision!==req.revision)||(req.remote&&addon.version!==req.remote))")
+          s=once(s,"if(automatic&&key(part.versions[n])","if((automatic||addon.pieces[n].independent)&&key(part.versions[n])")
+          p.write_text(s,encoding="utf8")
+          
+          p=Path("v1423/RASPUI-Updater.ps1")
+          s=p.read_text(encoding='utf-8-sig')
+          s=once(s,"'Disponible RASPUI '+(DisplayVersion $r.addon.version)","'Hay actualizaciones disponibles. Consulta la versi\u00f3n de cada m\u00f3dulo.'")
+          s=once(s,"'Disponible \u00b7 RASPUI '+(DisplayVersion $script:release.version)","'N\u00facleo disponible \u00b7 RASPUI '+(DisplayVersion $script:release.version)")
+          s=once(s,"$script:lastNotice -ne $r.addon.version","$script:lastNotice -ne $r.addon.revision")
+          s=once(s,"$script:lastNotice=$r.addon.version","$script:lastNotice=$r.addon.revision")
+          s=once(s,"remote=$script:release.version}","remote=$script:release.version;revision=$script:release.revision}")
+          p.write_text(s,encoding="utf-8-sig")
+          '@ | Set-Content -Encoding UTF8 packages/updater-1.4.40/catalog.py
+          @'
+          'use strict';
+          // Run on the extracted installer, with isolated addon folders and an offline GitHub fixture.
+          const path=require('node:path'),fs=require('node:fs'),os=require('node:os'),assert=require('node:assert/strict');
+          const engine=path.resolve(process.argv[2]);
+          const load=require('node:module').createRequire(path.join(engine,'releases.cjs'));
+          const releases=load('./releases.cjs'),upd=load('./update.cjs'),modules=load('./modules.json'),JSZip=load('jszip');
+          const hash=b=>'sha256:'+require('node:crypto').createHash('sha256').update(b).digest('hex');
+          const core='RASPUI',g='RASPUI_Gather',t='RASPUI_TigerGang';
+          const repo='https://github.com/zorgiw8-commits/RASPUI-Releases/releases/download/';
+          const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'raspui-modules-'));
+          const dest=path.join(tmp,'Interface','AddOns');
+          const tag=(n,v)=>'addon-'+n+'-v'+v;
+          function pkg(tag,names,bytes=Buffer.from('fixture')){
+           return {tag_name:tag,assets:names.map(n=>({name:n+'.zip',browser_download_url:repo+tag+'/'+n+'.zip',size:bytes.length,digest:hash(bytes)}))};
+          }
+          function seed(n,v){
+           fs.mkdirSync(path.join(dest,n),{recursive:true});
+           fs.writeFileSync(path.join(dest,n,n+'.toc'),'## Version: '+v+'\n');
+           fs.writeFileSync(path.join(dest,n,'keep'),'unchanged');
+          }
+          const catalog=rows=>async uri=>{const page=Number(new URL(uri).searchParams.get('page'));return Response.json(rows.slice((page-1)*100,page*100));};
+          async function run(){
+           const zip=new JSZip();zip.file(g+'/'+g+'.toc','## Version: 2.0.39\n');zip.file(g+'/test.lua','return 39');
+           const bytes=process.argv[3]?fs.readFileSync(process.argv[3]):await zip.generateAsync({type:'nodebuffer'});
+           const old=[pkg('addon-v2.0.49',[core,t]),pkg('addon-v2.0.39',[core,t]),pkg('addon-v2.0.38',[g,core]),pkg('addon-v2.0.0-beta1.78',['RASPUI_GPS'])];
+           const latest=pkg(tag(g,'2.0.39'),[g],bytes);
+           const base=(await releases.check(catalog(old))).addon;
+           assert.equal(base.pieces[g].version,'v2.0.38');
+           const rows=[latest,...old,{...pkg(tag(g,'2.0.40'),[g]),draft:true},pkg(tag(t,'2.0.97'),[g]),pkg(tag(g,'2.0.50'),[core,g]),pkg('addon-RASPUI_Unknown-v2.0.60',['RASPUI_Unknown']),{...pkg(tag(g,'2.0.99'),[g]),prerelease:true}];
+           const {addon}=await releases.check(catalog(rows));
+           assert.notEqual(addon.revision,base.revision);
+           assert.equal(addon.pieces[g].version,'v2.0.39');
+           assert.equal(addon.version,'v2.0.49');
+           assert.equal(addon.pieces[core].version,'v2.0.49');
+           assert.equal(addon.pieces[t].version,'v2.0.49');
+           assert.equal(addon.pieces.RASPUI_GPS.version,'v2.0.0-beta1.78');
+           assert(!addon.pieces.RASPUI_Unknown);
+           assert.equal((await releases.check(catalog([latest]))).addon,null);
+           const filler=Array.from({length:100},(_,i)=>({tag_name:'other-'+i,assets:[]}));
+           assert.equal((await releases.check(catalog([...filler,...rows.slice().reverse()]))).addon.revision,addon.revision);
+           const independent=Object.keys(modules).map(n=>pkg(tag(n,'2.0.60'),[n]));
+           const all=(await releases.check(catalog([...independent,...rows]))).addon;
+           for(const n of Object.keys(modules))assert.equal(all.pieces[n].version,'v2.0.60');
+           const ahead=(await releases.check(catalog([pkg(tag(g,'2.0.70'),[g]),...old]))).addon;
+           assert.equal(ahead.version,'v2.0.49');assert.equal(ahead.pieces[g].version,'v2.0.70');
+           seed(core,'2.0.49');seed(g,'2.0.38');seed(t,'2.0.49');
+           const saved=path.join(tmp,'WTF','Account','Test','SavedVariables','RASPUI_Gather.lua');
+           fs.mkdirSync(path.dirname(saved),{recursive:true});fs.writeFileSync(saved,'RaspuGatherDB={rows={"existing"}}');
+           let downloads=0;
+           const original=globalThis.fetch;
+           try{
+            globalThis.fetch=async uri=>{
+             if(uri.startsWith('https://api.github.com/'))return catalog(rows)(uri);
+             assert.equal(uri,latest.assets[0].browser_download_url);
+             downloads++;return new Response(bytes);
+            };
+            await assert.rejects(releases.install({confirmed:true,selected:[g],remote:base.version,revision:base.revision},dest,()=>{}),/Ha cambiado/);
+            const updated=await releases.autoUpdate(addon,dest,()=>{});
+            assert.equal(upd.installed(dest)[g],'2.0.39');
+            assert.equal(upd.installed(updated.backup)[g],'2.0.38');
+            assert.deepEqual(await releases.autoUpdate(addon,dest,()=>{}),{});
+            assert.deepEqual(await releases.autoUpdate(base,dest,()=>{}),{});
+            assert.equal(downloads,1);
+            seed(g,'2.0.38');
+            await releases.install({confirmed:true,selected:[g],remote:addon.version,revision:addon.revision},dest,()=>{});
+            assert.equal(upd.installed(dest)[g],'2.0.39');assert.equal(downloads,2);
+            for(const n of [core,t])assert.equal(fs.readFileSync(path.join(dest,n,'keep'),'utf8'),'unchanged');
+            assert.equal(fs.readFileSync(saved,'utf8'),'RaspuGatherDB={rows={"existing"}}');
+            console.log('PASS',Object.keys(modules).length,'independent entries, legacy catalog, pagination, manual + automatic Gather only, backup, no downgrade');
+           }finally{globalThis.fetch=original;}
+          }
+          run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(tmp,{force:true,recursive:true}));
+          '@ | Set-Content -Encoding UTF8 packages/updater-1.4.40/test.cjs
+          $p='packages/updater-1.4.23'
+          $prev='packages/updater-1.4.19/RASPUI_Updater_Setup_v1.4.19.exe'
+          if((Get-FileHash $prev).Hash -ne '4e242f788ae699a410e4ef7663de675425e4e29b2a3f21f05676e8fbdf286bfb'){throw 'Base'}
+          7z x -y -ov1423 $prev | Out-Null
+          if($LASTEXITCODE){throw 'Extraction'}
+          Remove-Item -LiteralPath 'v1423/$PLUGINSDIR' -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive 'packages/updater-1.4.20/installer.zip' -DestinationPath .
+
+          python "$p/patch.py"
+          if($LASTEXITCODE){throw 'Patch'}
+          python packages/beta1.36/updater.py updater
+          if($LASTEXITCODE){throw 'Mining'}
+          python packages/beta1.38/rename.py updater
+          if($LASTEXITCODE){throw 'Rename'}
+          python packages/beta1.44/updater.py
+          if($LASTEXITCODE){throw 'Gather'}
+          python packages/beta1.46/updater.py
+          if($LASTEXITCODE){throw 'Crusader'}
+          python packages/updater-1.4.30/tray.py
+          if($LASTEXITCODE){throw 'Tray'}
+          python packages/updater-1.4.31/catalog.py
+          if($LASTEXITCODE){throw 'Pagination'}
+          node -e "const f=require('fs'),p='v1423/Engine/releases.cjs';f.writeFileSync(p,f.readFileSync(p,'utf8').replace('1.4.19','1.4.32'))"
+          if($LASTEXITCODE){throw 'Engine'}
+          python packages/updater-1.4.32/portable.py
+          if($LASTEXITCODE){throw 'Portable patch'}
+          python packages/vuelos170/patch.py
+          if($LASTEXITCODE){throw 'Vuelos'}
+          python packages/gps173/patchnav.py
+          if($LASTEXITCODE){throw 'GPS'}
+          @'
+          from pathlib import Path
+          for name in ['setup1424.nsi','smoke1424.ps1','v1423/RASPUI-Updater.ps1','TrayTest.ps1','v1423/Engine/releases.cjs']:
+              p=Path(name)
+              s=p.read_bytes().replace(b'1.4.36',b'1.4.38')
+              if name.endswith('.cjs'):
+                  old=b'if(pieces.RASPUI && Object.keys(pieces).length>1){'
+                  assert s.count(old)==1
+                  s=s.replace(old,b"if((pieces.RASPUI && Object.keys(pieces).length>1) || (tag.startsWith('addon-v') && pieces.RASPUI_GPS && Object.keys(pieces).length===1)){")
+                  s=s.replace(b'if(addon){',b'if(addon && !addon.pieces.RASPUI)addon=null; if(addon){',1)
+                  assert b'!addon.pieces.RASPUI)addon=null' in s
+              if name.endswith('.ps1'):
+                  s=s.replace(b'Count -ne 19',b'Count -ne 20 -or !$script:rows.RASPUI_Fog').replace(b'Top -ne -168',b'Top -ne -196')
+              if name.endswith('Updater.ps1'):
+                  assert b" GPS='GPS|" in s
+                  s=s.replace(b" GPS='GPS|",b" Fog='Fog|Niebla normal o reducida'\n GPS='GPS|")
+                  s=s.replace(b'$catalog=[ordered]@{',b"$ruiRowIcons['Fog']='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'\n$catalog=[ordered]@{")
+              s=s.replace(b'1.4.38',b'1.4.40')
+              p.write_bytes(s)
+          import json
+          p=Path('v1423/Engine/modules.json')
+          d=json.loads(p.read_text())
+          d['RASPUI_Fog']='Fog'
+          p.write_text(json.dumps(d))
+          '@ | python -
+          if($LASTEXITCODE){throw 'GPS catalog'}
+          python packages/updater-1.4.40/catalog.py
+          if($LASTEXITCODE){throw 'Independent module versions'}
+          @'
+          from pathlib import Path
+          p=Path('v1423/RASPUI-Updater.ps1')
+          s=p.read_text(encoding='utf-8-sig')
+          def once(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          once("function Find-Node {", "function Find-Node([string]$installRoot=$PSScriptRoot){")
+          once(r"$localExe=Join-Path $PSScriptRoot 'Engine\node.exe'", r"$localExe=Join-Path $installRoot 'Engine\node.exe'")
+          once("function Start-Task(", r"""function Start-Worker([string]$installRoot,[string]$requestFile){
+           $exe=Find-Node $installRoot
+           $worker=Join-Path $installRoot 'Engine\worker.cjs'
+           if(!(Test-Path -LiteralPath $worker -PathType Leaf)){throw 'Falta el archivo de trabajo del motor. Reinstala RASPUI Updater.'}
+           if(!(Test-Path -LiteralPath $requestFile -PathType Leaf)){throw 'Falta la solicitud de actualización.'}
+           $info=[Diagnostics.ProcessStartInfo]::new()
+           $info.FileName=$exe
+           $info.Arguments='-- "'+$worker+'" "'+$requestFile+'"'
+           $info.WorkingDirectory=$installRoot
+           $info.UseShellExecute=$false
+           $info.CreateNoWindow=$true
+           $info.RedirectStandardInput=$true
+           $info.RedirectStandardError=$true
+           $info.StandardErrorEncoding=[Text.Encoding]::UTF8
+           $info.EnvironmentVariables.Remove('NODE_OPTIONS')
+           $info.EnvironmentVariables.Remove('NODE_PATH')
+           $info.EnvironmentVariables.Remove('NODE_REPL_EXTERNAL_MODULE')
+           $process=[Diagnostics.Process]::Start($info)
+           try{
+            $stderr=$process.StandardError.ReadToEndAsync()
+            $process.StandardInput.Close()
+            return @{process=$process;stderr=$stderr}
+           }catch{
+            if(!$process.HasExited){$process.Kill()}
+            $process.Dispose()
+            throw
+           }
+          }
+          function Start-Task(""")
+          once("  $node=Find-Node\n","")
+          once(r"""  $info=New-Object Diagnostics.ProcessStartInfo
+            $info.FileName=$node
+            $info.Arguments='"'+(Join-Path $PSScriptRoot 'Engine\worker.cjs')+'" "'+$requestFile+'"'
+            $info.UseShellExecute=$false;$info.CreateNoWindow=$true
+            $info.WorkingDirectory=$PSScriptRoot
+            $process=[Diagnostics.Process]::Start($info)""","  $child=Start-Worker $PSScriptRoot $requestFile\n  $process=$child.process")
+          once('process=$process;scheduled=$scheduled','process=$process;stderr=$child.stderr;scheduled=$scheduled')
+          a=s.index('  if(!(Test-Path -LiteralPath $resultFile))')
+          b=s.index('\n',a)
+          s=s[:a]+r"""  if(!(Test-Path -LiteralPath $resultFile)){
+           $detail=''
+           if($j.stderr){$detail=($j.stderr.GetAwaiter().GetResult() -replace '\s+',' ').Trim()}
+           if($detail.Length -gt 500){$detail=$detail.Substring(0,500)}
+           $reason='El motor incluido terminó sin resultado (código '+$j.process.ExitCode+').'
+           if($detail){$reason+=' '+$detail}
+           Write-Activity $reason
+           throw $reason
+          }"""+s[b:]
+          p.write_text(s,encoding='utf-8-sig')
+          '@ | Set-Content -Encoding UTF8 startup.py
+          python startup.py
+          if($LASTEXITCODE){throw 'Worker startup patch'}
+          node --check v1423/Engine/releases.cjs
+          if($LASTEXITCODE){throw 'Engine syntax'}
+          $url='https://nodejs.org/dist/latest-v24.x'
+          $manifest=(Invoke-WebRequest "$url/SHASUMS256.txt" -UseBasicParsing).Content
+          if($manifest -is [byte[]]){$manifest=[Text.Encoding]::UTF8.GetString($manifest)}
+          if($manifest -notmatch '(?m)^([a-f0-9]{64})\s+(node-v24\.\d+\.\d+-win-x64\.zip)\s*$'){throw 'Node manifest'}
+          $hash=$Matches[1];$zip=$Matches[2]
+          Invoke-WebRequest "$url/$zip" -OutFile node.zip -UseBasicParsing
+          if((Get-FileHash node.zip).Hash -ne $hash){throw 'Node SHA256'}
+          7z e -y -oportable node.zip "$($zip.Substring(0,$zip.Length-4))/node.exe" "$($zip.Substring(0,$zip.Length-4))/LICENSE" | Out-Null
+          if($LASTEXITCODE){throw 'Node extract'}
+          $sig=Get-AuthenticodeSignature portable/node.exe
+          if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation'){throw "Node signature $($sig.Status) $($sig.SignerCertificate.Subject)"}
+          Copy-Item portable/node.exe v1423/Engine/node.exe
+          Copy-Item portable/LICENSE v1423/Engine/NODE-LICENSE.txt
+          $nsis='C:\Program Files (x86)\NSIS\makensis.exe'
+          if(!(Test-Path $nsis)){choco install nsis -y --no-progress}
+          & $nsis /V2 setup1424.nsi
+          if($LASTEXITCODE){throw 'NSIS'}
+          7z x -y -overify RASPUI_Updater_Setup_v1.4.40.exe | Out-Null
+          if($LASTEXITCODE){throw 'Unpack'}
+          foreach($scriptFile in Get-ChildItem verify/*.ps1){
+            $errors=$null
+            $ast=[System.Management.Automation.Language.Parser]::ParseFile($scriptFile.FullName,[ref]$null,[ref]$errors)
+            if($errors.Count){throw "$errors"}
+          }
+          if((Get-FileHash verify/Engine/releases.cjs).Hash -ne (Get-FileHash v1423/Engine/releases.cjs).Hash){throw 'Engine mismatch'}
+          @'
+          $ErrorActionPreference='Stop'
+          $src=Join-Path $PWD 'verify\RASPUI-Updater.ps1'
+          $ast=[System.Management.Automation.Language.Parser]::ParseFile($src,[ref]$null,[ref]$null)
+          foreach($fn in $ast.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Find-Node','Start-Worker')},$true)){Invoke-Expression $fn.Extent.Text}
+          $sandbox=Join-Path $env:TEMP ('RASPUI prueba '+[guid]::NewGuid())
+          $install=Join-Path $sandbox 'Instalacion con espacios'
+          $job=Join-Path $sandbox 'Solicitud con espacios'
+          $fixture=Join-Path $sandbox 'Motor de prueba'
+          $oldPath=$env:Path
+          $oldOpts=$env:NODE_OPTIONS
+          $oldNodePath=$env:NODE_PATH
+          $oldRepl=$env:NODE_REPL_EXTERNAL_MODULE
+          function Run-Worker($where,$request){
+           $child=Start-Worker $where $request
+           try{
+            if(!$child.process.WaitForExit(90000)){$child.process.Kill();throw 'Worker timed out'}
+            $err=$child.stderr.GetAwaiter().GetResult()
+            if($child.process.ExitCode -ne 0){throw "Worker failed: $($child.process.ExitCode) $err"}
+            if($err -match 'Welcome to Node.js'){throw 'REPL'}
+           }finally{$child.process.Dispose()}
+          }
+          try{
+           New-Item -ItemType Directory -Force $install,$job,(Join-Path $fixture 'Engine') | Out-Null
+           Copy-Item verify/Engine $install -Recurse
+           Copy-Item verify/Engine/node.exe (Join-Path $fixture 'Engine\node.exe')
+           $env:Path="$env:SystemRoot\System32"
+           if(Get-Command node.exe -ErrorAction SilentlyContinue){throw 'Unexpected system Node'}
+           $env:NODE_OPTIONS='--require C:\missing-raspui-test-module.cjs'
+           $env:NODE_PATH='C:\missing-raspui-test-path'
+           $env:NODE_REPL_EXTERNAL_MODULE='C:\missing-raspui-test-repl.cjs'
+           $request=Join-Path $job 'request.json'
+           $result=Join-Path $job 'result.json'
+           [IO.File]::WriteAllText($request,'{"action":"check","root":""}',[Text.UTF8Encoding]::new($false))
+           # A fixture verifies the EXACT argument and working-directory contract, and
+           # confirms stdin is closed and user Node configuration is not inherited.
+           'const assert=require(''node:assert/strict''),fs=require(''node:fs''),path=require(''node:path''); assert.equal(process.argv.length,3); assert.equal(process.cwd(),path.dirname(__dirname)); for(const k of [''NODE_OPTIONS'',''NODE_PATH'',''NODE_REPL_EXTERNAL_MODULE''])assert.equal(process.env[k],undefined); assert.equal(JSON.parse(fs.readFileSync(process.argv[2],''utf8'')).action,''check''); process.stdin.on(''end'',()=>fs.writeFileSync(path.join(path.dirname(process.argv[2]),''result.json''),''{"ok":true}'')); process.stdin.resume();' | Set-Content -Encoding UTF8 (Join-Path $fixture 'Engine\worker.cjs')
+           Run-Worker $fixture $request
+           if(!(Get-Content $result -Raw | ConvertFrom-Json).ok){throw 'Argument fixture failed'}
+           Remove-Item $result
+           Remove-Item (Join-Path $fixture 'Engine\worker.cjs')
+           $missingRejected=$false
+           try{$unexpected=Start-Worker $fixture $request}catch{$missingRejected=$_.Exception.Message -like '*archivo de trabajo*'}
+           if(!$missingRejected){throw 'Missing worker not rejected'}
+           Remove-Item (Join-Path $fixture 'Engine\node.exe')
+           $missingRejected=$false
+           try{$unexpected=Start-Worker $fixture $request}catch{$missingRejected=$_.Exception.Message -like '*motor incluido*'}
+           if(!$missingRejected){throw 'Missing Node not rejected'}
+           # Exercise the actual shipped worker and releases catalog, not the mock.
+           Run-Worker $install $request
+           if(!(Test-Path $result)){throw 'Actual worker did not write result.json'}
+           $reply=Get-Content $result -Raw -Encoding UTF8 | ConvertFrom-Json
+           if(!$reply.ok -or !$reply.addon){throw "Actual catalog failed: $($reply.message)"}
+           if($env:NODE_OPTIONS -notlike '*missing-raspui*'){throw 'Parent environment altered'}
+           Write-Host 'PASS packaged worker, real catalog, no system Node, paths with spaces, closed stdin, environment isolation and missing-file guards'
+          }finally{
+           $env:Path=$oldPath;$env:NODE_OPTIONS=$oldOpts;$env:NODE_PATH=$oldNodePath;$env:NODE_REPL_EXTERNAL_MODULE=$oldRepl
+           Remove-Item $sandbox -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          '@ | Set-Content -Encoding UTF8 worker-startup.ps1
+          powershell.exe -NoProfile -NonInteractive -File ./worker-startup.ps1
+          if($LASTEXITCODE){throw 'Packaged worker startup test'}
+          node packages/updater-1.4.40/test.cjs ./verify/Engine
+          if($LASTEXITCODE){throw 'Independent catalog tests'}
+          node packages/updater-1.4.19/test.cjs verify
+          if($LASTEXITCODE){throw 'Modules'}
+          if(-not (Select-String -Quiet -SimpleMatch "Rutas='Rutas|" verify/RASPUI-Updater.ps1)){throw 'Nombre incorrecto'}
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Rutas!=='Rutas')throw Error('Nombre incorrecto')"
+          if($LASTEXITCODE){throw 'Catalog name'}
+          Add-Type -AssemblyName System.Drawing
+          $icons=Get-Content -Raw packages/gps173/icons.json | ConvertFrom-Json
+          $src=Get-Content -Raw verify/RASPUI-Updater.ps1
+          $seen=@{}
+          foreach($key in 'Rutas','Gather','Crusader','Vuelos','GPS'){
+            $data=$icons.$key
+            if(!$src.Contains("`$ruiRowIcons['$key']='$data'") -or $seen.ContainsKey($data)){throw "Icon $key"}
+            $seen[$data]=$true
+            $ms=[IO.MemoryStream]::new([Convert]::FromBase64String($data))
+            $bmp=[Drawing.Bitmap]::new($ms)
+            if($bmp.Width -ne 56 -or $bmp.Height -ne 56){throw $key}
+            $bmp.Dispose()
+            $ms.Dispose()
+          }
+          Write-Host "PASS five distinct icons"
+          Copy-Item TrayTest.ps1 verify/TrayTest.ps1
+          powershell.exe -NoProfile -STA -File ./verify/TrayTest.ps1
+          if($LASTEXITCODE){throw 'Tray test'}
+          & ./smoke1424.ps1
+          node -e "if(require('./verify/Engine/modules.json').RASPUI_Fog!=='Fog')throw Error('Fog')"
+          if($LASTEXITCODE){throw "Catalog install"}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RASPUI-1.4.40
+          path: |
+            RASPUI_Updater_Setup_v1.4.40.exe
+            *.png
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: RASPUI-1.4.40
+      - env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          exe=RASPUI_Updater_Setup_v1.4.40.exe
+          test "$(gh release view --json tagName --jq .tagName)" = updater-v1.4.39
+          gh release create updater-v1.4.40 "$exe" --target "$GITHUB_SHA" --latest --title "RASPUI Updater 1.4.40" --notes "Arranque reforzado del motor Node.js incluido: sin consola interactiva, con comprobación previa del ejecutable y del script, aislamiento de la configuración de Node del sistema y diagnóstico de errores. Mantiene las versiones independientes de los módulos."
+          gh release download updater-v1.4.40 -p "$exe" -D checked
+          cmp "$exe" "checked/$exe"
