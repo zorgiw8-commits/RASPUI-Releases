@@ -1,0 +1,447 @@
+name: RASPUI BiS 2.0.100
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-bis-20100.yml']
+permissions:
+  contents: read
+concurrency: raspui-bis-20100
+env:
+  MODULES: RASPUI_BiS
+  GH_REPO: ${{ github.repository }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch released packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI_BiS-v2.0.99 -p RASPUI_BiS.zip
+          unzip -qo RASPUI_BiS.zip
+          echo '4c48c3903d7e091e74838e71569889c40868290c1adbac3648e6f93419f2aed8  RASPUI_BiS/BiS/Guild.lua' | sha256sum -c -
+          cat > RASPUI_BiS/BiS/Guild.lua <<'END_SOURCE'
+          local RASPUIShared=(select(2,...) or {}).host or RASPUIShared
+          local S=RASPUIShared
+          if not S.enabled("BiS") then return end
+          local T=S.tools
+          local G={tabs={"Equipment","WoWSims","Personal"}}
+          S.bisGuild=G
+          local api=C_ChatInfo or _G
+          local prefix="RUIBIS91"
+          local frame=CreateFrame("Frame")
+          local guild,me,db,leader
+          local members,peers,pending,parts={},{},{},{}
+          local page,selected,choice=1
+          local function name(n)
+           if (issecretvalue and issecretvalue(n)) or type(n)~="string" then return end
+           n=n:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):gsub("%s+"," "):match("^%s*(.-)%s*$")
+           for _,r in ipairs({GetRealmName(),GetNormalizedRealmName and GetNormalizedRealmName() or ""}) do
+            if r~="" and n:sub(-#r-1)=="-"..r then n=n:sub(1,-#r-2) end
+           end
+           if n:find(" ",1,true) and not n:find("[|%c]") then return n end
+          end
+          G.fullName=name
+          function G.player()
+           return name(S.bisFullName and S.bisFullName("player")) or name(T.who)
+          end
+          local function refresh(force)
+           if S.activePanel=="BiS" and (force or G.viewing) and S.refreshDashboard then S.refreshDashboard() end
+          end
+          local function rank(label,index)
+           local r=(label or ""):gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r",""):lower():gsub("[%s_%-]","")
+           return index==0 or r=="gm" or r=="raidleader" or r=="oficial" or r=="officer"
+          end
+          local hello=0
+          local session,seedSaved
+          local function scan()
+           local g,role,index=GetGuildInfo("player")
+           local who=G.player()
+           local roster={}
+           if g and who and T.me and S.enabled("BiS") then
+            for i=1,(GetNumGuildMembers and GetGuildRosterInfo and GetNumGuildMembers() or 0) do
+             local n,r,k,_,label,_,_,_,online,_,token=GetGuildRosterInfo(i)
+             local id=name(n)
+             if id then
+              if issecretvalue and issecretvalue(token) then token=nil end
+              if issecretvalue and issecretvalue(label) then label=nil end
+              local cls=(LOCALIZED_CLASS_NAMES_MALE or {})[token] or label
+              if not cls or cls=="" then cls=token end
+              roster[id]={token=token,class=cls,label=r,officer=rank(r,k),online=online,target=n} end
+            end
+           else g=nil end
+           local changed=g~=guild or who~=me
+           if changed then
+            guild,me,db=g,who,nil
+            peers,pending,parts={},{},{}
+            selected,choice,page=nil,nil,1
+            if g then
+             local a=T.me
+             a.bisGuild=a.bisGuild or {}
+             a.bisGuild[g]=a.bisGuild[g] or {out={},sets={},seq=0}
+             db=a.bisGuild[g]
+             hello=0
+             seedSaved(a.bis and a.bis.personal)
+            end
+           end
+           members=roster
+           local own=roster[who]
+           local allowed=own and own.officer or false
+           if g and ((role and role~="") or index==0) then
+            allowed=rank(role,index)
+            local ownToken=own and own.token
+            if not ownToken and UnitClass then ownToken=select(2,UnitClass("player")) end
+            roster[who]={token=ownToken,class=own and own.class or (UnitClass and UnitClass("player")),officer=allowed,online=true,target=who,label=role}
+           end
+           G.detected=role or (own and own.label)
+           G.listed=own~=nil
+           for n in pairs(peers) do
+            local m=members[n]
+            if not m or not m.online or not m.officer then peers[n]=nil pending[n]=nil end
+           end
+           if leader~=allowed or changed then
+            leader=allowed
+            session=tostring(GetServerTime()).."-"..math.random(100000,999999)
+            if leader then
+             db.sets[me]=next(db.out) and {} or nil
+             for k,v in pairs(db.out) do db.sets[me][k]={seq=v.seq,plan=v.plan} end
+            end
+            G.tabs[4]=leader and "Guild" or nil
+            if not leader then parts={} selected=nil choice=nil end
+            refresh(true)
+           end
+          end
+          function G.diagnose()
+           local ask=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+           if ask then pcall(ask) end
+           scan()
+           print("Raspu BiS 2.0.100 | "..(me or G.player() or "?").." | "..(guild or "-").." | Rank: "..(G.detected or "?").." | Roster: "..(G.listed and "OK" or "-").." | Guild: "..(leader and "ON" or "OFF"))
+           if leader and S.selectPanel then S.selectPanel("BiS",4) end
+          end
+          local function spec(key)
+           local c,i=key:match("^(%u+):(%d%d?)$")
+           i=tonumber(i)
+           if c and S.bisLists[c] and S.bisLists[c][i] then return c,i end
+          end
+          local function encode(plan,c)
+           local a={}
+           for k=1,20 do
+            local v=plan[k]
+            if v then
+             local id=tonumber(v.id or S.bisIDs[v.name])
+             if not id or id<1 or id>99999999 then return end
+             local _,e=S.bisEnchantInfo(v,k,c)
+             e=v.enchantID or (v.link and S.bisLinkEnchant(v.link)) or e or 0
+             a[#a+1]=k..":"..id..":"..e
+            end
+           end
+           return table.concat(a,",")
+          end
+          local function decode(body)
+           local plan={}
+           if body=="" then return plan end
+           for v in (body..","):gmatch("(.-),") do
+            local k,id,e=v:match("^(%d+):(%d+):(%d+)$")
+            k,id,e=tonumber(k),tonumber(id),tonumber(e)
+            if not k or k<1 or k>20 or id<1 or id>99999999 or e>9999999 or plan[k] then return end
+            plan[k]={id=id,enchantID=e,name="#"..id}
+           end
+           return plan
+          end
+          -- Rebuild the outgoing snapshot from Personal on join, reload or return.
+          -- Never use another guild's inbox or uncommitted edits.
+          seedSaved=function(personal)
+           local previous=db.out
+           db.out={}
+           if not personal or not personal.saved then return end
+           for class,list in pairs(S.bisLists) do
+            for i,spec in ipairs(list) do
+             local saved=spec.slug and personal.saved["personal:"..class..":"..spec.slug]
+             if saved then
+              local body=encode(saved,class)
+              local key=class..":"..i
+              if body and previous[key] and previous[key].body==body then
+               db.out[key]=previous[key]
+              elseif body then
+               db.seq=math.max(db.seq+1,GetServerTime())
+               db.out[key]={seq=db.seq,body=body,plan=decode(body)}
+              end
+             end
+            end
+           end
+          end
+          local function accept(n,key,seq,body)
+           local plan=decode(body)
+           if not plan then return end
+           local sets=db.sets
+           sets[n]=sets[n] or {}
+           local old=sets[n][key]
+           if not old or old.seq<seq then
+            sets[n][key]={seq=seq,plan=plan}
+            refresh()
+           end
+           return true
+          end
+          local function queue(n,key)
+           pending[n]=pending[n] or {}
+           pending[n][key]={part=1,at=0}
+          end
+          function G.save(c,i,plan)
+           scan()
+           if not db then return end
+           local key=c..":"..i
+           local body=encode(plan,c)
+           if not body then return false end
+           db.seq=math.max(db.seq+1,GetServerTime and GetServerTime() or time())
+           db.out[key]={seq=db.seq,body=body,plan=decode(body)}
+           if leader then accept(me,key,db.seq,body) end
+           for n in pairs(peers) do queue(n,key) end
+           return true
+          end
+          local registered,lastAsk=false,0
+          local function send(msg,n)
+           if not registered or not db or not members[me] then return end
+           if n and (not members[n] or not members[n].online) then return end
+           pcall(api.SendAddonMessage,prefix,msg,n and "WHISPER" or "GUILD",n and members[n].target or nil)
+          end
+          local function receive(msg,ch,from)
+           local n=name(from)
+           if not db or not n or n==me or not members[n] or #msg>240 then return end
+           local token=msg:match("^READY|(%d+%-%d+)$")
+           if ch=="GUILD" and token and members[n].officer then
+            if peers[n]~=token then
+             peers[n]=token
+             for key in pairs(db.out) do queue(n,key) end
+            end
+            return
+           end
+           if ch~="WHISPER" then return end
+           local key,seq=msg:match("^A|([%u%d:]+)|(%d+)$")
+           if key then
+            if pending[n] and db.out[key] and db.out[key].seq==tonumber(seq) then pending[n][key]=nil end
+            return
+           end
+           if not leader then return end
+           local k,s,p,count,chunk=msg:match("^D|([%u%d:]+)|(%d+)|(%d)|(%d)|([%d:,]*)$")
+           if not k or not spec(k) or #s>11 or #chunk>160 then return end
+           s,p,count=tonumber(s),tonumber(p),tonumber(count)
+           if p<1 or p>count or count>3 then return end
+           parts[n]=parts[n] or {}
+           local a=parts[n][k]
+           if not a or a.seq~=s or a.count~=count then a={seq=s,count=count} parts[n][k]=a end
+           a[p]=chunk
+           for i=1,count do if not a[i] then return end end
+           parts[n][k]=nil
+           if accept(n,k,s,table.concat(a,"",1,count)) then send("A|"..k.."|"..s,n) end
+          end
+          local function tick()
+           local now=GetTime()
+           if not db or not members[me] then return end
+           if leader and now>=hello then hello=now+20 send("READY|"..session) end
+           for n,q in pairs(pending) do
+            for k,j in pairs(q) do
+             if now>=j.at then
+              scan()
+              if not peers[n] or not db or not members[me] then return end
+              local v=db.out[k]
+              local cnt=math.max(1,math.ceil(#v.body/160))
+              send("D|"..k.."|"..v.seq.."|"..j.part.."|"..cnt.."|"..v.body:sub((j.part-1)*160+1,j.part*160),n)
+              j.part=j.part+1
+              if j.part>cnt then j.part=1 j.at=now+15 end
+              return
+             end
+            end
+           end
+          end
+          local function event(_,ev,p,msg,ch,from)
+           if ev=="CHAT_MSG_ADDON" then
+            if p==prefix and S.enabled("BiS") and GetGuildInfo("player")==guild then receive(msg,ch,from) end
+            return
+           end
+           if not registered and api.RegisterAddonMessagePrefix then
+            local ok,val=pcall(api.RegisterAddonMessagePrefix,prefix)
+            registered=ok and val~=false
+           end
+           scan()
+           if ev~="GUILD_ROSTER_UPDATE" then
+            hello=0
+            local ask=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+            if ask then pcall(ask) end
+           end
+          end
+          for _,ev in ipairs({"PLAYER_ENTERING_WORLD","PLAYER_GUILD_UPDATE","GUILD_ROSTER_UPDATE","CHAT_MSG_ADDON"}) do frame:RegisterEvent(ev) end
+          frame:SetScript("OnEvent",event)
+          local elapsed=0
+          frame:SetScript("OnUpdate",function(_,dt)
+           elapsed=elapsed+dt
+           if elapsed<.35 then return end
+           elapsed=0
+           if GetTime()-lastAsk>15 then lastAsk=GetTime() scan() end
+           if S.enabled("BiS") and GetGuildInfo("player")==guild then tick() end
+          end)
+          local colors={WARRIOR="c79c6e",PALADIN="f58cba",HUNTER="abd473",ROGUE="fff569",PRIEST="ffffff",SHAMAN="0070de",MAGE="69ccf0",WARLOCK="9482c9",DRUID="ff7d0a"}
+          local classOrder={WARRIOR=1,PALADIN=2,HUNTER=3,ROGUE=4,PRIEST=5,SHAMAN=6,MAGE=7,WARLOCK=8,DRUID=9}
+          local function memberClass(n)
+           local m=members[n]
+           local token=m.token
+           if not token and m.class then
+            for _,labels in ipairs({LOCALIZED_CLASS_NAMES_MALE or {},LOCALIZED_CLASS_NAMES_FEMALE or {}}) do
+             for k,v in pairs(labels) do if v==m.class then token=k break end end
+             if token then break end
+            end
+           end
+           return token
+          end
+          local function memberText(n)
+           local token=memberClass(n)
+           local c=RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+           local hex=colors[token] or "ffffff"
+           if c and c.r and c.g and c.b then
+            hex=string.format("%02x%02x%02x",math.floor(c.r*255+.5),math.floor(c.g*255+.5),math.floor(c.b*255+.5))
+           end
+           return "|cff"..hex..n.."|r"
+          end
+          function G.view(u)
+           if not leader or not db then u.line(154,S.locale=="enUS" and "Guild · Access unavailable" or "Guild · Sin acceso") return end
+           local names={}
+           for n in pairs(db.sets) do if members[n] then names[#names+1]=n end end
+           local priority={}
+           for _,n in ipairs(names) do priority[n]=classOrder[memberClass(n)] or 100 end
+           table.sort(names,function(a,b)
+            if priority[a]==priority[b] then return a<b end
+            return priority[a]<priority[b]
+           end)
+           if selected and (not members[selected] or not db.sets[selected]) then selected=nil end
+           if not selected then
+            local pages=math.max(1,math.ceil(#names/12))
+            page=math.min(page,pages)
+            u.line(124,"Guild · "..#names.." · "..page.." / "..pages)
+            if #names==0 then u.line(163,S.locale=="enUS" and "No shared sets yet" or "Todavía no hay conjuntos compartidos") end
+            for i=(page-1)*12+1,math.min(page*12,#names) do
+             local n=names[i]
+             u.btn(227,160+(i-1)%12*32,835,memberText(n),function() selected=n choice=nil u.select(4) end)
+            end
+            if page>1 then u.btn(227,558,150,"‹",function() page=page-1 u.select(4) end) end
+            if page<pages then u.btn(915,558,150,"›",function() page=page+1 u.select(4) end) end
+            return
+           end
+           local sets=db.sets[selected]
+           local keys={}
+           for k in pairs(sets) do if spec(k) then keys[#keys+1]=k end end
+           table.sort(keys)
+           if #keys==0 then selected=nil return G.view(u) end
+           if not choice or not sets[choice] or not spec(choice) then choice=keys[1] end
+           local c,i=spec(choice)
+           local available={}
+           for _,k in ipairs(keys) do
+            local class,index=spec(k)
+            available[class]=available[class] or {}
+            available[class][index]=k
+           end
+           local function pick(class,index)
+            local options=available[class]
+            if not options then return end
+            if index then choice=options[index]
+            else
+             for j=1,#S.bisLists[class] do
+              if options[j] then choice=options[j] break end
+             end
+            end
+           end
+           u.label(620,122,447,26,selected,15,"54e4d3","RIGHT")
+           u.btn(227,558,186,S.locale=="enUS" and "Back to Guild" or "Volver a Guild",function() selected=nil choice=nil u.select(4) end)
+           u.label(811,558,258,26,S.locale=="enUS" and "Read only" or "Solo lectura",12,"54e4d3","RIGHT")
+           return {class=c,index=i,plans={},last={},saved={},shared=sets[choice].plan,available=available,pick=pick}
+          end
+          function G.itemMembers(id)
+           if not leader or not db or not guild then return end
+           local current,role,index=GetGuildInfo("player")
+           if current~=guild or me~=G.player() then return end
+           if ((role and role~="") or index~=nil) and not rank(role,index) then return end
+           local names={}
+           for n,sets in pairs(db.sets) do
+            if members[n] then
+             local found=false
+             for k,set in pairs(sets) do
+              if spec(k) then
+               for _,item in pairs(set.plan or {}) do
+                if tonumber(item.id)==id then found=true break end
+               end
+              end
+              if found then break end
+             end
+             if found then names[#names+1]=n end
+            end
+           end
+           table.sort(names)
+           return names
+          end
+          END_SOURCE
+          echo 'fb77d05800a4bfe992d5b98cc34c3a3ebaa4a788eccd84f8e043a9a613bea5fc  RASPUI_BiS/BiS/Guild.lua' | sha256sum -c -
+          cat > test.lua <<'END_SOURCE'
+          RAID_CLASS_COLORS={MAGE={r=0.25,g=0.75,b=1}}
+          function GetRealmName() return "Forever" end
+          local rows={{"Raspu Sitoh","Pícaro","ROGUE"},{"Zeta Dos","Maga","MAGE"},{"Ana Uno"},{"Raspu Dos","Mago"}}
+          for _,token in ipairs({"DRUID","SHAMAN","WARRIOR","PRIEST","HUNTER","PALADIN","WARLOCK"}) do
+           rows[#rows+1]={"Test "..token,token,token}
+          end
+          LOCALIZED_CLASS_NAMES_MALE={MAGE="Mago",ROGUE="Pícaro"}
+          RASPUIShared={enabled=function() return true end,tools={me={},who="Raspu Sitoh"}}
+          function CreateFrame() return {SetScript=function()end,RegisterEvent=function()end} end
+          function GetGuildInfo() return "Test","GM",0 end
+          function GetServerTime() return 1 end
+          function GetNumGuildMembers() return #rows end
+          function GetGuildRosterInfo(i) local r=rows[i] return r[1],"Member",2,nil,r[2],nil,nil,nil,false,nil,r[3] end
+          local f=assert(io.open("RASPUI_BiS/BiS/Guild.lua"))
+          local init=assert(load(f:read("*a").."\nscan() return db,G"))
+          local d,g=init()
+          for _,r in ipairs(rows) do d.sets[r[1]]={} end
+          local t={}
+          g.view({line=function()end,btn=function(x,y,w,n) t[#t+1]=n end})
+          print(table.concat(t,","))
+          local plain=table.concat(t,","):gsub("|cff%x%x%x%x%x%x",""):gsub("|r","")
+          assert(plain=="Test WARRIOR,Test PALADIN,Test HUNTER,Raspu Sitoh,Test PRIEST,Test SHAMAN,Raspu Dos,Zeta Dos,Test WARLOCK,Test DRUID,Ana Uno")
+          assert(t[4]=="|cfffff569Raspu Sitoh|r" and t[7]=="|cff40bfffRaspu Dos|r" and t[11]=="|cffffffffAna Uno|r")
+          END_SOURCE
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+          luac5.1 -p RASPUI_BiS/BiS/Guild.lua
+          lua5.3 test.lua
+          mkdir out
+          for name in $MODULES; do
+            sed -i 's/^## Version:.*/## Version: 2.0.100/' "$name/$name.toc"
+            grep -Fx '## Version: 2.0.100' "$name/$name.toc"
+            zip -qr "out/$name.zip" "$name" -x '*.orig' '*.rej'
+            unzip -tq "out/$name.zip"
+          done
+          cd out
+          sha256sum *.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raspui-bis-20100
+          path: out/
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raspui-bis-20100
+      - name: Publish and verify Updater packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in $MODULES; do
+            tag="addon-${name}-v2.0.100"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.100" --notes "RASPUI 2.0.100. Guild muestra solo nombres completos en color de clase y sigue el orden de Equipment. Pruebas simuladas superadas. Pendiente de validación en WoW Forever."
+            fi
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
