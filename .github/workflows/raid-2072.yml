@@ -1,0 +1,2735 @@
+name: RASPUI and Debuffs 2.0.72
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raid-2072.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch unchanged core assets
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh release download addon-RASPUI-v2.0.63 -p RASPUI.zip -D base
+          unzip -qo base/RASPUI.zip
+      - name: Assemble core
+        run: |
+          set -eu
+          cat > RASPUI/DesignPreview.lua <<'END_RASPUI_SOURCE'
+          local _,S=...
+          local unpack=unpack or table.unpack
+          if not S then return end
+          local mods={
+          {"TigerGang","Tiger Gang",{"Radar","Reputation","Party progress"}},
+          {"Gather","Gather",{"Map","Report"}},
+          {"Rutas","Routes",{"Arrow","Respawns"}},
+          {"GPS","GPS",{"Settings"}},
+          {"Vuelos","Flights",{"Flight timer"}},
+          {"BiS","BiS",{"Equipment"}},
+          {"Mail","Mail",{"Inbox"}},
+          {"Alterac","Battlegrounds",{"Tactical map","Objectives"}},
+          {"Farm","Loot Tracker",{"Session"}},
+          {"Logs","Combat Logs",{"Recording"}},
+          {"Debuffs","Raid Tools",{"Debuffs","Markers","Pull","Roster","Auto Repair"}},
+          {"Trinkets","Trinkets",{"Trinkets"}},
+          {"Stats","Stats",{"Stats"}},
+          {"Pockets","Pick Pocket",{"Pick Pocket"}},
+          {"Journal","Journal",{"Dungeons","Raids"}},
+          {"Fog","Fog",{"Visibility"}},{"Crusader","Crusader",{"Alerts"}},}
+          local sections={{"RAID TOOLS",11,10,8},{"ADVENTURE",15,6,1,2,3,4,5},{"CHARACTER",9,7,12,13,14,16,17}}
+          local tabsByID={TigerGang={"Settings","Party radar"},Gather={"Report"},Rutas={"Routes","Mining","Herbalism"},Alterac={"Match history"},Debuffs={"Debuffs","Personal","Markers","Pull","Roster","Auto Repair"},Farm={"Ledger"}}
+          for _,m in ipairs(mods) do m[3]=tabsByID[m[1]] or m[3] end
+          local white,mint,gold,muted="f6f7fa","54e4d3","ffd181","a7b3bd"
+          local function rgb(s) return tonumber(s:sub(1,2),16)/255,tonumber(s:sub(3,4),16)/255,tonumber(s:sub(5,6),16)/255 end
+          local events=CreateFrame("Frame")
+          local reload
+          local panels={}
+          function S.registerPanel(id,title,tabs,render)
+           if type(id)~="string" or type(title)~="string" or type(tabs)~="table" or #tabs==0 or type(render)~="function" then return end
+           local index
+           for i,m in ipairs(mods) do if m[1]==id then index=i break end end
+           if not index then
+            index=#mods+1
+            table.insert(sections[2],index)
+           end
+           mods[index]={id,title,tabs}
+           panels[id]={index=index,render=render}
+          end
+          S.compactRaid=true
+          local function isListed(i)
+           local id=mods[i][1]
+           if panels[id] and id~="Roster" then return true end
+           if id=="Debuffs" then
+            for _,key in ipairs({"Pull","Repair","Roster"}) do if S.moduleAvailable(key) then return true end end
+           end
+           return S.moduleAvailable(id)
+          end
+          -- Optional modules retain their data. Only the dashboard view is shared.
+          local function txt(es,en) return S.locale=="enUS" and en or es end
+          local function rosterPanel(ui)
+           local d=RASPUIRosterDB
+           if not d or not d.slots or not d.groupNames or not S.moduleAvailable("Roster") or S.legacy.Roster then
+            ui.line(145,txt("Activa RASPUI_Roster y recarga.","Enable RASPUI_Roster and reload.")) return
+           end
+           local layer=ui.mount("roster")
+           local st=layer.roster or {first=1,page=1,q=""}
+           layer.roster=st
+           for _,b in ipairs(layer.buttons or {}) do b:Hide() b:SetAlpha(1) end
+           local function draw(note) ui.status(note or "") ui.refresh() end
+           local function field(k,x,y,w,s)
+            local e=ui.field(k,x-221,y-119,w,s or "")
+            if st.seed then e:SetText(s or "") end
+            return e
+           end
+           local function key(s) return (strlower or string.lower)((s or ""):match("^%s*(.-)%s*$")) end
+           local function assigned(name)
+            for i,p in pairs(d.slots) do if key(p.name)==key(name) then return i end end
+           end
+           local function setSlot(index,source)
+            local p=type(source)=="table" and source or d.slots[source]
+            if not p then return end
+            local old=assigned(p.name)
+            if old then
+             d.slots[old],d.slots[index]=d.slots[index],d.slots[old]
+            elseif not d.slots[index] then d.slots[index]=p
+            else
+             for j=41,50 do if not d.slots[j] then d.slots[j]=d.slots[index] d.slots[index]=p draw() return end end
+             draw(txt("Reservas completas","Reserves full")) return
+            end
+            draw()
+           end
+           local function clean(s) return s:gsub("[|%c]",""):match("^%s*(.-)%s*$") end
+           local function edit(i)
+            local p=d.slots[i] or {}
+            st.edit=i st.class=p.class or "WARRIOR" st.role=p.role or "DAMAGER" st.seed=true ui.select(5)
+           end
+           if st.edit then
+            local i=st.edit local p=d.slots[i] or {}
+            ui.line(137,txt("Plaza ","Slot ")..i)
+            ui.line(188,txt("Nombre completo","Full name"))
+            local name=field("name",403,188,292,p.name)
+            ui.line(229,"ilvl")
+            local ilvl=field("ilvl",403,229,68,p.ilvl and tostring(p.ilvl))
+            ui.line(270,txt("Especialización","Spec"))
+            local spec=field("spec",403,270,205,p.spec)
+            st.seed=false
+            local function cycle(k,a,x)
+             ui.btn(x,318,178,st[k],function()
+              local n=0 for j,v in ipairs(a) do if v==st[k] then n=j end end
+              st[k]=a[n%#a+1] draw()
+             end)
+            end
+            cycle("class",{"WARRIOR","DRUID","PRIEST","ROGUE","PALADIN","SHAMAN","MAGE","WARLOCK","HUNTER"},240)
+            cycle("role",{"TANK","HEALER","DAMAGER"},445)
+            local function close() st.edit=nil st.seed=true ui.select(5) end
+            ui.btn(240,390,98,txt("Guardar","Save"),function()
+             local n=clean(name:GetText()) local raw=clean(ilvl:GetText()) local v=tonumber(raw)
+             if n=="" or (assigned(n) and assigned(n)~=i) or (raw~="" and (not v or v<0)) then draw(txt("Revisa el nombre y el nivel de objeto.","Check name and item level.")) return end
+             p.name=n p.spec=clean(spec:GetText()) p.ilvl=v p.role=st.role p.class=st.class d.slots[i]=p close()
+            end)
+            ui.btn(350,390,98,txt("Cancelar","Cancel"),close)
+            if p.name then ui.btn(466,390,112,txt("Quitar","Remove"),function() d.slots[i]=nil close() end) end
+            return
+           end
+           if st.rename then
+            local i=st.rename local e=field("group",240,190,228,d.groupNames[i]) st.seed=false
+            ui.line(145,txt("Nombre del grupo ","Group name ")..i)
+            local function close() st.rename=nil st.seed=true ui.select(5) end
+            ui.btn(240,245,88,txt("Guardar","Save"),function() local n=clean(e:GetText()) d.groupNames[i]=n~="" and n or nil close() end)
+            ui.btn(350,245,90,txt("Cancelar","Cancel"),close)
+            return
+           end
+           local count={TANK=0,HEALER=0,DAMAGER=0}
+           local total=0
+           for i=1,d.capacity do local p=d.slots[i] if p then total=total+1 count[p.role or "UNKNOWN"]=(count[p.role or "UNKNOWN"] or 0)+1 end end
+           ui.label(235,128,372,26,total.." / "..d.capacity.."    ·    "..count.TANK.." Tank    "..count.HEALER.." Heal    "..count.DAMAGER.." DPS",15,mint)
+           ui.btn(610,128,108,d.capacity==20 and "20 → 40" or "40 → 20",function()
+            if d.capacity==40 then
+             for i=21,40 do if d.slots[i] then draw(txt("Vacía los grupos 5 a 8.","Clear groups 5 to 8 first.")) return end end
+            end
+            d.capacity=60-d.capacity st.first=1 draw()
+           end)
+           if d.capacity==40 then ui.btn(725,128,128,st.first==1 and "5 – 8" or "1 – 4",function() st.first=st.first==1 and 5 or 1 draw() end) else st.first=1 end
+           if StaticPopupDialogs and StaticPopupDialogs.RASPUI_NEW_ROSTER then
+            ui.btn(902,128,150,txt("Nueva plantilla","New roster"),function()
+             local pop=StaticPopup_Show("RASPUI_NEW_ROSTER")
+             if pop and not pop.raspRefresh then pop.raspRefresh=true pop:HookScript("OnHide",function() C_Timer.After(0,function() if S.activePanel=="Roster" then draw() end end) end) end
+            end)
+           end
+           local search=field("guild",235,177,150,st.q) st.seed=false
+           local function find() st.q=clean(search:GetText()) search:ClearFocus() st.page=1 draw() end
+           search:SetScript("OnEnterPressed",find)
+           ui.btn(395,177,90,txt("Buscar","Search"),find)
+           ui.btn(235,211,140,txt("Hermandad","Guild"),function()
+            if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster() elseif GuildRoster then GuildRoster() end
+            draw()
+           end)
+           ui.btn(376,211,105,st.free and txt("Ver todos","Show all") or txt("Libres","Free"),function() st.free=not st.free st.page=1 draw() end)
+           local people={}
+           if GetNumGuildMembers and GetGuildRosterInfo then
+            for i=1,GetNumGuildMembers() or 0 do
+             local name,_,_,lv,_,_,_,_,_,_,class=GetGuildRosterInfo(i)
+             if S.tools.safe(name) and S.tools.safe(lv) and name and lv==60 and key(name):find(key(st.q),1,true) and (not st.free or not assigned(name)) then
+              people[#people+1]={name=name,class=class or "WARRIOR",role="UNKNOWN"}
+             end
+            end
+           end
+           table.sort(people,function(a,b) return key(a.name)<key(b.name) end)
+           local pages=math.max(1,math.ceil(#people/10)) st.page=math.min(st.page,pages)
+           local rows=layer.buttons or {} layer.buttons=rows
+           local used=0
+           local function cell(x,y,w,i,p)
+            used=used+1
+            local b=rows[used]
+            if not b then
+             b=CreateFrame("Button",nil,layer) rows[used]=b
+             b:RegisterForClicks("LeftButtonUp","RightButtonUp") b:RegisterForDrag("LeftButton")
+             b.bg=b:CreateTexture(nil,"BACKGROUND") b.bg:SetAllPoints()
+             b.text=b:CreateFontString(nil,"OVERLAY","GameFontHighlight") b.text:SetPoint("LEFT",5,0) b.text:SetWordWrap(false)
+             b.text:SetJustifyH("LEFT") b.text:SetFont(S.font,14,"")
+            end
+            b:Show() b:ClearAllPoints() b:SetPoint("TOPLEFT",layer,"TOPLEFT",x,-y) b:SetSize(w,27)
+            b.slot=i b.text:SetWidth(w-10)
+            b.bg:SetColorTexture(.14,.16,.17,1)
+            local color=p and RAID_CLASS_COLORS and RAID_CLASS_COLORS[p.class]
+            if color then b.text:SetTextColor(color.r,color.g,color.b) else b.text:SetTextColor(.8,.82,.83) end
+            b.text:SetText(p and ((i and (({TANK="T",HEALER="+",DAMAGER="D"})[p.role] or "?").."  " or "")..p.name) or "—")
+            b:SetScript("OnEnter",function()
+             if p and GameTooltip then GameTooltip:SetOwner(b,"ANCHOR_RIGHT") GameTooltip:SetText(p.name) GameTooltip:AddLine((p.spec or "").."  ·  ilvl "..(p.ilvl or "—")) GameTooltip:Show() end
+            end)
+            b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+            b:SetScript("OnMouseDown",function() b.wasDrag=false end)
+            b:SetScript("OnClick",function()
+             if b.wasDrag then return end
+             if i then edit(i) elseif p then
+              local prev=assigned(p.name)
+              if prev then edit(prev) return end
+              for j=1,50 do if (j<=d.capacity or j>40) and not d.slots[j] then setSlot(j,p) return end end
+             end
+            end)
+            b:SetScript("OnDragStart",function() if p then b.wasDrag=true b:SetAlpha(.4) end end)
+            b:SetScript("OnDragStop",function()
+             b:SetAlpha(1)
+             if not p then return end
+             for _,dest in ipairs(rows) do if dest.slot and dest:IsVisible() and dest:IsMouseOver() then setSlot(dest.slot,i or p) return end end
+            end)
+           end
+           for i=1,10 do local p=people[(st.page-1)*10+i] if p then cell(235,247+(i-1)*31,242,nil,p) end end
+           ui.btn(235,565,30,"‹",function() st.page=math.max(1,st.page-1) draw() end)
+           ui.label(274,565,100,26,st.page.." / "..pages,14,mint)
+           ui.btn(382,565,30,"›",function() st.page=math.min(pages,st.page+1) draw() end)
+           for col=0,3 do
+            local g=st.first+col local x=490+col*144
+            ui.btn(x,176,139,d.groupNames[g] or txt("Grupo ","Group ")..g,function() st.rename=g st.seed=true ui.select(5) end)
+            for j=1,5 do local i=(g-1)*5+j cell(x,210+(j-1)*31,139,i,d.slots[i]) end
+           end
+           ui.label(491,373,390,26,txt("Reservas","Reserves"),15,gold)
+           for j=0,9 do cell(490+(j%2)*288,403+math.floor(j/2)*31,282,41+j,d.slots[41+j]) end
+           ui.label(490,569,580,26,txt("Arrastra para mover. Pulsa una plaza para editar.","Drag to move. Click a slot to edit."),14,mint)
+           for j=used+1,#rows do rows[j]:Hide() end
+          end
+
+          local function init()
+           local f=CreateFrame("Frame","RASPUIDesignPreview",UIParent)
+           f:SetSize(1100,684) f:SetPoint("CENTER") f:SetFrameStrata("DIALOG") f:EnableMouse(true)
+          local function applyPanelScale()
+            local parent=UIParent:GetEffectiveScale()
+            local width,height=UIParent:GetWidth(),UIParent:GetHeight()
+            if not parent or parent<=0 or width<=0 or height<=0 then return end
+            local E=type(_G.ElvUI)=="table" and _G.ElvUI[1]
+            local root=type(E)=="table" and E.UIParent
+            local ref=parent
+            if root and type(root.GetEffectiveScale)=="function" then
+             local ok,v=pcall(root.GetEffectiveScale,root)
+             if ok and type(v)=="number" and v>0 and v<math.huge then ref=v end
+            end
+            local target=.85*math.min(ref/parent,width/1280,height/960)
+            if math.abs(f:GetScale()-target)>.00001 then f:SetScale(target) end
+           end
+           f:SetScript("OnShow",applyPanelScale)
+           local elapsed=0
+           f:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed>=.5 then elapsed=0 applyPanelScale() end
+           end)
+           applyPanelScale()
+           table.insert(UISpecialFrames,"RASPUIDesignPreview")
+           f:SetMovable(true)
+           f:SetClampedToScreen(true)
+           f:RegisterForDrag("LeftButton")
+           local moving=false
+           local function stop()
+            if moving then f:StopMovingOrSizing() moving=false end
+           end
+           f:SetScript("OnDragStart",function()
+            if not moving then f:StartMoving() moving=true end
+           end)
+           f:SetScript("OnDragStop",stop)
+           f:SetScript("OnHide",stop)
+           local search=CreateFrame("EditBox",nil,f)
+           local font=S.font
+           search:SetSize(170,24) search:SetPoint("TOPLEFT",14,-89) search:SetFont(font,14,"")
+           search:SetTextInsets(7,7,0,0) search:SetAutoFocus(false) search:SetMaxLetters(42)
+           local meter=f:CreateFontString(nil,"OVERLAY")
+           meter:Hide()
+           local function fit(text,limit,minWidth,pad,face,size,flags)
+            local ok=meter:SetFont(face or font,size or 14,flags or "")
+            if ok==false then meter:SetFont(font,14,"") end
+            meter:SetText(tostring(text or ""))
+            return math.min(limit,math.max(minWidth,math.ceil(meter:GetStringWidth())+pad))
+           end
+           local function autoWidth(e)
+            local face,size,flags=e:GetFont()
+            e:SetWidth(fit(e:GetText(),e.raspLimit,38,19,face,size,flags))
+           end
+           local function sizeField(e,w)
+            if not e.raspLimit then e:HookScript("OnTextChanged",autoWidth) end
+            e.raspLimit=w
+            autoWidth(e)
+           end
+           local pools,used={},{}
+           local function take(k,x,y,w,h)
+            local p=pools[k] or {} pools[k]=p
+            local n=(used[k] or 0)+1 used[k]=n
+            local o=p[n]
+            if not o then
+             if k=="text" then o=f:CreateFontString(nil,"OVERLAY")
+             elseif k=="click" then
+              o=CreateFrame("Button",nil,f)
+              o:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+              o:GetHighlightTexture():SetVertexColor(.33,.89,.83,.09)
+             else o=f:CreateTexture(nil,"BACKGROUND",nil,k) end
+             p[n]=o
+            end
+            o:ClearAllPoints() o:SetPoint("TOPLEFT",x,-y) o:SetSize(w,h) o:Show()
+            return o
+           end
+           local function rect(x,y,w,h,c,z,finish)
+            local t=take(z or 0,x,y,w,h)
+            local r,g,b=rgb(c) t:SetColorTexture(r,g,b,1)
+            if t.SetGradient and CreateColor then
+             t:SetColorTexture(1,1,1,1)
+             t:SetGradient("HORIZONTAL",CreateColor(rgb(c)),CreateColor(rgb(finish or c)))
+            end
+           end
+           local function box(x,y,w,h,fill,border)
+            rect(x,y,w,h,border or "3b4143",1) rect(x+1,y+1,w-2,h-2,fill or "25292c",2)
+           end
+           local function art(x,y,w,h,u,v,a,b)
+            local t=take(6,x,y,w,h) t:SetVertexColor(1,1,1,1)
+            t:SetTexture("Interface\\AddOns\\RASPUI\\DesignAtlas.tga")
+            t:SetTexCoord((u+.5)/1024,(u+a-.5)/1024,(v+.5)/256,(v+b-.5)/256)
+           end
+           local function label(x,y,w,h,s,n,c,align,face)
+            local t=take("text",x,y,w,h)
+            t:SetFont(face or font,n or 14,"") t:SetTextColor(rgb(c or white))
+            t:SetJustifyH(align or "LEFT") t:SetJustifyV("MIDDLE") t:SetWordWrap(false) t:SetText(s)
+           end
+           local function hit(x,y,w,h,name,fn)
+            local b=take("click",x,y,w,h) b:SetScript("OnEnter",nil) b:SetScript("OnLeave",nil) b.key=name b:Enable() b:SetScript("OnClick",fn) return b
+           end
+           local function switch(x,y,w,on,fn)
+            local left=x+w-42
+            local function dot(a,sz,layer,r,g,b)
+             local t=take(layer,a,y+(26-sz)/2,sz,sz)
+             t:SetTexCoord(0,1,0,1) t:SetTexture("Interface\\AddOns\\RASPUI\\Circle")
+             t:SetVertexColor(r,g,b,1)
+            end
+            local r,g,b=.29,.32,.36
+            if on then r,g,b=.14,.76,.68 end
+            dot(left,22,6,r,g,b)
+            dot(left+20,22,6,r,g,b)
+            local mid=take(6,left+11,y+2,20,22) mid:SetTexCoord(0,1,0,1)
+            mid:SetColorTexture(r,g,b,1) mid:SetVertexColor(1,1,1,1)
+            dot(left+(on and 22 or 2),18,7,1,1,1)
+            return hit(left-2,y,46,26,"toggle-"..x.."-"..y,fn)
+           end
+           local function btn(x,y,w,s,fn)
+            local plain=s:gsub("|c%x%x%x%x%x%x%x%x",""):gsub("|r","")
+            if plain=="On" or plain=="Off" or plain=="Enabled" or plain=="Disabled" or plain==S.L("Activado") or plain==S.L("Desactivado") then
+             return switch(x,y,w,plain=="On" or plain=="Enabled" or plain==S.L("Activado"),fn)
+            end
+            if plain:find("%S") then w=fit(s,w,26,16) end
+            box(x,y,w,26,"25282b","404850") label(x,y,w,26,s,14,white,"CENTER") return hit(x,y,w,26,s,fn)
+           end
+           local current,part=4,1
+           if not isListed(current) then
+            current=nil
+            for i=1,#mods do if isListed(i) then current=i break end end
+           end
+           local draw,fold=nil,{}
+           local profiles=not current
+           local resetPage
+           local function active(x,y,w,h)
+            rect(x,y,w,h,"224e4a",3,"1b2526") rect(x,y,3,h,mint,4)
+           end
+           local function tabs(y,items,sel,cb,sub)
+            if sub then rect(221,y,856,26,"1a1d21") end
+            rect(221,y+25,856,1,"424549",1)
+            local x=sub and 237 or 221
+            for i,s in ipairs(items) do
+             local idx=i
+             local w=fit(s,230,26,10)
+             label(x,y,w,25,s,14,i==sel and white or "b9c3c6")
+             if i==sel then rect(x,y+24,w,2,mint,3) end
+             hit(x,y,w,26,s,function() cb(idx) draw() end)
+             x=x+w+8
+            end
+           end
+           local function sidebar()
+            rect(1,78,198,605,"15171a")
+            local sw=fit(search:GetText()=="" and "Search settings" or search:GetText(),174,48,20)
+            search:SetWidth(sw-2)
+            box(13,88,sw,26,"101317","393c3f")
+            local q=search:GetText():lower()
+            if q=="" and not search:HasFocus() then label(22,88,153,26,"Search settings",14,muted) end
+            local y=120
+            for _,g in ipairs(sections) do
+             local key=g[1]
+             local visible={}
+             for j=2,#g do
+              local i=g[j]
+              if isListed(i) and (mods[i][2].." "..table.concat(mods[i][3]," ")):lower():find(q,1,true) then visible[#visible+1]=i end
+             end
+             if #visible>0 then
+              label(16,y,154,28,key,11,gold) label(166,y,16,28,fold[key] and "+" or "−",14,gold)
+              hit(13,y,174,28,key,function() fold[key]=not fold[key] draw() end)
+              y=y+28
+              if not fold[key] then
+               for _,id in ipairs(visible) do
+                local i=id
+                if not profiles and current==i then active(13,y,174,27) end
+                if i>=17 then label(22,y,18,27,mods[i][2]:sub(1,1),14,gold,"CENTER")
+                else art(22,y+4.5,18,18,(i-1)*32+1,183,28,28) end
+                label(47,y,137,27,mods[i][2],14,current==i and mint or white)
+                hit(13,y,174,27,mods[i][2],function() resetPage() profiles=false current=i part=1 search:ClearFocus() draw() end)
+                y=y+27
+               end
+              end
+             end
+            end
+            if y==120 then label(18,144,160,28,"No matches",14,muted) end
+           end
+           local keyPage,notice=nil,""
+           local host=CreateFrame("Frame",nil,f)
+           host:SetPoint("TOPLEFT",221,-119) host:SetSize(856,520)
+           host:SetClipsChildren(true)
+           local attached,cache,controls=nil,nil,{}
+           local function release()
+            local a=attached
+            if not a then return end
+            attached=nil
+            local p=a.frame
+            p:Hide()
+            p:SetParent(a.parent) p:SetScale(a.scale)
+            p:SetFrameStrata(a.strata) p:SetFrameLevel(a.level)
+            p:SetClampedToScreen(a.clamp)
+            p:ClearAllPoints()
+            for _,point in ipairs(a.points) do p:SetPoint(unpack(point,1,5)) end
+            for _,item in ipairs(a.scripts) do item[1]:SetScript(item[2],item[3]) end
+            for _,b in ipairs(a.hidden) do b:Show() end
+            if a.special then table.insert(UISpecialFrames,a.special) end
+           end
+           local function reset()
+            stop() release()
+            for _,b in pairs(controls) do b:Hide() end
+            cache=nil
+           end
+           local function dock(p)
+            if not p or p:IsProtected() then return false end
+            release()
+            local a={frame=p,parent=p:GetParent(),scale=p:GetScale(),level=p:GetFrameLevel(),strata=p:GetFrameStrata(),clamp=p:IsClampedToScreen(),points={},scripts={},hidden={}}
+            for i=1,p:GetNumPoints() do a.points[i]={p:GetPoint(i)} end
+            attached=a
+            for i,k in ipairs(UISpecialFrames) do if k==p:GetName() then a.special=table.remove(UISpecialFrames,i) break end end
+            local function bind(o,key,fn)
+             table.insert(a.scripts,{o,key,o:GetScript(key)})
+             o:SetScript(key,fn)
+            end
+            local function drag(o)
+             bind(o,"OnDragStart",f:GetScript("OnDragStart"))
+             bind(o,"OnDragStop",stop)
+            end
+            drag(p)
+            for _,child in ipairs({p:GetChildren()}) do
+             if child:GetObjectType()=="Frame" and child:GetScript("OnDragStart") then drag(child) end
+             local c=child.caption
+             if type(c)=="table" and c.GetText and (c:GetText()=="×" or c:GetText()==S.L("Inicio")) and child:IsShown() then
+              table.insert(a.hidden,child) child:Hide()
+             end
+            end
+            p:SetParent(host) p:SetFrameStrata("DIALOG") p:SetFrameLevel(host:GetFrameLevel()+2)
+            p:SetClampedToScreen(false)
+            if not p:IsShown() then p:Show() end
+            p:SetScale(math.min(1,854/math.max(1,p:GetWidth()),518/math.max(1,p:GetHeight())))
+            p:ClearAllPoints() p:SetPoint("TOP",host,"TOP",0,-1)
+            return true
+           end
+           local function field(key,x,y,w,value)
+            local e=controls[key]
+            if not e then e=S.field(host,x,y,w,"",function() end) controls[key]=e end
+            e:ClearAllPoints() e:SetPoint("TOPLEFT",host,"TOPLEFT",x,-y)
+            if cache~=keyPage then e:SetText(value or "") end
+            sizeField(e,w)
+            e:Show()
+            return e
+           end
+           local function line(y,s) label(240,y,817,27,tostring(s or ""),15,white) end
+           local function locked() return InCombatLockdown() end
+           local index,instance=1,nil
+           local function journal()
+            if not EJ_GetInstanceByIndex then line(145,"The client does not provide encounter data.") return end
+            if instance and EJ_GetEncounterInfoByIndex then
+             btn(240,133,98,"Back",function() instance=nil draw() end)
+             label(355,133,680,26,instance.name,16,mint)
+             for i=1,15 do
+              local ok,name,desc=pcall(EJ_GetEncounterInfoByIndex,i,instance.id)
+              if not ok or not name then if i==1 then line(180,"No encounter data available") end break end
+              line(170+i*28,name.."    "..(desc or ""))
+             end
+             return
+            end
+            local count=0
+            for i=index,index+13 do
+             local ok,id,name=pcall(EJ_GetInstanceByIndex,i,part==2)
+             if not ok or not id or not name then break end
+             count=count+1
+             btn(240,105+count*32,780,name,function() instance={name=name,id=id} draw() end)
+            end
+            if count==0 then line(148,"No entries available for this category") end
+            if index>1 then btn(240,598,120,"Previous",function() index=index-14 draw() end) end
+            if count==14 then btn(380,598,120,"Next",function() index=index+14 draw() end) end
+           end
+           local frames={BiS="RASPUIBiS",Mail="RaspuMailPanel",Logs="RaspuRaidLogPanel",Farm="RaspuFarmLedger",Stats="RaspuStatsWindow",Gather="RaspuGatherInforme",Debuffs="RaspuRaidDebuffsOptions",Roster="RaspuRosterFrame",TigerGang="RASPUITigerGangPanel",Fog="RASPUIFogOptions",Profiles="RUIProfiles",Pull="RUIPull",Repair="RUIRepair",Pockets="RUIPockets",Trinkets="RUITrinkets"}
+            local history
+           local function drawExpenses()
+            local data=S.tools.me.repairs or {}
+            local now=date("*t") now.hour=0 now.min=0 now.sec=0
+            local today=time(now)
+            local days={today,today-((now.wday+5)%7)*86400,today-(now.day-1)*86400,0}
+            local totals={{0,0},{0,0},{0,0},{0,0}}
+            local query=history.q:lower()
+            local entries={}
+            for _,v in ipairs(data) do
+             local idx=v.guild and 2 or 1
+             for i,t in ipairs(days) do if v.at>=t then totals[i][idx]=totals[i][idx]+v.cost end end
+             local value=date("%d/%m/%Y · %H:%M",v.at).."     "..(v.guild and txt("Hermandad","Guild") or "Personal").."     "..S.money(v.cost)
+             if value:lower():find(query,1,true) then entries[#entries+1]=value end
+            end
+            btn(238,132,110,txt("Volver","Back"),function() history=nil resetPage() draw() end)
+            local e=field("repairs",135,13,170,history.q)
+            btn(540,132,88,txt("Buscar","Search"),function() history.q=e:GetText() e:ClearFocus() history.offset=0 draw() end)
+            for i,t in ipairs({txt("Hoy","Today"),txt("Semana","Week"),txt("Mes","Month"),"Total"}) do
+             line(142+i*30,t.."     ·     Personal  "..S.money(totals[i][1]).."     ·     "..txt("Hermandad","Guild").."  "..S.money(totals[i][2]))
+            end
+            for i=1,8 do if entries[history.offset+i] then line(270+i*31,entries[history.offset+i]) end end
+            if history.offset>0 then btn(240,564,36,"‹",function() history.offset=history.offset-8 draw() end) end
+            if history.offset+8<#entries then btn(305,564,36,"›",function() history.offset=history.offset+8 draw() end) end
+           end
+           local function settings(id,schema)
+            if id=="Repair" and history then return drawExpenses() end
+            if attached then
+             if attached.frame:IsShown() then btn(860,82,180,"Back to settings",function() reset() draw() end) return end
+             release()
+            end
+            for i,item in ipairs(schema.fields) do
+             local spec=item
+             local y=133+(i-1)*47
+             box(228,y,840,43,"25282b","343a3e")
+             label(246,y+8,354,27,spec[1],15)
+             local value=type(spec[2])=="function" and spec[2]() or spec[2]
+             if spec[4] then
+              local e=field(id..i,393,y-110,spec[4]=="text" and 223 or 84,tostring(value))
+              btn(spec[4]=="text" and 850 or 710,y+8,99,txt("Aplicar","Apply"),function()
+               if locked() then return end
+               local v=e:GetText()
+               if spec[4]=="text" then v=v:gsub("|","")
+               else
+                v=tonumber(v)
+                if not v or v<spec[4] or v>spec[5] then notice=spec[4].." – "..spec[5] draw() return end
+               end
+               spec[3](v) notice="" e:ClearFocus() draw()
+              end)
+             else
+              btn(614,y+8,345,tostring(value),function()
+               if locked() then return end
+               if id=="Repair" and (spec[1]=="Gastos" or spec[1]=="Expenses" or spec[1]==S.L("Gastos")) and S.tools.me.repairs then
+                resetPage() history={q="",offset=0}
+               else spec[3]() end
+               notice="" draw()
+              end)
+             end
+            end
+            if schema.refresh then line(145+#schema.fields*47,schema.refresh()) end
+           end
+           local mounted={}
+           local function mount(key)
+            local layer=mounted[key]
+            if not layer then
+             layer=CreateFrame("Frame",nil,f)
+             layer:SetAllPoints(f)
+             layer:EnableMouse(false)
+             mounted[key]=layer
+            end
+            layer:Show()
+            return layer
+           end
+           local function content(id)
+            if S.optionsPages and S.optionsPages[id] and not panels[id] then return settings(id,S.optionsPages[id]) end
+            if panels[id] then
+             local api={mount=mount,fit=fit,btn=btn,box=box,label=label,line=line,refresh=draw,
+              status=function(v) notice=v end,
+              select=function(i,v) resetPage() part=i notice=v or "" draw() end,
+              field=function(k,...) return field(id.."."..k,...) end}
+             return panels[id].render(api,part)
+            end
+            if id=="GPS" then line(145,"Update GPS in RASPUI Updater.") return end
+            if id=="Journal" then return journal() end
+            if id=="Vuelos" then line(145,UnitOnTaxi and UnitOnTaxi("player") and "In flight" or "The timer starts automatically on takeoff.") return end
+            if id=="Alterac" then
+             local games=RASPUIAlteracHistory and RASPUIAlteracHistory.games or {}
+             if #games==0 then line(145,"No matches recorded") end
+             for i=1,math.min(14,#games) do
+              local v=games[i]
+              line(115+i*34,i.."     "..(({[1]="Victory",[0]="Defeat",[2]="Draw"})[v.result] or "—").."     Honor  "..(v.honor or "—"))
+             end
+             return
+            end
+            if id=="Crusader" then
+             local db,cmd=RaspuCrusaderTimes,SlashCmdList.RASPUCRUSADER
+             if not db or not cmd then line(145,"Crusader unavailable") return end
+             line(143,"Kills   "..(db.kills or 0).."      Intervals   "..#(db.samples or {}))
+             local function action(arg) if not locked() then cmd(arg) draw() end end
+             btn(240,191,164,db.enabled==false and "Start alerts" or "Pause alerts",function() action("alternar") end)
+             btn(419,191,164,db.timer==false and "Start timer" or "Pause timer",function() action("reloj") end)
+             btn(598,191,164,"Test alert",function() action("") end)
+             return
+            end
+            if attached and attached.frame:IsShown() then return end
+            if locked() then line(145,"Available after combat") return end
+            local name,fn=frames[id],S.moduleAction(id)
+            if id=="Profiles" then fn=S.profiles
+            elseif id=="Mail" and S.Mail and S.Mail.show then fn=function() S.Mail.show("out") end
+            elseif id=="Debuffs" and S.Debuffs and S.Debuffs.openOptions then fn=function() S.Debuffs.openOptions(part) end
+            elseif id=="TigerGang" and part==2 then name="RASPUITigerGangRadarSettings" fn=S.tigerGang and S.tigerGang.openRadarOptions
+            elseif id=="Rutas" then
+             if part==1 then
+              line(145,"Select a profession to configure your routes.")
+              btn(240,197,200,"Stop farming",function() if not locked() and S.stopRoutes then S.stopRoutes() end end)
+              return
+             elseif part==2 then name="RUIMining" fn=S.openMining
+              if RUIMining and RUIMining.tabs and RUIMining.tabs.Rutas then
+               fn=function() RUIMining.tabs.Rutas:Click() RUIMining:Show() end
+              end
+             else name=_G.RUIRoutesHerbs and "RUIRoutesHerbs" or "RUIHerbs" fn=S.openHerbs end
+            end
+            if attached and attached.frame:IsShown() then return end
+            if cache==keyPage then line(145,"Select a tab to return to its settings.") return end
+            if not name or type(fn)~="function" then line(148,"Settings unavailable") return end
+            local p=_G[name]
+            if p and p:IsShown() then p:Hide() end
+            fn("")
+            p=_G[name]
+            if not p or not p:IsShown() or not dock(p) then line(146,"No settings available for this character") end
+           end
+
+           resetPage=function()
+            reset() history=nil notice="" instance=nil index=1
+           end
+           f:SetScript("OnHide",function() if S.debuffPageExit then S.debuffPageExit() end stop() resetPage() end)
+           f:HookScript("OnUpdate",function()
+            if attached and not attached.frame:IsShown() then
+             release() draw()
+            end
+           end)
+           draw=function()
+            for _,layer in pairs(mounted) do layer:Hide() end
+            for _,list in pairs(pools) do for _,v in ipairs(list) do v:Hide() end end used={}
+            rect(0,0,1100,684,"474b4f",-3) rect(1,1,1098,682,"202327",-2)
+            rect(1,1,198,76,"35312a",0,"191b1d") rect(199,1,900,76,"27292c",0,"1c2226")
+            art(39,14,31,49,615,130,44,70)
+            label(75,13,107,34,"RASP|cff54e4d3UI|r",26)
+            label(76,46,109,16,"W O W  F O R E V E R",11)
+            rect(1,77,1098,1,"415150",4)
+            sidebar()
+            local m=mods[current]
+            local id=profiles and "Profiles" or current==11 and ({"Debuffs","Debuffs","Debuffs","Pull","Roster","Repair"})[part] or m[1]
+            if S.debuffPageExit and (id~="Debuffs" or part~=S.debuffTab or not S.cfg.active[id]) then S.debuffPageExit() end
+            S.activePanel=id
+            keyPage=id..part
+            if cache and cache~=keyPage then resetPage() end
+            label(222,10,530,16,profiles and "RASPUI" or "MODULES",11,gold)
+            label(222,26,510,38,profiles and "Profiles" or m[2],22)
+            if not profiles then
+             tabs(84,m[3],part,function(i) resetPage() part=i end)
+             local on=S.cfg.active[id]==true
+             if panels[id] or S.moduleAvailable(id) or on then
+              switch(1034,26,42,on,function()
+               if InCombatLockdown() then return end
+               S.cfg.active[id]=not on resetPage() draw()
+              end)
+             end
+            end
+            if profiles or (S.cfg.active[id] and S.enabled(id)) then
+             local ok,err=pcall(content,id)
+             if ok then if panels[id] or not locked() or attached then cache=keyPage end else
+              reset() line(148,"Settings could not load")
+              print("RASPUI · "..id.." · "..tostring(err))
+             end
+            elseif not S.moduleAvailable(id) then line(145,"Install RASPUI_"..id.." with the Updater.")
+            else line(145,S.cfg.active[id] and "Reload UI to apply changes." or "Enable this module to configure it.") end
+            label(240,606,530,24,notice,14,mint)
+            rect(199,649,900,34,"101317")
+            local dirty=false
+            for _,v in ipairs(S.modules) do
+             if (S.cfg.active[v[1]]==true)~=(not not S.enabled(v[1])) then dirty=true break end
+            end
+            label(221,653,238,26,dirty and "Changes pending reload" or S.playerName() or "RASPUI",13,dirty and gold or muted)
+            btn(779,653,119,"Profiles",function() resetPage() profiles=true part=1 draw() end)
+            reload=btn(907,653,88,"Reload UI",function()
+             if InCombatLockdown() then return end
+             local fn=(C_UI and C_UI.Reload) or ReloadUI
+             if fn then fn() end
+            end)
+            reload:SetEnabled(not InCombatLockdown())
+            btn(1002,653,74,"Close",function() f:Hide() end)
+           end
+           search:SetScript("OnTextChanged",function() fold={} draw() end)
+           search:SetScript("OnEscapePressed",function() search:SetText("") search:ClearFocus() end)
+           search:SetScript("OnEditFocusGained",function() draw() end)
+           search:SetScript("OnEditFocusLost",function() draw() end)
+           f:Hide()
+           S.refreshDashboard=function() if not attached then draw() end end
+           S.dockChild=function(p)
+            if f:IsShown() and attached and attached.frame~=p and current==1 and not profiles then dock(p) end
+           end
+           S.selectPanel=function(id,i)
+            local page=panels[id]
+            if not page or not mods[page.index][3][i or 1] then return end
+            resetPage() current=page.index part=i or 1 profiles=false
+            S.home()
+           end
+           S.dashboard=f
+           S.showDashboard=function() resetPage() f:Show() draw() end
+          end
+          events:RegisterEvent("PLAYER_LOGIN")
+          events:RegisterEvent("PLAYER_REGEN_DISABLED")
+          events:RegisterEvent("PLAYER_REGEN_ENABLED")
+          events:SetScript("OnEvent",function(_,ev)
+           if ev=="PLAYER_LOGIN" then
+            if S.enabled("Roster") and S.moduleAvailable("Roster") and not S.legacy.Roster and not panels.Roster then panels.Roster={index=11,render=rosterPanel} end
+            init()
+           elseif reload then
+            reload:SetEnabled(ev=="PLAYER_REGEN_ENABLED" and not InCombatLockdown())
+            if ev=="PLAYER_REGEN_ENABLED" and S.dashboard:IsShown() and S.refreshDashboard then S.refreshDashboard() end
+           end
+          end)
+          END_RASPUI_SOURCE
+          cat > RASPUI/RASPUI.toc <<'END_RASPUI_SOURCE'
+          ## Interface: 16001, 16002
+          ## Title: RASP|cff57dbcbUI|r
+          ## Version: 2.0.72
+          ## Author: Javi
+          ## Notes: Main panel and optional modules.
+          ## Notes-esES: Panel principal y módulos opcionales de RASPUI.
+          ## Notes-esMX: Panel principal y módulos opcionales de RASPUI.
+          ## Notes-frFR: Panneau principal et modules optionnels.
+          ## Notes-deDE: Hauptfenster und optionale Module.
+          ## Notes-itIT: Pannello principale e moduli opzionali.
+          ## Notes-ptBR: Painel principal e módulos opcionais.
+          ## Notes-ruRU: Главная панель и дополнительные модули.
+          ## Notes-koKR: 메인 패널 및 선택 모듈
+          ## Notes-zhCN: 主面板和可选模块
+          ## Notes-zhTW: 主面板與選用模組
+          ## IconTexture: Interface\AddOns\RASPUI\Icon
+          ## OptionalDeps: Auctionator, LibSharedMedia-3.0, SharedMedia, RaspuRaidDebuffs, RaspuRaidLog, RaspuFarm, RaspuMail, RaspuStats, RASPU_RaidRoster
+          ## SavedVariables: RASPUIDB, RASPUIDebuffsDB, RASPUILogsDB, RASPUIMailDB, RASPUIRosterDB
+          ## SavedVariablesPerCharacter: RASPUIFarmDB, RASPUISetupDB, RASPUIAlteracDB
+          Init.lua
+          Locale.lua
+          Languages/enUS.lua
+          Languages/frFR.lua
+          Languages/deDE.lua
+          Languages/itIT.lua
+          Languages/ptBR.lua
+          Languages/ruRU.lua
+          Languages/koKR.lua
+          Languages/zhCN.lua
+          Languages/zhTW.lua
+          Hub.lua
+          Edit.lua
+          Data.lua
+          DesignPreview.lua
+          END_RASPUI_SOURCE
+      - name: Assemble Debuffs
+        run: |
+          set -eu
+          mkdir -p RASPUI_Debuffs/Debuffs
+          cat > RASPUI_Debuffs/Debuffs/Native.lua <<'END_RASPUI_SOURCE'
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          if Suite.legacy.Debuffs then return end
+          local R=Suite.Debuffs
+          local holder, fixed, compact, current
+          local slots,buttons={},{}
+          local ownFixed,ownCompact
+          local ownSlots={}
+          local options,warning,ink
+          local w,h
+          function R.locked()
+           return InCombatLockdown() or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret())
+          end
+          local function clock(seconds)
+           if options and warning==seconds and ink==R.db.timeColor then return options end
+           -- Let the client format protected values. Thresholds precede rounding.
+           local fmt=C_StringUtil.CreateNumericRuleFormatter()
+           local round=Enum.NumericRuleFormatRounding
+           fmt:SetBreakpoints({
+            {threshold=0,step=1,rounding=round.Up,format="%d"},
+            {threshold=59.0000001,step=1,rounding=round.Up,format="%d:%02d",
+             components={{div=60,step=1,rounding=round.Down},{mod=60}}},
+           })
+           options={textFormatter=fmt}
+           if C_DurationUtil and C_DurationUtil.CreateDurationTextBinding then
+            local binding=C_DurationUtil.CreateDurationTextBinding()
+            if binding and binding.SetExpiredText and binding.SetZeroDurationText then
+             binding:SetExpiredText("")
+             binding:SetZeroDurationText("")
+             binding:SetFormatter(fmt)
+             options.binding=binding
+            end
+           end
+           warning=seconds
+           ink=R.db.timeColor
+           if seconds>0 then
+            local ramp=C_CurveUtil.CreateColorCurve()
+            ramp:SetType(Enum.LuaCurveType.Step)
+            ramp:AddPoint(0,CreateColor(1,.22,.12,1))
+            local red,green,blue=R.ink("time")
+            ramp:AddPoint(seconds,CreateColor(red,green,blue,1))
+            options.textColor={curve=ramp,property=Enum.DurationTextBindingProperty.RemainingDuration}
+           end
+           return options
+          end
+          local function style(b)
+           local d=R.db
+           R.layout(b,w,h)
+           b.tex:SetDesaturated(false)
+           b.time:SetShown(d.timer)
+           b.stack:SetShown(d.stacks)
+           local opts=clock(d.warn)
+           if b.rrdOptions~=opts then
+            b:SetDurationText(b.time,opts)
+            b.rrdOptions=opts
+           end
+          end
+          local function bind(b)
+           R.decorate(b)
+           b.cd:SetHideCountdownNumbers(true)
+           b.cd:SetReverse(true)
+           b:EnableMouse(false)
+           -- Native bindings may write to both labels immediately. Apply fonts first.
+           style(b)
+           b:SetIcon(b.tex)
+           b:SetDurationCooldown(b.cd)
+           b:SetApplicationCount(b.stack)
+           buttons[b]=true
+          end
+          local function container(parent)
+           local holder=parent or holder
+           local c=CreateFrame("AuraContainer",nil,holder,"CustomAuraContainerTemplate")
+           c:SetPoint("TOPLEFT",holder,"TOPLEFT")
+           c:SetFrameLevel(holder:GetFrameLevel()+4)
+           c:SetUnit("target")
+           return c
+          end
+          local function family(item)
+           local map={[item.id]=true}
+           for _,id in ipairs(item.ids or R.ranks[item.id] or {}) do map[id]=true end
+           return map
+          end
+          -- Each bar stores exceptions by spell family, separately from selection.
+          function R.keepMissing(cfg,id)
+           local value=cfg.visibility and cfg.visibility[id]
+           if value~=nil then return value end
+           return cfg.missing~=false
+          end
+          local function useSlots(cfg)
+           return cfg.missing or cfg.manualOrder or (cfg.visibility and next(cfg.visibility)~=nil)
+          end
+          local function place(item,i,parent,containerSlots,entries,filter)
+           local holder,fixed,slots=parent,containerSlots,entries
+           local d=R.db
+           local entry=slots[item.id]
+           if not entry then
+            local base=CreateFrame("Frame",nil,holder)
+            R.decorate(base)
+            base.cd:Hide()
+            base.tex:SetTexture(item.icon)
+            local key="rrd"..item.id
+            local slot=fixed:AddAuraSlot(key,filter,{
+             initializeFrame=bind,candidateFilters={includeSpellIDs=family(item)}
+            })
+            slot:SetAllPoints(base)
+            entry={key=key,base=base}
+            slots[item.id]=entry
+           end
+           local base=entry.base
+           R.layout(base,w,h)
+           base.time:SetText("") base.stack:SetText("")
+           base.tex:SetDesaturated(true)
+           -- Only hide the background, never its independent native aura slot.
+           local cfg=entries==ownSlots and R.personalCfg or d
+           local keep=R.keepMissing(cfg,item.id)
+           base.tex:SetShown(keep)
+           base.bg:SetShown(keep and d.border or false)
+           local dim=math.max(.12,d.dim/100)
+           base.tex:SetVertexColor(dim,dim,dim)
+           local x,y=R.coords(i,d)
+           base:ClearAllPoints()
+           base:SetPoint("TOPLEFT",holder,"TOPLEFT",x*(w+d.gx),-y*(h+d.gy))
+          end
+          local function flow(ids,personal,compact,allOwn)
+           local d=R.db
+           local filter={}
+           if (personal and not allOwn) or (not personal and not d.all) then filter.includeSpellIDs=ids end
+           local axis=AnchorUtil.FlowLayoutAxis
+           local dir=AnchorUtil.FlowDirection
+           local gap=d.vertical and d.gy or d.gx
+           local line=d.vertical and d.gx or d.gy
+           local layout={elementWidth=w,elementHeight=h,elementSpacing=gap,lineSpacing=line}
+           if not compact then
+            compact=container(personal)
+            compact:AddAuraGroup("active",personal and "HARMFUL|PLAYER" or "HARMFUL",{maxFrameCount=64,initializeFrame=bind,
+             candidateFilters=filter,layout=layout,sortMethod=AuraContainerSortMethod.Default})
+           else
+            compact:SetAuraGroupCandidateFilters("active",filter)
+            compact:SetAuraGroupLayout("active",layout)
+           end
+           compact:SetFlowLayoutAnchorPoint("TOPLEFT")
+           compact:SetFlowLayoutGrowthDirection(dir.Right,dir.Down)
+           compact:SetFlowLayoutAxis(d.vertical and axis.Vertical or axis.Horizontal)
+           compact:SetFlowLayoutMaximumLineSize(d.wrap*((d.vertical and h or w)+gap)-gap+.1)
+           return compact
+          end
+          -- Native containers own all aura values, including secret durations.
+          function R.personalNative(anchor,list,cfg)
+           local pinned=useSlots(cfg) and not cfg.allOwn
+           local enabled=cfg.enabled and (#list>0 or cfg.allOwn)
+           local ids,selected={},{}
+           if not ownFixed then ownFixed=container(anchor) end
+           for i,a in ipairs(list) do
+            selected[a.id]=true
+            if enabled and pinned then place(a,i,anchor,ownFixed,ownSlots,"HARMFUL|PLAYER") end
+            for id in pairs(family(a)) do ids[id]=true end
+           end
+           for id,entry in pairs(ownSlots) do
+            local on=enabled and pinned and selected[id]==true
+            entry.base:SetShown(on)
+            ownFixed:SetAuraSlotEnabled(entry.key,on)
+           end
+           if enabled and not pinned then ownCompact=flow(ids,anchor,ownCompact,cfg.allOwn) end
+           ownFixed:SetEnabled(enabled and pinned)
+           if ownCompact then ownCompact:SetEnabled(enabled and not pinned) end
+           if enabled then return pinned and ownFixed or ownCompact end
+          end
+          function R.target(changed)
+           if R.personalTarget then R.personalTarget(changed) end
+           if not holder then return end
+           if current and changed then current:UpdateAllAuras() end
+           local show=current and UnitExists("target") and not R.edit
+           if show then
+            local hostile=UnitCanAttack("player","target")
+            if not (issecretvalue and issecretvalue(hostile)) then show=hostile end
+           end
+           holder:SetAlpha(show and 1 or 0)
+          end
+          function R.apply()
+           if R.locked() then R.target(false) return end
+           local d=R.db
+           w=d.size
+           h=d.shape==2 and math.floor(w*.74) or w
+           if not holder then
+            holder=CreateFrame("Frame","RUITarget",UIParent)
+            holder:SetClampedToScreen(true)
+            fixed=container()
+           end
+           local pinned=useSlots(d) and not d.all
+           local n,ids=0,{}
+           for _,a in ipairs(R.catalog) do
+            if d.selected[a.id] then
+             n=n+1
+             if pinned then place(a,n,holder,fixed,slots,"HARMFUL") else
+              for id in pairs(family(a)) do ids[id]=true end
+             end
+            end
+           end
+           for id,entry in pairs(slots) do
+            local on=pinned and d.selected[id]==true
+            entry.base:SetShown(on)
+            fixed:SetAuraSlotEnabled(entry.key,on)
+           end
+           local cols,rows=math.min(d.wrap,math.max(1,d.all and d.wrap or n)),math.max(1,math.ceil(n/d.wrap))
+           if d.all then rows=1 end
+           if d.vertical then cols,rows=rows,cols end
+           R.width=cols*(w+d.gx)-d.gx
+           holder:SetSize(R.width,rows*(h+d.gy)-d.gy)
+           R.placeBar("RUITarget",holder,d,"TOPLEFT")
+           current=nil
+           if d.all or n>0 then
+            if not pinned then compact=flow(ids,nil,compact) end
+            current=pinned and fixed or compact
+           end
+           R.personalApply(w,h)
+           for b in pairs(buttons) do style(b) end
+           fixed:SetEnabled(current==fixed)
+           if compact then compact:SetEnabled(current==compact) end
+           R.target(true)
+          end
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Markers.lua <<'END_RASPUI_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          local L=Suite.L or function(key) return key end
+          if Suite.legacy.Debuffs then return end
+          local R=Suite.Debuffs
+          local world={5,6,3,2,7,1,4,8}
+          local labels={LL("Estrella"),LL("Círculo"),LL("Diamante"),LL("Triángulo"),LL("Luna"),L("Cuadrado"),LL("Cruz"),LL("Calavera"),LL("Quitar marcas")}
+          local sheet="Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+          local clear="Interface\\Buttons\\UI-GroupLoot-Pass-Up"
+          local cfg,bar,events,refreshUI
+          local buttons={}
+          local function hidden(x) return issecretvalue and issecretvalue(x) end
+          local function unitMarks()
+           -- Every available ID appears in a full circular search over the eight starting positions.
+           local free={}
+           if GetNextAvailableRaidTargetMarkerIndex then
+            for i=1,8 do
+             local ok,id=pcall(GetNextAvailableRaidTargetMarkerIndex,i,false,true,false)
+             if not ok or hidden(id) then free=nil break end
+             if id and id>=1 and id<=8 then free[id]=true end
+            end
+            if free then
+             local used={}
+             for i=1,8 do used[i]=not free[i] end
+             return used
+            end
+           end
+           local seen={}
+           local function inspect(u)
+            local ok,id=pcall(GetRaidTargetIndex,u)
+            if ok and not hidden(id) and id then seen[id]=true end
+           end
+           for _,u in ipairs({"player","target","focus","mouseover","pet"}) do inspect(u) end
+           for i=1,40 do
+            inspect("nameplate"..i)
+            local u=IsInRaid() and "raid"..i or i<=4 and "party"..i
+            if u then inspect(u) inspect(u.."target") end
+           end
+           for i=1,8 do inspect("boss"..i) end
+           return seen
+          end
+          local function paint()
+           if not bar or not bar:IsShown() then return end
+           local used=unitMarks()
+           for i=1,8 do
+            local b=buttons[i]
+            b.bottom:SetAlpha(used[i] and 1 or 0)
+            local placed=IsRaidMarkerActive(world[i])
+            b.top:SetAlphaFromBoolean(placed,1,0)
+           end
+          end
+          local function line(parent,upper)
+           local f=CreateFrame("Frame",nil,parent)
+           f:SetHeight(2)
+           local side=upper and "BOTTOM" or "TOP"
+           local edge=upper and "TOP" or "BOTTOM"
+           local delta=upper and 1 or -1
+           f:SetPoint(side.."LEFT",parent,edge.."LEFT",1,delta)
+           f:SetPoint(side.."RIGHT",parent,edge.."RIGHT",-1,delta)
+           local t=f:CreateTexture(nil,"OVERLAY")
+           t:SetAllPoints()
+           if upper then t:SetColorTexture(.28,.92,.87,1) else t:SetColorTexture(1,.76,.22,1) end
+           f:SetAlpha(0)
+           return f
+          end
+          local function tip(b,title,one,two)
+           b:SetScript("OnEnter",function(self)
+            GameTooltip:SetOwner(self,"ANCHOR_TOP")
+            GameTooltip:SetText(title)
+            GameTooltip:AddLine(one,1,1,1)
+            if two then GameTooltip:AddLine(two,.4,.92,.88) end
+            GameTooltip:Show()
+           end)
+           b:SetScript("OnLeave",function() GameTooltip:Hide() end)
+          end
+          local function symbol(i)
+           local b=CreateFrame("Button",nil,bar,"SecureActionButtonTemplate")
+           b:RegisterForClicks("AnyDown")
+           b:SetAttribute("useOnKeyDown",true)
+           b:SetAttribute("type1","raidtarget")
+           b:SetAttribute("type2","worldmarker")
+           local icon=b:CreateTexture(nil,"ARTWORK")
+           icon:SetAllPoints()
+           if i<9 then
+            icon:SetTexture(sheet)
+            SetRaidTargetIconTexture(icon,i)
+            b:SetAttribute("marker1",i)
+            b:SetAttribute("action1","toggle")
+            b:SetAttribute("marker2",world[i])
+            b:SetAttribute("action2","set")
+            b.top=line(b,true)
+            b.bottom=line(b,false)
+            tip(b,labels[i],LL("Izquierdo · Marcar o desmarcar el objetivo"),LL("Derecho · Elegir un punto del suelo"))
+           else
+            icon:SetTexture(clear)
+            b:SetAttribute("action1","clear-all")
+            b:SetAttribute("action2","clear")
+            tip(b,labels[i],LL("Izquierdo · Quitar todas las marcas de unidades"),LL("Derecho · Quitar todas las flotantes"))
+           end
+           b:SetScript("PostClick",function() C_Timer.After(.15,paint) end)
+           return b
+          end
+          local function utility(title,help,click,rightHelp)
+           local b=CreateFrame("Button",nil,bar)
+           if rightHelp then b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+           else b:RegisterForClicks("LeftButtonUp") end
+           b.text=b:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+           b.text:SetPoint("CENTER")
+           b.text:SetShadowColor(0,0,0,1)
+           b.text:SetShadowOffset(1,-1)
+           b:SetScript("OnClick",click)
+           tip(b,title,help,rightHelp)
+           return b
+          end
+          local function checkGroup(_,mouse)
+           if mouse=="LeftButton" then
+            DoReadyCheck()
+           elseif mouse=="RightButton" then
+            local role=InitiateRolePoll or (C_PartyInfo and C_PartyInfo.InitiateRolePoll)
+            if type(role)=="function" then role()
+            else print("|cff57dbcbRASPUI|r  "..LL("Role Check no disponible en este cliente.")) end
+           end
+          end
+          local function pull(_,mouse)
+           if mouse~="LeftButton" and mouse~="RightButton" then return end
+           local seconds=mouse=="RightButton" and 0 or cfg.seconds
+           if Suite.tools and Suite.tools.pull then return Suite.tools.pull(seconds) end
+           -- Use the registered /pull handler once, falling back to the built-in countdown.
+           local registered=hash_SlashCmdList and (hash_SlashCmdList["/PULL"] or hash_SlashCmdList["/pull"])
+           if type(registered)=="function" then
+            registered(tostring(seconds),DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
+            return
+           end
+           for key,handler in pairs(SlashCmdList) do
+            if type(key)=="string" and type(handler)=="function" then
+             for i=1,20 do
+              local alias=_G["SLASH_"..key..i]
+              if not alias then break end
+              if type(alias)=="string" and strlower(alias)=="/pull" then
+               handler(tostring(seconds),DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox)
+               return
+              end
+             end
+            end
+           end
+           C_PartyInfo.DoCountdown(seconds)
+          end
+          local function build()
+           bar=CreateFrame("Frame","RaspuRaidDebuffsMarkers",UIParent)
+           bar:SetClampedToScreen(true)
+           bar.div=bar:CreateTexture(nil,"ARTWORK")
+           bar.div:SetColorTexture(.63,.67,.7,.5)
+           for i=1,9 do buttons[i]=symbol(i) end
+           buttons[10]=utility(LL("R · Comprobaciones"),LL("Izquierdo · Ready Check"),checkGroup,LL("Derecho · Role Check"))
+           buttons[11]=utility("Pull",LL("Izquierdo · Iniciar la cuenta atrás"),pull,LL("Derecho · Cancelar la cuenta atrás"))
+           for _,b in ipairs(buttons) do
+            local hi=b:CreateTexture(nil,"HIGHLIGHT")
+            hi:SetAllPoints()
+            hi:SetColorTexture(.35,.91,.85,.23)
+           end
+          end
+          function R.layoutMarkers()
+           if InCombatLockdown() then return end
+           if not bar then build() end
+           local s,g=cfg.size,cfg.gap
+           local x=0
+           local divider=cfg.order[10]==10 and cfg.order[11]==11
+           for pos,i in ipairs(cfg.order) do
+            local b=buttons[i]
+            if divider and pos==10 then
+             bar.div:ClearAllPoints() bar.div:SetSize(1,s-4) bar.div:SetPoint("LEFT",bar,"LEFT",x+5,0) x=x+11
+            end
+            local width=i>=10 and math.floor(s*1.5) or s
+            if i==11 and cfg.seconds>=60 then width=math.max(width,math.ceil(s*1.9)) end
+            b:SetSize(width,s)
+            b:ClearAllPoints()
+            b:SetPoint("LEFT",bar,"LEFT",x,0)
+            if i>=10 then
+             R.setGlobalFont(b.text,math.max(10,math.floor(s*.56)),2)
+             b.text:SetText(i==10 and "R" or R.clockText(cfg.seconds))
+            end
+            x=x+width+g
+           end
+           bar:SetSize(x-g,s)
+           R.placeBar("RaspuRaidDebuffsMarkers",bar,cfg,"CENTER")
+           bar.div:SetShown(divider)
+           bar:SetShown(cfg.enabled)
+           paint()
+          end
+          function R.initMarkers()
+           if events then return end
+           local db=R.db
+           db.markers=db.markers or {}
+           cfg=db.markers
+           if not cfg.fiveSecondDefault then
+            cfg.seconds=5 cfg.fiveSecondDefault=true
+           end
+           for k,v in pairs({enabled=true,size=22,gap=5,seconds=5,x=0,y=265}) do
+            if cfg[k]==nil then cfg[k]=v end
+           end
+           local order,seen={},{}
+           for _,i in ipairs(type(cfg.order)=="table" and cfg.order or {}) do if type(i)=="number" and i%1==0 and i>=1 and i<=11 and not seen[i] then order[#order+1]=i seen[i]=true end end
+           for i=1,11 do if not seen[i] then order[#order+1]=i end end
+           cfg.order=order
+           events=CreateFrame("Frame")
+           for _,ev in ipairs({"PLAYER_REGEN_ENABLED","PLAYER_REGEN_DISABLED","PLAYER_ENTERING_WORLD","RAID_TARGET_UPDATE","GROUP_ROSTER_UPDATE"}) do events:RegisterEvent(ev) end
+           events:SetScript("OnEvent",function(_,ev)
+            if ev=="PLAYER_REGEN_ENABLED" or ev=="PLAYER_ENTERING_WORLD" then R.layoutMarkers()
+            else paint() end
+            if refreshUI then refreshUI() end
+           end)
+           local elapsed=0
+           events:SetScript("OnUpdate",function(_,dt)
+            elapsed=elapsed+dt
+            if elapsed>=.4 then elapsed=0 paint() end
+           end)
+           R.layoutMarkers()
+          end
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Core.lua <<'END_RASPUI_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          if Suite.legacy.Debuffs then return end
+          local addon,R=packageName,Suite.Debuffs
+          local A=C_UnitAuras
+          local db
+          -- Match the editor's physical pixel coordinates and per-character storage.
+          function R.saveBar(key,f)
+           local x,y=f:GetCenter()
+           if not x or not y then return end
+           local z,u=f:GetEffectiveScale(),UIParent:GetEffectiveScale()
+           Suite.cfg.layout[key]={x=math.floor(x*z-UIParent:GetWidth()*u/2+.5),
+              y=math.floor(y*z-UIParent:GetHeight()*u/2+.5),z=f:GetScale()}
+          end
+          function R.placeBar(key,f,d,point)
+           local v=Suite.cfg.layout[key]
+           f:ClearAllPoints()
+           if v and type(v.x)=="number" and type(v.y)=="number" then
+            f:SetScale(v.z or 1)
+            local z=f:GetEffectiveScale()
+            f:SetPoint("CENTER",UIParent,"CENTER",v.x/z,v.y/z)
+           else
+            f:SetPoint(point,UIParent,"CENTER",d.x,d.y)
+           end
+          end
+          function R.setBarOrigin(key,f,x,y)
+           local z=f:GetScale()
+           local u=UIParent:GetEffectiveScale()
+           Suite.cfg.layout[key]={x=(x+f:GetWidth()*z/2)*u,y=(y-f:GetHeight()*z/2)*u,z=z}
+          end
+          local bar=CreateFrame("Frame",nil,UIParent)
+          R.bar=bar
+          bar:SetClampedToScreen(true)
+          function R.position()
+           R.placeBar("RUITarget",bar,db,"TOPLEFT")
+          end
+          local function secret(v) return issecretvalue and issecretvalue(v) end
+          local function text(parent,point,x,y)
+           local t=parent:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+           t:SetPoint(point,x,y)
+           return t
+          end
+          local cells={}
+          local function layout(f,w,h)
+           f:SetSize(w,h)
+           local b=db.border and 1 or 0
+           f.tex:ClearAllPoints()
+           f.tex:SetPoint("TOPLEFT",b,-b)
+           f.tex:SetPoint("BOTTOMRIGHT",-b,b)
+           local z=.07
+           local y=.5-(.5-z)*h/w
+           f.tex:SetTexCoord(z,1-z,y,1-y)
+           if f.round~=(db.shape==3) then
+            f.round=db.shape==3
+            for _,o in ipairs({f.bg,f.tex}) do
+             if f.round then o:AddMaskTexture(f.mask) else o:RemoveMaskTexture(f.mask) end
+            end
+           end
+           f.bg:SetShown(db.border)
+           R.letter(f.time,"time",w,h)
+           R.letter(f.stack,"stack",w,h)
+          end
+          function R.decorate(f)
+            f.bg=f:CreateTexture(nil,"BACKGROUND")
+            f.bg:SetAllPoints()
+            f.bg:SetColorTexture(0,0,0,1)
+            f.tex=f:CreateTexture(nil,"ARTWORK")
+            f.mask=f:CreateMaskTexture()
+            f.mask:SetTexture("Interface\\AddOns\\".."RASPUI".."\\Circle")
+            f.mask:SetAllPoints()
+            f.round=false
+            f.cd=CreateFrame("Cooldown",nil,f,"CooldownFrameTemplate")
+            f.cd:SetAllPoints(f.tex)
+            f.cd:SetDrawEdge(false)
+            f.cd:SetDrawSwipe(false)
+            f.cd:SetHideCountdownNumbers(false)
+            f.cd:EnableMouse(false)
+            local overlay=CreateFrame("Frame",nil,f)
+            overlay:SetAllPoints()
+            overlay:SetFrameLevel(f.cd:GetFrameLevel()+3)
+            f.time=text(overlay,"CENTER",0,1)
+            f.stack=text(overlay,"BOTTOMRIGHT",-2,1)
+            f.stack:SetTextColor(1,.83,.3)
+          end
+          R.layout=layout
+          local function cell(i)
+           local f=cells[i]
+           if not f then
+            f=CreateFrame("Frame",nil,bar)
+            cells[i]=f
+            R.decorate(f)
+           end
+           if f.rev~=R.rev then
+            layout(f,db.size,db.shape==2 and math.floor(db.size*.74) or db.size)
+            f.longTime=nil
+            f.rev=R.rev
+           end
+           return f
+          end
+          function R.coords(i,d)
+           local a,b=(i-1)%d.wrap,math.floor((i-1)/d.wrap)
+           if d.vertical then return b,a end
+           return a,b
+          end
+          function R.clockText(value)
+           local s=math.ceil(value)
+           if s<=0 then return "" end
+           if s<60 then return tostring(s) end
+           return string.format("%d:%02d",math.floor(s/60),s%60)
+          end
+          function R.previewTick(f,now)
+           local s=math.ceil(f.ends-now)
+           if s<=0 then
+            f.ends=nil
+            f.time:SetText("") f.stack:SetText("")
+            if f.hideMissing then f:Hide() return end
+            f.tex:SetDesaturated(true)
+            local v=math.max(.12,db.dim/100) f.tex:SetVertexColor(v,v,v)
+            return
+           end
+           f.time:SetText(db.timer and R.clockText(s) or "")
+           if s<=db.warn then f.time:SetTextColor(1,.22,.12) else f.time:SetTextColor(R.ink("time")) end
+          end
+          local count=0
+          local function draw(item,preview)
+           count=count+1
+           local f=cell(count)
+           local x,y=R.coords(count,db)
+           f:ClearAllPoints()
+           f:SetPoint("TOPLEFT",bar,"TOPLEFT",x*(f:GetWidth()+db.gx),-y*(f:GetHeight()+db.gy))
+           f:Show()
+           f.ends=nil
+           f.cd:Hide()
+           f.time:SetText("")
+           f.stack:SetText("")
+           local active=preview
+           f.hideMissing=db.all or not R.keepMissing(db,item.id)
+           if not active and f.hideMissing then f:Hide() end
+           f.tex:SetDesaturated(not active)
+           local v=active and 1 or math.max(.12,db.dim/100)
+           f.tex:SetVertexColor(v,v,v)
+           f.tex:SetTexture(item.icon)
+           if preview then
+            f.ends=GetTime()+(count==1 and 90 or ((count*7+13)%30)+1)
+            if db.stacks and count==1 then f.stack:SetText("5") end
+           end
+           if f.ends then R.previewTick(f,GetTime()) end
+          end
+          function R.discover()
+           if R.locked() then print("Raspu • "..LL("Lee el objetivo fuera de combate.")) return end
+           local n=0
+           for i=1,255 do
+            local ok,a=pcall(A.GetAuraDataByIndex,"target",i,"HARMFUL")
+            if not ok or secret(a) or not a then break end
+            local id=a.spellId
+            if not secret(id) and id and not R.index[id] and not secret(a.name) then
+             local known=false
+             for _,it in ipairs(R.catalog) do if it.name==a.name then known=true break end end
+             if not known and R.add(id,"Detectado") then
+              table.insert(db.extra,id)
+              n=n+1
+             end
+            end
+           end
+           print("Raspu • "..LL("Nuevos debuffs legibles del objetivo")..": "..n)
+          end
+          local elapsed=0
+          function R.refresh()
+           count=0
+           if R.edit then
+            for _,item in ipairs(R.catalog) do
+             if (not db.all and db.selected[item.id]) or (db.all and count<7) then
+              draw(item,count%3~=2)
+             end
+            end
+           end
+           for i=count+1,#cells do cells[i]:Hide() end
+           if count==0 then bar:Hide() return end
+           local cols,rows=math.min(db.wrap,count),math.ceil(count/db.wrap)
+           if db.vertical then cols,rows=rows,cols end
+           bar:SetSize(cols*(cells[1]:GetWidth()+db.gx)-db.gx,rows*(cells[1]:GetHeight()+db.gy)-db.gy)
+           R.position()
+           bar:Show()
+          end
+          function R.change()
+           R.rev=(R.rev or 0)+1
+           bar:EnableMouse(false)
+           R.refresh()
+           R.apply()
+          end
+          local events=CreateFrame("Frame")
+          events:RegisterEvent("PLAYER_LOGIN")
+
+          events:SetScript("OnEvent",function(self,event,unit)
+           if event=="PLAYER_LOGIN" then
+            RASPUIDebuffsDB=RASPUIDebuffsDB or {}
+            db=RASPUIDebuffsDB
+            R.db=db
+            for k,v in pairs({size=30,shape=1,border=true,wrap=7,vertical=false,gx=3,gy=3,
+             x=-114,y=-225,dim=28,timer=true,stacks=true,missing=true,gray=false,all=false,
+             uiFace="Oswald",timeFace="Oswald",stackFace="Oswald Bold",timePos=1,stackPos=2,timeEdge=2,stackEdge=2,
+             timeColor=1,stackColor=2,timeShadow=false,stackShadow=false,stackSize=11,
+             warn=5,font=13,extra={}}) do if db[k]==nil then db[k]=v end end
+            if not db.selected then
+             db.selected={}
+             for _,id in ipairs(R.defaults) do db.selected[id]=true end
+            end
+            R.fontList()
+            R.load()
+            R.initPersonal()
+
+            R.initMarkers()
+            R.position()
+            R.change()
+            self:RegisterEvent("PLAYER_TARGET_CHANGED")
+            self:RegisterEvent("PLAYER_ENTERING_WORLD")
+            self:RegisterEvent("PLAYER_REGEN_ENABLED")
+            self:RegisterEvent("PLAYER_REGEN_DISABLED")
+            self:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+            self:RegisterUnitEvent("UNIT_FLAGS","target")
+            self:RegisterUnitEvent("UNIT_FACTION","target")
+           elseif event=="PLAYER_TARGET_CHANGED" or event=="UNIT_FLAGS" or event=="UNIT_FACTION" then
+            R.target(event=="PLAYER_TARGET_CHANGED")
+           else
+            if R.locked() and R.edit then R.preview(false) end
+            R.apply()
+           end
+          end)
+          events:SetScript("OnUpdate",function(_,dt)
+           if not R.edit then return end
+           elapsed=elapsed+dt
+           if elapsed<.1 then return end
+           elapsed=0
+           local now=GetTime()
+           for i=1,count do
+            local f=cells[i]
+            if f.ends then
+             R.previewTick(f,now)
+            end
+           end
+          end)
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/PersonalCatalog.lua <<'END_RASPUI_SOURCE'
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          if Suite.legacy.Debuffs then return end
+          -- Forever spellbook/talent export 1.60.1.69876, crosschecked with ForeverDB 2026-12-20.
+          -- Legacy compatibility IDs 12721 (referenced by Deep Wounds), 12654 and 17390-17392 are retained if resolved by the client.
+          -- Some source records are older or have no applied-aura text; the native filter remains authoritative.
+          local R=Suite.Debuffs
+          R.personalCatalog={
+           WARRIOR={
+            {"Challenging Shout",{1161}},
+            {"Charge Stun",{7922}},
+            {"Concussion Blow",{12809}},
+            {"Demoralizing Shout",{1160,6190,11554,11555,11556}},
+            {"Disarm",{676}},
+            {"Deep Wounds",{12721}},
+            {"Hamstring",{1715,7372,7373}},
+            {"Improved Hamstring",{23694}},
+            {"Improved Pummel",{12705}},
+            {"Improved Shield Bash",{18498}},
+            {"Intercept Stun",{20253,20614,20615}},
+            {"Intimidating Shout",{5246,20511}},
+            {"Mocking Blow",{694,7400,7402,20559,20560}},
+            {"Mortal Strike",{12294,21551,21552,21553}},
+            {"Piercing Howl",{12323}},
+            {"Rend",{772,6546,6547,6548,11572,11573,11574}},
+            {"Shockwave",{440488}},
+            {"Sunder Armor",{7386,7405,8380,11596,11597}},
+            {"Taunt",{355}},
+            {"Thunder Clap",{6343,8198,8204,8205,11580,11581}},
+           },
+           PALADIN={
+            {"Hammer of Justice",{853,5588,5589,10308}},
+            {"Judgement of Fury",{20232}},
+            {"Judgement of Justice",{20184}},
+            {"Judgement of Light",{20185,20344,20345,20346}},
+            {"Judgement of Wisdom",{20186,20354,20355}},
+            {"Light's Vigil",{1310910,1311594,1311599}},
+            {"Judgement of the Crusader",{20188,20300,20301,20302,20303,21183}},
+            {"Repentance",{20066}},
+            {"Seal of Justice: Stun",{20170}},
+            {"Turn Undead",{2878,5627,10326}},
+            {"Vindication",{67,440667}},
+           },
+           HUNTER={
+            {"Black Arrow",{3674,14296}},
+            {"Chimera Shot - Scorpid",{409495}},
+            {"Concussive Shot",{5116}},
+            {"Counterattack",{19306,20909,20910,1242634}},
+            {"Demoralizing Screech",{24423,24577,24578,24579}},
+            {"Dismember",{1264758,1264927,1264929,1264930,1264933}},
+            {"Dust Cloud",{1265899,1265901,1265902,1265903,1265904}},
+            {"Explosive Trap",{13812,14314,14315}},
+            {"Freezing Trap",{3355,14308,14309,1324500,1324501,1324502}},
+            {"Frost Trap",{13810}},
+            {"Hunter's Mark",{1130,14323,14324,14325}},
+            {"Immolation Trap",{13797,14298,14299,14300,14301}},
+            {"Improved Concussive Shot",{19410}},
+            {"Improved Wing Clip",{19229}},
+            {"Intimidation",{24394}},
+            {"Lacerate",{24118,24119,24120,1299332}},
+            {"Mine!",{1265054,1265055,1265056,1265057,1265058}},
+            {"Pinch",{1264735,1264736,1264739,1264741,1264742}},
+            {"Savage Rend",{1265065,1265066,1265067,1265068,1265069}},
+            {"Scare Beast",{1513,14326,14327}},
+            {"Scatter Shot",{19503}},
+            {"Scorpid Poison",{24583,24586,24587,24640}},
+            {"Scorpid Sting",{3043}},
+            {"Serpent Sting",{1978,13549,13550,13551,13552,13553,13554,13555,25295,425728,425729,425730,425732,425733,425734,425735,425736,425737}},
+            {"Tendon Rip",{1265038,1265039,1265040,1265041,1265042}},
+            {"Viper Sting",{3034,14279,14280}},
+            {"Web",{1265843,1265878,1265880,1265881,1265883}},
+            {"Wing Clip",{2974,14267,14268}},
+           },
+           ROGUE={
+            {"Between the Eyes",{400009}},
+            {"Blind",{2094}},
+            {"Cheap Shot",{1833}},
+            {"Crippling Poison",{3409,11201}},
+            {"Deadly Poison",{2818,2819,11353,11354,25349,434312,434313,434314,434315,434316}},
+            {"Distract",{1725}},
+            {"Expose Armor",{8647,8649,8650,11197,11198}},
+            {"Garrote",{703,8631,8632,8633,11289,11290}},
+            {"Gouge",{1776,1777,8629,11285,11286}},
+            {"Hemorrhage",{16511}},
+            {"Improved Kick",{18425}},
+            {"Kidney Shot",{408,8643}},
+            {"Mind-numbing Poison",{5760,8692,11398}},
+            {"Occult Poison",{458820,462286,1214170}},
+            {"Quick Draw",{398196}},
+            {"Riposte",{14251}},
+            {"Rupture",{1943,8639,8640,11273,11274,11275}},
+            {"Saber Slash",{424785}},
+            {"Sap",{2070,6770,11297}},
+            {"Sebacious Poison",{439471}},
+            {"Wound Poison",{13218,13222,13223,13224}},
+           },
+           PRIEST={
+            {"Blackout",{15269}},
+            {"Chastise",{1277331,1277332,1277333,1277334,1277335}},
+            {"Confounding Flash",{1277455}},
+            {"Devouring Plague",{2944,19276,19277,19278,19279,19280}},
+            {"Eye of the Void: Curse of Shadow",{402791}},
+            {"Eye of the Void: Curse of the Elements",{402792}},
+            {"Hex of Weakness",{9035,19281,19282,19283,19284,19285}},
+            {"Holy Fire",{14914,15261,15262,15263,15264,15265,15266,15267}},
+            {"Homunculi: Cripple",{402808}},
+            {"Homunculi: Demoralize",{402811}},
+            {"Mind Control",{605,10911,10912}},
+            {"Mind Flay",{15407,17311,17312,17313,17314,18807}},
+            {"Mind Soothe",{453,8192,10953}},
+            {"Mind Spike",{431655}},
+            {"Psychic Scream",{8122,8124,10888,10890}},
+            {"Shackle Undead",{9484,9485,10955}},
+            {"Shadow Weaving",{15258}},
+            {"Shadow Word: Pain",{589,594,970,992,2767,10892,10893,10894}},
+            {"Silence",{15487}},
+            {"Starshards",{10797,19296,19299,19302,19303,19304,19305}},
+            {"Touch of Weakness",{2943,19249,19251,19252,19253,19254}},
+            {"Vampiric Embrace",{15286}},
+            {"Vampiric Touch",{402668}},
+            {"Void Plague",{425204}},
+           },
+           SHAMAN={
+            {"Earthbind",{3600}},
+            {"Flame Shock",{8050,8052,8053,10447,10448,29228}},
+            {"Frost Shock",{8056,8058,10472,10473}},
+            {"Frostbrand Attack",{8034,8037,10458,16352,16353}},
+            {"Stormstrike",{17364}},
+            {"Earth Shock (Taunt)",{408681,408683,408685,408687,408688,408689,408690,408693,1219379,1220744,1220746,1220747,1220748,1220749,1220750,1220751}},
+           },
+           MAGE={
+            {"Blast Wave",{11113,13018,13019,13020,13021}},
+            {"Chilled",{6136,7321,12484}},
+            {"Cone of Cold",{120,8492,10159,10160,10161}},
+            {"Fire Vulnerability",{22959}},
+            {"Fireball",{133,143,145,3140,8400,8401,8402,10148,10149,10150,10151,25306}},
+            {"Frost Nova",{122,865,6131,10230}},
+            {"Frostbite",{12494}},
+            {"Frostbolt",{116,205,837,7322,8406,8407,8408,10179,10180,10181,25304}},
+            {"Frostfire Bolt",{401502,1237312,1237313}},
+            {"Ignite",{412538,412545,12654}},
+            {"Impact",{12355}},
+            {"Improved Counterspell",{18469}},
+            {"Living Bomb",{400613}},
+            {"Polymorph",{118,12824,12825,12826,28270,28271,28272}},
+            {"Pyroblast",{11366,12505,12522,12523,12524,12525,12526,18809}},
+            {"Spellfrost Bolt",{412532}},
+            {"Winter's Chill",{12579}},
+           },
+           WARLOCK={
+            {"Aftermath",{18118}},
+            {"Bane of Agony",{980,1014,6217,11711,11712,11713}},
+            {"Bane of Doom",{603}},
+            {"Bane of Havoc",{1225228}},
+            {"Banish",{710,18647}},
+            {"Corruption",{172,6222,6223,7648,11671,11672,25311}},
+            {"Curse of Exhaustion",{18223}},
+            {"Curse of Idiocy",{1010}},
+            {"Curse of Recklessness",{704,7658,7659,11717}},
+            {"Curse of Shadow",{402791}},
+            {"Curse of Tongues",{1714,11719}},
+            {"Curse of Weakness",{702,1108,6205,7646,11707,11708}},
+            {"Curse of the Elements",{440892,1311676,1311677,1311680}},
+            {"Death Coil",{6789,17925,17926}},
+            {"Demon Charge",{7922}},
+            {"Demonic Howl",{412789}},
+            {"Drain Life",{689,699,709,7651,11699,11700,403677,403685,403686,403687,403688,403689}},
+            {"Drain Mana",{5138,6226,11703,11704}},
+            {"Drain Soul",{1120,8288,8289,11675}},
+            {"Fear",{5782,6213,6215}},
+            {"Howl of Terror",{5484,17928}},
+            {"Immolate",{348,707,1094,2941,11665,11667,11668,25309}},
+            {"Menace",{403828}},
+            {"Seduction",{6358}},
+            {"Shadow Vulnerability",{17794}},
+            {"Shadowburn",{17877,18867,18868,18869,18870,18871}},
+            {"Shadowflame",{426320}},
+            {"Siphon Life",{18265,18879,18880,18881}},
+            {"Spell Lock",{24259}},
+            {"Subjugate Demon",{1098,11725,11726}},
+            {"Wrack",{1316697}},
+           },
+           DRUID={
+            {"Bash",{5211,6798,8983}},
+            {"Challenging Roar",{5209}},
+            {"Demoralizing Roar",{99,1735,9490,9747,9898}},
+            {"Entangling Roots",{339,1062,5195,5196,9852,9853}},
+            {"Faerie Fire",{770,778,6950,9749,9907,16857,17390,17391,17392}},
+            {"Feral Charge",{19675,16979,1238122,414923}},
+            {"Growl",{6795}},
+            {"Hibernate",{2637,18657,18658}},
+            {"Improved Starfire",{16922}},
+            {"Insect Swarm",{5570,24974,24975,24976,24977}},
+            {"Lacerate",{414644,1235826,1235827,1328616,1328617}},
+            {"Hurricane",{1278759,1278965,1278968}},
+            {"Moonfire",{8921,8924,8925,8926,8927,8928,8929,9833,9834,9835}},
+            {"Pounce",{9005,9823,9827}},
+            {"Pounce Bleed",{9007,9824,9826}},
+            {"Rake",{1822,1823,1824,9904}},
+            {"Rip",{1079,9492,9493,9752,9894,9896}},
+            {"Soothe Animal",{2908,8955,9901}},
+            {"Sunfire",{414684,414687,414689}},
+           },
+          }
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Catalog.lua <<'END_RASPUI_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          if Suite.legacy.Debuffs then return end
+          local R=Suite.Debuffs
+          R.catalog={}
+          R.index={}
+          function R.add(id,group,alias)
+           if R.index[id] then return R.index[id] end
+           local info=C_Spell.GetSpellInfo(id)
+           if not info then return end
+           local item={id=id,group=group,name=info.name,icon=info.iconID,alias=alias or ""}
+           R.index[id]=item
+           table.insert(R.catalog,item)
+           return item
+          end
+          R.defaults={11597,9907,1311680,11581,11556,20355,14325}
+          function R.load()
+           local function group(k,ids)
+            for _,id in ipairs(ids) do R.add(id,k) end
+           end
+           R.add(11597,"Guerrero","Sunder Armor Hender armadura")
+           R.add(9907,"Druida","Faerie Fire Fuego feérico")
+           R.add(1311680,"Brujo","Curse of the Elements Maldición de los elementos")
+           R.add(11581,"Guerrero","Thunder Clap Atronar")
+           R.add(11556,"Guerrero","Demoralizing Shout Grito desmoralizador")
+           R.add(20355,"Paladín","Judgement of Wisdom Sentencia de sabiduría")
+           R.add(14325,"Cazador","Hunter's Mark Marca del cazador")
+           R.add(11198,"Pícaro","Expose Armor Exponer armadura")
+           group("Druida",{17392,9898,24977,8921,1822,1079,9005,339,2637,2908,16922,5211,6795})
+           group("Guerrero",{772,12721,12294,1715,12323,7922,12809,676,355,72,20253,20511,1161})
+           group("Pícaro",{703,1943,2818,13218,3409,5760,1833,408,2094,1776,6770,1330,18425,14251,16511})
+           group("Brujo",{402791,17794,11717,11708,11719,172,980,603,348,18265,18223,6789,5782,5484,710,6358,17800,18273,689,5138,1120,19660})
+           group("Cazador",{3043,1978,3034,5116,2974,19386,19306,19185,3355,19229,13812,13797,1265904,24579,24340,1513,19577})
+           group("Paladín",{20303,20346,20184,26017,853,20066,10326})
+           group("Sacerdote",{589,15258,19285,2944,15407,15487,8122,9484,605,10797,2096})
+           group("Mago",{12654,22959,12579,116,122,120,12494,31589,118,12355,18469})
+           group("Chamán",{8050,8056,3600,17364})
+           group(LL("Objetos"),{21992,11374})
+           for _,id in ipairs(R.db.extra) do R.add(id,"Personalizado") end
+          end
+
+          -- IDs de rangos y variantes del catálogo de Naowh Forever 2.6.0 (build 70790).
+          R.ranks={
+           [703]={8631,8632,8633,11289,11290}, [1943]={8639,8640,11273,11274,11275},
+           [2818]={2819,11353,11354,25349}, [13218]={13222,13223,13224},
+           [408]={8643}, [1776]={1777,8629,11285,11286}, [6770]={2070,11297}, [16511]={17347,17348},
+           [11597]={7386,7405,8380,11596,11597,11971,13444,15502,15572,16145,21081,24317,25051,27991,365663},
+           [11556]={1160,6190,11554,11555,11556,13730,16244,19778,23511,27579},
+           [11581]={6343,8198,8204,8205,11580,11581,13532,413589,461810,461826,461827,461828,461829,461830},
+           [11198]={8647,8649,8650,11197,11198},
+           [9907]={770,778,6950,9749,9907,13424,13752,16498,20656,21670,1288561,1289452},
+           [9898]={99,1735,9490,9747,9898,10968,15727,15971,20753,27551},
+           [11717]={704,7658,7659,11717,16231,1225841},
+           [1311680]={402792,440892,1311676,1311677,1311680},
+           [402791]={402791},
+           [17794]={17794},
+           [14325]={1130,14323,14324,14325,1213268},
+           [20355]={20186,20354,20355,25757},
+           [20346]={20185,20344,20345,20346,25752,28775},
+           [20303]={20188,20300,20301,20302,20303,21183,25942,456496},
+           [15258]={15257,15258},
+           [12579]={11180,12579},
+           [22959]={22959},
+          }
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Personal.lua <<'END_RASPUI_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          local L=Suite.L or function(key) return key end
+          if Suite.legacy.Debuffs then return end
+          local R=Suite.Debuffs
+          local names={ROGUE="Pícaro",WARRIOR="Guerrero",PALADIN="Paladín",DRUID="Druida",HUNTER="Cazador",MAGE="Mago",WARLOCK="Brujo",PRIEST="Sacerdote",SHAMAN="Chamán"}
+          local list,examples={},{}
+          local cfg,group,anchor,live,preview,active,editing
+          local function position(f)
+           R.placeBar("RUIPersonal",f,cfg,"TOPLEFT")
+          end
+          function R.initPersonal()
+           local _,key=UnitClass("player")
+           group=(LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[key]) or names[key] or key
+           local d=R.db
+           d.personal=d.personal or {}
+           d.personal[key]=d.personal[key] or {enabled=true,off={},x=-410,y=-105}
+           cfg=d.personal[key]
+           cfg.off=cfg.off or {}
+           if cfg.missing==nil then cfg.missing=true end
+           if cfg.allOwn==nil then cfg.allOwn=false end
+           list={}
+           local assigned={}
+           for _,g in ipairs(R.personalCatalog[key] or {}) do
+            local info,id
+            local ids={}
+            for _,spellID in ipairs(g[2]) do
+             local spell=C_Spell.GetSpellInfo(spellID)
+             if spell and not assigned[spellID] then
+              assigned[spellID]=true
+              ids[#ids+1]=spellID
+              if not id then id,info=spellID,spell end
+             end
+            end
+            if id then
+             -- Keep previous choices even where the representative rank has changed.
+             if not cfg.catalog17 then
+              for _,rank in ipairs(ids) do if cfg.off[rank] then cfg.off[id]=true end end
+             end
+             list[#list+1]={id=id,ids=ids,name=info.name,icon=info.iconID}
+            end
+           end
+           cfg.extra=cfg.extra or {}
+           for _,id in ipairs(cfg.extra) do
+            local info=C_Spell.GetSpellInfo(id)
+            if info and not assigned[id] then
+             assigned[id]=true
+             list[#list+1]={id=id,ids={id},name=info.name,icon=info.iconID}
+            end
+           end
+           cfg.catalog17=true
+           table.sort(list,function(a,b) return a.name<b.name end)
+           anchor=CreateFrame("Frame","RUIPersonal",UIParent) R.personalCfg=cfg R.personalList=list
+           anchor:SetClampedToScreen(true)
+           preview=CreateFrame("Frame",nil,UIParent)
+           preview:Hide()
+           preview:SetScript("OnUpdate",function()
+            if not editing then return end
+            local now=GetTime()
+            for _,f in ipairs(examples) do if f.ends then R.previewTick(f,now) end end
+           end)
+          end
+          function R.personalTarget(changed)
+           if not anchor then return end
+           if R.locked() then editing=false preview:Hide() end
+           if changed and active then live:UpdateAllAuras() end
+           local show=active and not editing and UnitExists("target")
+           if show then
+            local attack=UnitCanAttack("player","target")
+            if not (issecretvalue and issecretvalue(attack)) then show=attack end
+           end
+           anchor:SetAlpha(show and 1 or 0)
+          end
+          function R.personalApply(w,h)
+           local d=R.db
+           local selected,n={},0
+           for _,a in ipairs(list) do
+            if not cfg.off[a.id] then
+             n=n+1
+             selected[n]=a
+             if editing then
+              local f=examples[n]
+              if not f then
+               f=CreateFrame("Frame",nil,preview)
+               examples[n]=f R.decorate(f) f.cd:Hide()
+              end
+              R.layout(f,w,h)
+              f.tex:SetTexture(a.icon)
+              f.hideMissing=cfg.allOwn or not R.keepMissing(cfg,a.id)
+              f.tex:SetDesaturated(false)
+              f.tex:SetVertexColor(1,1,1)
+              f.ends=GetTime()+(n==1 and 90 or ((n*7+13)%30)+1)
+              f.stack:SetText(d.stacks and n==1 and "3" or "")
+              R.previewTick(f,GetTime())
+              local x,y=R.coords(n,d)
+              f:ClearAllPoints()
+              f:SetPoint("TOPLEFT",preview,"TOPLEFT",x*(w+d.gx),-y*(h+d.gy))
+              f:Show()
+             end
+            end
+           end
+           for i=n+1,#examples do examples[i].ends=nil examples[i]:Hide() end
+           local cols,rows=math.min(d.wrap,math.max(n,1)),math.max(1,math.ceil(n/d.wrap))
+           if d.vertical then cols,rows=rows,cols end
+           anchor:SetSize(cols*(w+d.gx)-d.gx,rows*(h+d.gy)-d.gy)
+           preview:SetSize(anchor:GetWidth(),anchor:GetHeight())
+           position(anchor) position(preview)
+           preview:SetShown(editing and n>0 or false)
+           live=R.personalNative(anchor,selected,cfg)
+           active=live~=nil
+          end
+          function R.setPersonalPreview(on)
+           editing=on and not R.locked() or false
+           if not editing and preview then preview:Hide() end
+           R.apply()
+          end
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Typography.lua <<'END_RASPUI_SOURCE'
+          local LL=RASPUIShared.L or function(key) return key end
+          if not RASPUIShared.enabled("Debuffs") then return end
+          local packageName = ...
+          local Suite = _G.RASPUIShared
+          if Suite.legacy.Debuffs then return end
+          local addon,R=packageName,Suite.Debuffs
+          local flags={"","OUTLINE","THICKOUTLINE"}
+          function R.fontList() return {"RASPUI"} end
+          function R.setGlobalFont(t,size,outline)
+           if t:SetFont(Suite.font,size,flags[outline] or "OUTLINE")==false then t:SetFontObject(GameFontHighlight) end
+          end
+          local colors={{1,1,1},{1,.83,.3},{.35,.92,.84},{.45,.8,1},{1,.5,.18},{.7,1,.45}}
+          local positions={"CENTER","BOTTOMRIGHT","TOPRIGHT","BOTTOMLEFT","TOPLEFT","BOTTOM","TOP"}
+          function R.ink(k)
+           local c=colors[R.db[k..LL("Color")]]
+           return c[1],c[2],c[3]
+          end
+          function R.letter(t,k,w,h)
+           local d=R.db
+           local point=positions[d[k.."Pos"]]
+           local x=point:find("LEFT") and 2 or point:find("RIGHT") and -2 or 0
+           local y=point:find("TOP") and -1 or point:find("BOTTOM") and 1 or 0
+           t:ClearAllPoints()
+           t:SetPoint(point,x,y)
+           local size=k=="time" and d.font or d.stackSize
+           R.setGlobalFont(t,math.min(size,math.floor(h*.8)),d[k.."Edge"])
+           t:SetTextColor(R.ink(k))
+           t:SetShadowColor(0,0,0,1)
+           local a=d[k.."Shadow"] and 1 or 0
+           t:SetShadowOffset(a,-a)
+           t:SetJustifyH(x==2 and "LEFT" or x==-2 and "RIGHT" or "CENTER")
+           t:SetWidth(0)
+           t:SetWordWrap(false)
+          end
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Debuffs/Options.lua <<'END_RASPUI_SOURCE'
+          local S=RASPUIShared
+          if not S.enabled("Debuffs") or S.legacy.Debuffs then return end
+          local R=S.Debuffs
+          local function tr(es,en)
+           if S.locale=="enUS" then return en end
+           return S.L and S.L(es) or es
+          end
+          local gold,mint,white="ffd181","54e4d3","f6f7fa"
+          local state={{q="",page=1},{q="",page=1}}
+          local personalTest=false
+          local keys={"RUITarget","RUIPersonal","RaspuRaidDebuffsMarkers"}
+          function R.preview(on)
+           if on and R.locked() then return end
+           R.edit=on
+           R.change()
+          end
+          function S.debuffPageExit()
+           S.debuffTab=nil
+           if personalTest then personalTest=false R.setPersonalPreview(false) end
+           if R.edit then R.preview(false) end
+          end
+          function R.openOptions(i)
+           if S.selectPanel then S.selectPanel("Debuffs",i and i<=3 and i or 1) end
+          end
+          function R.toggle() R.openOptions(1) end
+          S.openDebuffs=R.toggle
+          function R.refreshOptions()
+           if S.dashboard and S.dashboard:IsShown() and S.activePanel=="Debuffs" then S.refreshDashboard() end
+          end
+          local function move(tab)
+           if InCombatLockdown() or (tab<3 and R.locked()) then return end
+           local key=keys[tab]
+           if tab==3 then R.layoutMarkers() else R.apply() end
+           if not _G[key] then return end
+           S.dashboard:Hide()
+           local function back() if not InCombatLockdown() then R.openOptions(tab) end end
+           if not S.editDebuffBar(key,back) then back() end
+          end
+          R.moveWithGrid=function(_,i) move(i) end
+          local function reposition(i)
+           local f=_G[keys[i]]
+           if not f then return end
+           if i==3 then
+            S.cfg.layout[keys[i]]={x=0,y=265*UIParent:GetEffectiveScale(),z=f:GetScale()}
+           elseif i==1 then
+            R.setBarOrigin(keys[i],f,-f:GetWidth()*f:GetScale()/2,-225)
+           else
+            local t=_G.RUITarget
+            local x,y=R.db.x,R.db.y
+            if t and t:GetLeft() and t:GetTop() then
+             x=t:GetLeft()*t:GetScale()-UIParent:GetWidth()/2
+             y=t:GetTop()*t:GetScale()-UIParent:GetHeight()/2
+            end
+            R.setBarOrigin(keys[i],f,x,y+R.db.size+16)
+           end
+          end
+          local function paintIcon(b,a)
+           local icon=b.icon
+           icon:SetShown(a and (a.icon or a.raid) and true or false)
+           b.caption:SetText(a and a.text or "")
+           if not a then return end
+           if a.raid then
+            icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+            SetRaidTargetIconTexture(icon,a.id)
+           elseif a.icon then
+            icon:SetTexture(a.icon)
+            icon:SetTexCoord(.08,.92,.08,.92)
+           end
+          end
+          local function eyeButton(row,layer)
+           local e=CreateFrame("Button",nil,row)
+           e:SetSize(26,26) e:SetPoint("RIGHT",-47,0)
+           local open,closed={},{}
+           local function stroke(list,x,y,x2,y2)
+            local t=e:CreateLine(nil,"ARTWORK")
+            t:SetThickness(1.35)
+            t:SetStartPoint("CENTER",e,x,y)
+            t:SetEndPoint("CENTER",e,x2,y2)
+            if list==open then t:SetColorTexture(.33,.89,.83,1)
+            else t:SetColorTexture(.67,.72,.74,1) end
+            list[#list+1]=t
+           end
+           for sign=-1,1,2 do
+            for x=-8,6,2 do
+             local function arc(u) return sign*4.5*(1-(u/8)^2) end
+             stroke(open,x,arc(x),x+2,arc(x+2))
+             if sign<0 then stroke(closed,x,arc(x)+2,x+2,arc(x+2)+2) end
+            end
+           end
+           for x=-5,5,5 do
+            local y=2-4.5*(1-(x/8)^2)
+            stroke(closed,x,y,x*1.22,y-2.2)
+           end
+           local p=e:CreateTexture(nil,"ARTWORK")
+           p:SetTexture("Interface\\AddOns\\RASPUI\\Circle")
+           p:SetSize(4.5,4.5) p:SetPoint("CENTER") p:SetVertexColor(.33,.89,.83)
+           open[#open+1]=p
+           function e:draw(keep)
+            for _,t in ipairs(open) do t:SetShown(keep) end
+            for _,t in ipairs(closed) do t:SetShown(not keep) end
+           end
+           e:SetScript("OnEnter",function()
+            if layer.from or not row.item or not GameTooltip then return end
+            layer.owner=e GameTooltip:SetOwner(e,"ANCHOR_RIGHT")
+            GameTooltip:SetText(row.item.keep and tr("Ausente en gris","Gray when missing") or tr("Solo activo","Active only"))
+            GameTooltip:AddLine(tr("Haz clic para cambiar la visibilidad al faltar el efecto.","Click to change visibility when the effect is missing."),1,1,1,true)
+            GameTooltip:Show()
+           end)
+           e:SetScript("OnLeave",function() if GameTooltip and GameTooltip:IsOwned(e) then GameTooltip:Hide() end end)
+           e:SetScript("OnClick",function()
+            if not layer.from and layer.click and row.item then layer.click(row.item,true) end
+           end)
+           return e
+          end
+          local function dragList(ui,items,markers,click,commit)
+           local layer=ui.mount(markers and "raidMarks" or "raidAuras")
+           local rows=layer.rows
+           local w,h=markers and 38 or 452,markers and 38 or 32
+           local function paint(b,a,gap)
+            b.item=a
+            b.bg:SetColorTexture(gap and .08 or .14,gap and .34 or .16,gap and .33 or .17,1)
+            paintIcon(b,a)
+            if gap then b.icon:Hide() b.caption:SetText("") end
+            if not markers then
+             b.name:SetText(not gap and a.name or "")
+             b.idText:SetText(not gap and tostring(a.id) or "")
+             b.eye:SetShown(not gap) b.eye:draw(a.keep)
+             b.knob:SetShown(not gap)
+             b.knob:draw()
+             b.icon:SetDesaturated(not a.on)
+            end
+           end
+           if not rows then
+            rows={} layer.rows=rows
+            local ghost=CreateFrame("Frame",nil,layer)
+            ghost:SetFrameStrata("TOOLTIP") ghost:SetSize(30,30) ghost:EnableMouse(false)
+            ghost.icon=ghost:CreateTexture(nil,"ARTWORK") ghost.icon:SetAllPoints()
+            ghost.caption=ghost:CreateFontString(nil,"OVERLAY","GameFontNormal") ghost.caption:SetPoint("CENTER")
+            ghost:Hide()
+            local function at()
+             for i,b in ipairs(rows) do if b:IsVisible() and b:IsMouseOver() then return i end end
+            end
+            local function showOrder(to)
+             local from=layer.from
+             for i,a in ipairs(layer.data) do
+              local j=i
+              if to and from then
+               if i>=from and i<to then j=i+1 elseif i>to and i<=from then j=i-1 end
+              end
+              paint(rows[i],layer.data[j],to==i)
+             end
+            end
+            local function cancel()
+             ghost:Hide() layer.from=nil layer.to=nil
+            end
+            layer:SetScript("OnHide",function() cancel() if GameTooltip and GameTooltip:GetOwner() and layer.owner==GameTooltip:GetOwner() then GameTooltip:Hide() end end)
+            ghost:SetScript("OnUpdate",function()
+             local x,y=GetCursorPosition()
+             local z=ghost:GetEffectiveScale()
+             ghost:ClearAllPoints() ghost:SetPoint("CENTER",UIParent,"BOTTOMLEFT",x/z,y/z)
+             local to=at()
+             if to~=layer.to then layer.to=to showOrder(to) end
+            end)
+            for n=1,(markers and 11 or 10) do
+             local i=n
+             local b=CreateFrame("Button",nil,layer)
+             rows[i]=b
+             b:SetPoint("TOPLEFT",layer,"TOPLEFT",markers and 245+(i-1)*45 or 602,markers and -372 or -208-(i-1)*34)
+             b:SetSize(w,h)
+             b.bg=b:CreateTexture(nil,"BACKGROUND") b.bg:SetAllPoints()
+             b.icon=b:CreateTexture(nil,"ARTWORK") b.icon:SetSize(markers and 30 or 24,markers and 30 or 24)
+             b.icon:SetPoint("LEFT",4,0)
+             b.caption=b:CreateFontString(nil,"OVERLAY","GameFontNormal")
+             b.caption:SetPoint("CENTER") b.caption:SetFont(S.font,16,"")
+             if not markers then
+              b.name=b:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+              b.name:SetFont(S.font,14,"") b.name:SetPoint("LEFT",36,0) b.name:SetWidth(234)
+              b.name:SetJustifyH("LEFT") b.name:SetWordWrap(false)
+              b.idText=b:CreateFontString(nil,"OVERLAY","GameFontHighlight")
+              b.idText:SetFont(S.font,13,"") b.idText:SetPoint("RIGHT",-80,0)
+              b.idText:SetTextColor(.65,.73,.75)
+              b.eye=eyeButton(b,layer)
+              b.knob=R.switch(b,w-39,8,function() return b.item and b.item.on end,function()
+               if not layer.from and layer.click and b.item then layer.click(b.item) end
+              end)
+             end
+             b:RegisterForDrag("LeftButton")
+             b:SetScript("OnMouseDown",function() b.dragged=false end)
+             b:SetScript("OnClick",function() if not b.dragged and layer.click then layer.click(b.item) end end)
+             b:SetScript("OnEnter",function()
+              if layer.from or not b.item or not GameTooltip then return end
+              layer.owner=b GameTooltip:SetOwner(b,"ANCHOR_RIGHT") GameTooltip:SetText(b.item.name)
+              if b.item.ids then GameTooltip:AddLine(table.concat(b.item.ids,", "),1,1,1,true) end
+              GameTooltip:Show()
+             end)
+             b:SetScript("OnLeave",function() if GameTooltip and GameTooltip:IsOwned(b) then GameTooltip:Hide() end end)
+             b:SetScript("OnDragStart",function()
+              if R.locked() then return end
+              b.dragged=true layer.from=i layer.to=i
+              if GameTooltip then GameTooltip:Hide() end
+              ghost:ClearAllPoints() ghost:SetPoint("CENTER",b,"CENTER")
+              paintIcon(ghost,layer.data[i]) showOrder(i) ghost:Show()
+             end)
+             b:SetScript("OnDragStop",function()
+              if layer.from~=i then return end
+              local to=at()
+              cancel() showOrder(nil)
+              if to and to~=i and not R.locked() then layer.commit(layer.data[i].id,layer.data[to].id) end
+             end)
+            end
+           end
+           layer.data=items layer.click=click layer.commit=commit
+           for i,b in ipairs(rows) do b:SetShown(items[i]~=nil) if items[i] then paint(b,items[i],false) end end
+          end
+          local function render(ui,tab)
+           if not ui.mount then ui.line(145,tr("Actualiza el núcleo RASPUI a 2.0.71.","Update RASPUI core to 2.0.71.")) return end
+           if not R.db or not R.personalCfg or not R.db.markers then ui.line(145,"RASPUI · /reload") return end
+           S.debuffTab=tab
+           local d=R.db
+           local mine=tab==2
+           local c=mine and R.personalCfg or tab==3 and d.markers or d
+           local function label(x,y,w,s,color) ui.label(x,y,w,26,s,15,color or white) end
+           local function btn(x,y,s,fn,max)
+            local w=ui.fit(s,max or (1064-x),26,16)
+            ui.btn(x,y,w,s,fn)
+            return x+w+7
+           end
+           local function update()
+            if tab==3 then R.layoutMarkers() else R.change() end
+            ui.status(R.locked() and tr("Los cambios se aplicarán al salir de combate.","Changes will apply after combat.") or "")
+            ui.refresh()
+           end
+           local function toggle(x,y,text,obj,k,after)
+            local width=ui.fit(text,235,0,9,nil,15)
+            label(x,y,width,text)
+            ui.btn(x+width,y,42,obj[k] and "On" or "Off",function()
+             obj[k]=not obj[k] if after then after() end update()
+            end)
+           end
+           local function step(y,k,name,min,max,obj)
+            obj=obj or c
+            label(244,y,200,name)
+            local function delta(x) obj[k]=math.max(min,math.min(max,obj[k]+x)) update() end
+            btn(446,y,"−",function() delta(-1) end)
+            ui.label(475,y,42,26,tostring(obj[k]),15,mint,"CENTER")
+            btn(520,y,"+",function() delta(1) end)
+           end
+           local function barControls(y)
+            local x=244
+            if tab~=3 then
+             local test=(mine and personalTest) or (not mine and R.edit)
+             x=btn(x,y,test and tr("Finalizar","Finish") or tr("Probar","Preview"),function()
+              if R.locked() then return end
+              if mine then personalTest=not personalTest R.setPersonalPreview(personalTest) else R.preview(not R.edit) end
+              ui.refresh()
+             end)
+            end
+            x=btn(x,y,tr("Mover","Move"),function() move(tab) end)
+            btn(x,y,tr("Recolocar","Reset position"),function() if not R.locked() then reposition(tab) update() end end)
+           end
+           if tab==3 then
+            ui.box(229,128,337,205,"1e2225","343a3e")
+            toggle(244,140,tr("Barra de marcas","Marker bar"),c,"enabled")
+            step(179,"size",tr("Tamaño","Size"),14,48)
+            step(214,"gap",tr("Separación","Spacing"),0,24)
+            step(249,"seconds",tr("Pull en segundos","Pull in seconds"),3,60)
+            barControls(292)
+            label(594,138,430,tr("Controles de banda","Raid controls"),gold)
+            local help=S.locale=="enUS" and {"Left-click to mark a unit.","Right-click to place a world marker.","Clear removes unit marks. Right-click clears world markers.","R checks readiness. Right-click checks roles.","Click the timer to start. Right-click to cancel."} or {"Clic izquierdo para marcar una unidad.","Clic derecho para colocar una marca en el mundo.","Borrar quita las marcas de unidad. Clic derecho para las flotantes.","R comprueba si están listos. Clic derecho para los roles.","Pulsa el tiempo para iniciar la cuenta. Clic derecho para cancelar."}
+            for i,t in ipairs(help) do label(594,144+i*29,466,t) end
+            label(245,339,730,tr("Arrastra los iconos para ordenar la barra","Drag icons to reorder the bar"),mint)
+            local items={}
+            local names={tr("Estrella","Star"),tr("Círculo","Circle"),tr("Diamante","Diamond"),tr("Triángulo","Triangle"),tr("Luna","Moon"),tr("Cuadrado","Square"),tr("Cruz","Cross"),tr("Calavera","Skull"),tr("Borrar","Clear"),tr("Listos","Ready"),"Pull"}
+            for i,id in ipairs(c.order) do
+             items[i]={id=id,name=names[id],raid=id<9,icon=id==9 and "Interface\\Buttons\\UI-GroupLoot-Pass-Up" or nil,text=id==10 and "R" or id==11 and (R.clockText and R.clockText(c.seconds) or tostring(c.seconds)) or ""}
+            end
+            dragList(ui,items,true,nil,function(a,b) if R.moveOrder(c.order,a,b) then update() end end)
+            btn(245,432,tr("Restaurar orden","Reset order"),function() c.order={1,2,3,4,5,6,7,8,9,10,11} update() end)
+            return
+           end
+           local st=state[tab]
+           ui.box(229,128,344,469,"1e2225","343a3e")
+           if not mine then
+            local shapes={tr("Cuadrado","Square"),tr("Rectangular","Rectangle"),tr("Circular","Circle")}
+            local x=btn(244,140,shapes[d.shape],function() d.shape=d.shape%3+1 update() end)
+            btn(x,140,d.vertical and tr("Por columnas","Columns") or tr("Por filas","Rows"),function() d.vertical=not d.vertical update() end)
+            step(178,"size",tr("Tamaño del icono","Icon size"),16,80)
+            step(211,"wrap",d.vertical and tr("Filas por columna","Rows per column") or tr("Columnas por fila","Columns per row"),1,40)
+            step(244,"gx",tr("Espacio horizontal","Horizontal gap"),0,40)
+            step(277,"gy",tr("Espacio vertical","Vertical gap"),0,40)
+            step(310,"dim",tr("Brillo ausentes (%)","Missing brightness (%)"),0,100)
+            step(343,"font",tr("Tamaño del tiempo","Timer size"),8,32)
+            step(376,"stackSize",tr("Tamaño de cargas","Stack size"),8,32)
+            step(409,"warn",tr("Aviso rojo (s)","Warning (s)"),0,30)
+            toggle(244,450,tr("Tiempo","Timer"),d,"timer")
+            toggle(406,450,tr("Cargas","Stacks"),d,"stacks")
+            toggle(244,483,tr("Borde negro","Black border"),d,"border")
+
+
+            toggle(244,516,tr("Todos los activos","All active"),d,"all")
+           else
+            label(244,141,298,UnitClass("player"),gold)
+            toggle(244,183,tr("Barra personal","Personal bar"),c,"enabled")
+
+            toggle(244,259,tr("Todos mis efectos","All my effects"),c,"allOwn")
+            label(244,320,310,tr("Diseño compartido con Debuffs","Layout shared with Debuffs"),mint)
+            btn(244,358,tr("Ajustar diseño","Edit layout"),function() ui.select(1) end)
+           end
+           barControls(557)
+           local list=mine and R.personalList or R.catalog
+           local function enabled(a) if mine then return not c.off[a.id] end return d.selected[a.id] end
+           local function set(a,on)
+            if mine then c.off[a.id]=not on or nil c.allOwn=false else d.selected[a.id]=on or nil d.all=false end
+           end
+           local filtered,total={},0
+           for _,a in ipairs(list) do
+            local on=enabled(a)
+            if on then total=total+1 end
+            local text=table.concat({a.name,a.id,a.group or "",a.alias or "",a.ids and table.concat(a.ids," ") or ""}," "):lower()
+            if (not st.only or on) and text:find(st.q:lower(),1,true) then filtered[#filtered+1]=a end
+           end
+           local pages=math.max(1,math.ceil(#filtered/10))
+           st.page=math.min(st.page,pages)
+           local function input(key,x,y,w,value,fn)
+            local e=ui.field(key,x-221,y-119,w,value)
+            e:SetScript("OnEnterPressed",function() e:ClearFocus() fn(e) end)
+            return e
+           end
+           local function search(e) st.q=e:GetText() st.page=1 ui.refresh() end
+           local q=input("q",602,134,158,st.q,search)
+           local x=btn(770,134,tr("Buscar","Search"),function() q:ClearFocus() search(q) end)
+           x=btn(x,134,st.only and tr("Ver todos","Show all") or tr("Elegidos","Selected"),function() st.only=not st.only st.page=1 ui.refresh() end)
+           label(x,134,1060-x,total.." / "..#list,mint)
+           local function batch(value)
+            for _,a in ipairs(filtered) do set(a,value) end
+            update()
+           end
+           x=btn(602,170,tr("Todos","All"),function() batch(true) end)
+           x=btn(x,170,tr("Ninguno","None"),function() batch(false) end)
+           if not mine then x=btn(x,170,tr("Por defecto","Defaults"),function() d.selected={} for _,id in ipairs(R.defaults) do d.selected[id]=true end d.all=false update() end) end
+           btn(x,170,tr("Restaurar orden","Reset order"),function() R.restoreOrder(tab) update() end)
+           local items={}
+           for i=(st.page-1)*10+1,math.min(#filtered,st.page*10) do
+            local a=filtered[i]
+            items[#items+1]={id=a.id,name=a.name,icon=a.icon,ids=a.ids,on=enabled(a),keep=R.keepMissing(c,a.id)}
+           end
+           if #items==0 then label(602,210,410,tr("No hay coincidencias","No matches"),gold) end
+           dragList(ui,items,false,function(a,eye)
+            if eye then
+             c.visibility=c.visibility or {}
+             c.visibility[a.id]=not a.keep
+             if mine then c.allOwn=false else c.all=false end
+            else set(a,not a.on) end
+            update()
+           end,function(a,b) if R.reorderAura(tab,a,b) then update() end end)
+           local function add(e)
+            local id=tonumber(e:GetText())
+            local info=id and id>0 and id<=2147483647 and id%1==0 and C_Spell.GetSpellInfo(id)
+            if not info then ui.status(tr("ID de hechizo no válido","Invalid spell ID")) ui.refresh() return end
+            if mine then
+             local found
+             for _,a in ipairs(list) do for _,v in ipairs(a.ids) do if v==id then found=a end end end
+             if not found then
+              found={id=id,ids={id},name=info.name,icon=info.iconID}
+              table.insert(list,found) table.insert(c.extra,id)
+             end
+             set(found,true)
+            else
+             local existing=R.index[id]
+             local a=R.add(id,"Personalizado")
+             if not a then return end
+             if not existing then table.insert(d.extra,id) end
+             set(a,true)
+            end
+            e:SetText("") e:ClearFocus() q:SetText(tostring(id)) st.q=tostring(id) st.only=false st.page=1 update()
+           end
+           label(602,557,23,"ID",gold)
+           local idbox=input("spell",628,557,100,"",add)
+           idbox:SetMaxLetters(10)
+           btn(736,557,tr("Añadir","Add"),function() add(idbox) end)
+           btn(912,557,"‹",function() st.page=math.max(1,st.page-1) ui.refresh() end)
+           ui.label(942,557,76,26,st.page.." / "..pages,14,white,"CENTER")
+           btn(1021,557,"›",function() st.page=math.min(pages,st.page+1) ui.refresh() end)
+           ui.label(769,605,290,24,tr("Arrastra para cambiar el orden","Drag to reorder"),14,mint,"RIGHT")
+          end
+          S.registerPanel("Debuffs",tr("Herramientas de banda","Raid Tools"),S.compactRaid and {"Debuffs","Personal","Markers","Pull","Roster","Auto Repair"} or {"Debuffs","Personal","Markers","RASPUI 2.0.71","Pull","Roster","Auto Repair"},render)
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/RASPUI_Debuffs.toc <<'END_RASPUI_SOURCE'
+          ## Interface: 16001, 16002
+          ## Title: RASPUI - Debuffs and markers
+          ## Title-esES: RASPUI - Debuffs y marcas
+          ## Title-esMX: RASPUI - Debuffs y marcas
+          ## Title-frFR: RASPUI - Affaiblissements et marqueurs
+          ## Title-deDE: RASPUI - Schwächungen und Markierungen
+          ## Title-itIT: RASPUI - Penalità e indicatori
+          ## Title-ptBR: RASPUI - Penalidades e marcadores
+          ## Title-ruRU: RASPUI - Эффекты и метки
+          ## Title-koKR: RASPUI - 약화 효과 및 징표
+          ## Title-zhCN: RASPUI - 减益效果和标记
+          ## Title-zhTW: RASPUI - 減益效果與標記
+          ## Version: 2.0.72
+          ## Dependencies: RASPUI
+          Debuffs/Catalog.lua
+          Debuffs/PersonalCatalog.lua
+          Debuffs/Typography.lua
+          Debuffs/Core.lua
+          Debuffs/Native.lua
+          Debuffs/Personal.lua
+          Debuffs/Options.lua
+          Debuffs/Markers.lua
+          Order.lua
+          END_RASPUI_SOURCE
+          cat > RASPUI_Debuffs/Order.lua <<'END_RASPUI_SOURCE'
+          local S=RASPUIShared
+          if not S.enabled("Debuffs") or S.legacy.Debuffs then return end
+          local R=S.Debuffs
+          local defaults={}
+          local function spec()
+           return (select(2,UnitClass("player")) or "UNKNOWN")..":"..tostring((GetSpecialization and GetSpecialization()) or (GetActiveTalentGroup and GetActiveTalentGroup()) or 1)
+          end
+          local function config()
+           S.cfg.auras=S.cfg.auras or {}
+           local k=spec() S.cfg.auras[k]=S.cfg.auras[k] or {}
+           return S.cfg.auras[k]
+          end
+          function R.moveOrder(list,from,to,key)
+           local a,b
+           for i,v in ipairs(list) do
+            local id=key and v[key] or v
+            if id==from then a=i end
+            if id==to then b=i end
+           end
+           if not a or not b or a==b then return false end
+           table.insert(list,b,table.remove(list,a))
+           return true
+          end
+          local function sorted(l,i)
+           defaults[i]=defaults[i] or {}
+           local d=defaults[i]
+           local max=0
+           for _,n in pairs(d) do max=math.max(max,n) end
+           for _,a in ipairs(l) do if not d[a.id] then max=max+1 d[a.id]=max end end
+           local order=config()[i] or {}
+           table.sort(l,function(a,b)
+            local x,y=order[a.id] or (100000+d[a.id]),order[b.id] or (100000+d[b.id])
+            if x==y then return d[a.id]<d[b.id] end
+            return x<y
+           end)
+          end
+          local function sort()
+           if not R.personalList then return end
+           sorted(R.catalog,1) sorted(R.personalList,2)
+           R.change()
+           if R.refreshOptions then R.refreshOptions() end
+          end
+          function R.restoreOrder(i)
+           config()[i]=nil
+           sort()
+          end
+          function R.reorderAura(i,from,to)
+           local l=i==1 and R.catalog or R.personalList
+           if not R.moveOrder(l,from,to,"id") then return false end
+           local order={} for n,v in ipairs(l) do order[v.id]=n end
+           config()[i]=order
+           -- Native compact/all modes sort in game order. Fixed slots preserve the requested order.
+           local c=i==1 and R.db or R.personalCfg
+           c.manualOrder=true
+           if i==1 then c.all=false else c.allOwn=false end
+           R.change()
+           return true
+          end
+          -- Each group owns its own drag session. No cross-group drops or click after dragging.
+          function R.dragRows(rows,getID,onMove)
+           local source,sourceID,swallow
+           for _,b in ipairs(rows) do
+            b:RegisterForDrag("LeftButton")
+            b:SetScript("OnDragStart",function(self)
+             local id=getID(self)
+             if id==nil then return end
+             source,sourceID=self,id
+             swallow=self
+             self:SetAlpha(.45)
+             GameTooltip:Hide()
+            end)
+            b:SetScript("OnDragStop",function(self)
+             if source~=self then return end
+             self:SetAlpha(1)
+             local id=sourceID
+             source,sourceID=nil,nil
+             for _,dest in ipairs(rows) do
+              if dest:IsVisible() and dest:IsMouseOver() then
+               local target=getID(dest)
+               if target~=nil and target~=id then onMove(id,target) end
+               break
+              end
+             end
+            end)
+            local click=b:GetScript("OnClick")
+            if click then b:SetScript("OnClick",function(self,...)
+             if swallow==self then swallow=nil return end
+             click(self,...)
+            end) end
+            b:HookScript("OnMouseDown",function() swallow=nil end)
+            b:HookScript("OnHide",function(self)
+             if source==self then self:SetAlpha(1) source,sourceID=nil,nil end
+            end)
+           end
+          end
+          -- Compact pill-shaped switch, matching RASPUI's palette and supplied circle asset.
+          function R.switch(parent,x,y,get,change)
+           local b=CreateFrame("Button",nil,parent)
+           b:SetPoint("TOPLEFT",x,-y) b:SetSize(30,16)
+           local function circle(px,sz,layer)
+            local t=b:CreateTexture(nil,layer)
+            t:SetTexture("Interface\\AddOns\\RASPUI\\Circle")
+            t:SetSize(sz,sz) t:SetPoint("LEFT",px,0)
+            return t
+           end
+           local mid=b:CreateTexture(nil,"BACKGROUND")
+           mid:SetSize(14,16) mid:SetPoint("LEFT",8,0) mid:SetTexture("Interface/Buttons/WHITE8X8")
+           local track={circle(0,16,"BACKGROUND"),mid,circle(14,16,"BACKGROUND")}
+           local knob=circle(2,12,"ARTWORK")
+           function b:draw()
+            local on=not not get()
+            for _,t in ipairs(track) do
+             if on then t:SetVertexColor(.19,.76,.69) else t:SetVertexColor(.32,.34,.37) end
+            end
+            local target=on and 16 or 2
+            local start=b.knobX or target
+            b.knobX=start
+            if start==target then
+             knob:ClearAllPoints() knob:SetPoint("LEFT",target,0)
+             b:SetScript("OnUpdate",nil)
+            else
+             local elapsed=0
+             b:SetScript("OnUpdate",function(_,dt)
+              elapsed=math.min(.12,elapsed+dt)
+              b.knobX=start+(target-start)*elapsed/.12
+              knob:ClearAllPoints() knob:SetPoint("LEFT",b.knobX,0)
+              if elapsed>=.12 then b:SetScript("OnUpdate",nil) end
+             end)
+            end
+           end
+           if change then b:SetScript("OnClick",function() change() end)
+           else b:EnableMouse(false) end
+           return b
+          end
+          function S.order() if R.openOptions then R.openOptions(1) end end
+          S.tools.on("PLAYER_LOGIN",function() C_Timer.After(0,sort) end)
+          S.tools.on("PLAYER_SPECIALIZATION_CHANGED",function(_,unit) if unit=="player" then sort() end end)
+          S.tools.on("ACTIVE_TALENT_GROUP_CHANGED",sort)
+          END_RASPUI_SOURCE
+      - name: Compare with tested package and run interface checks
+        run: |
+          set -eu
+          cat > test72.lua <<'END_RASPUI_SOURCE'
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          function UnitClass() return "Pícaro","ROGUE" end
+          function GetCursorPosition() return 500,500 end
+          function InCombatLockdown() return false end
+          function SetRaidTargetIconTexture(t,id) t.raid=id end
+          local enabled={Debuffs=true,Roster=true,Pull=true,Repair=true}
+          local function is(k) return enabled[k] end
+          local S={cfg={active=enabled,layout={}},enabled=is,moduleAvailable=is,modules={},legacy={},font="Oswald",optionsPages={},Debuffs={},L=function(k) return k end,tools={me={repairs={}},safe=function() return true end,on=noop},playerName=function() return "Raspu Sitoh" end}
+          RASPUIShared=S
+          local en=arg[1]=="enUS"
+          GetLocale=function() return en and "enUS" or "esES" end
+          assert(loadfile("RASPUI/Locale.lua"))("RASPUI",S)
+          assert(loadfile("RASPUI/Languages/enUS.lua"))("RASPUI",S)
+          local fields={}
+          function S.field(parent,x,y,w)
+           local e=CreateFrame("EditBox",nil,parent) fields[x.."/"..y]=e return e
+          end
+          function S.home() S.showDashboard() end
+          S.optionsPages.Pull={fields={{"Duración",function() return 5 end,noop,3,60}}}
+          S.optionsPages.Repair={fields={{"Gastos",S.L("Ver historial"),function() error("docked") end}}}
+          S.money=tostring date=os.date time=os.time
+          RASPUIRosterDB={slots={{name="Raspu Sitoh",class="ROGUE",role="DAMAGER"}},capacity=20,groupNames={}}
+          local R=S.Debuffs
+          R.locked=InCombatLockdown R.change=noop R.apply=noop R.layoutMarkers=noop
+          R.db={shape=1,size=30,wrap=7,gx=3,gy=3,font=13,dim=28,warn=5,stackSize=11,selected={[2]=true},extra={},markers={enabled=true,size=22,gap=5,seconds=5,order={1,2,3,4,5,6,7,8,9,10,11}}}
+          R.catalog={} R.personalList={} R.personalCfg={off={},extra={},enabled=true}
+          for i=1,16 do
+           R.catalog[i]={id=i,name="Spell "..i,icon=100+i}
+           R.personalList[i]={id=i+20,name="Mine "..i,ids={i+20},icon=i}
+          end
+          R.index={}
+          R.setPersonalPreview=function(v) R.testing=v end
+          local ev=#all+1
+          assert(loadfile("RASPUI/DesignPreview.lua"))("RASPUI",S)
+          dofile("RASPUI_Debuffs/Order.lua")
+          dofile("RASPUI_Debuffs/Debuffs/Native.lua")
+          R.apply=noop
+          dofile("RASPUI_Debuffs/Debuffs/Typography.lua")
+          dofile("RASPUI_Debuffs/Debuffs/Options.lua")
+          local orig=print
+          print=function(t) error(t) end
+          all[ev]:emit("OnEvent","PLAYER_LOGIN")
+          local function pick(i) S.selectPanel("Debuffs",i) end
+          local function click(k)
+           for _,b in ipairs(all) do if b:IsVisible() and b.key==k then b:emit("OnClick") return b end end
+           error("missing "..k)
+          end
+          local function layer()
+           for _,v in ipairs(all) do if v.rows and v:IsVisible() then return v end end
+          end
+          local function drag(i,j,save,list)
+           local l=assert(layer()) local rows=l.rows
+           local id=list[i].id or list[i]
+           local a,b=rows[i],rows[j]
+           assert(a.width==b.width and a.icon.width==b.icon.width)
+           a:emit("OnMouseDown") a:emit("OnDragStart") b.hover=true
+           for _,f in ipairs(all) do if f.parent==l and f.scripts.OnUpdate and f.visible then f:emit("OnUpdate") end end
+           assert(l.to==j and not b.icon.visible)
+           assert((list[i].id or list[i])==id)
+           b.hover=save a:emit("OnDragStop") b.hover=false
+           assert((list[save and j or i].id or list[save and j or i])==id)
+          end
+          pick(1) assert(S.activePanel=="Debuffs" and not RaspuRaidDebuffsOptions)
+          local e=fields["407/438"] assert(e)
+          e:SetText("7") local small=e.width e:SetText("1234567890") assert(e.width>small and e.width<=100)
+          e:SetText("") assert(e.width==small)
+          local function toggleEye(n)
+           local row=layer().rows[n]
+           row.eye:emit("OnClick")
+          end
+          toggleEye(2)
+          assert(R.db.visibility[2]==false and R.db.selected[2] and not R.personalCfg.visibility)
+          layer().rows[2].knob:emit("OnClick")
+          assert(not R.db.selected[2] and R.db.visibility[2]==false)
+          layer().rows[2].knob:emit("OnClick")
+          assert(R.db.selected[2] and not R.keepMissing(R.db,2))
+          click(en and "Preview" or "Probar") assert(R.edit)
+          drag(1,3,false,R.catalog) drag(1,3,true,R.catalog)
+          click("Personal") assert(not R.edit)
+          toggleEye(4)
+          assert(R.personalCfg.visibility[24]==false and not R.personalCfg.off[24])
+          assert(R.keepMissing(R.personalCfg,2) and R.keepMissing(R.db,24))
+
+          click(en and "Preview" or "Probar") assert(R.testing)
+          drag(4,1,true,R.personalList)
+          assert(layer().rows[1].item.id==24 and layer().rows[1].item.keep==false)
+          click("Markers") assert(not R.testing)
+          local ma={} for i=1,11 do ma[i]={id=i} end
+          local l=layer() local rows=l.rows
+          rows[1]:emit("OnDragStart") rows[11].hover=true rows[1]:emit("OnDragStop") assert(R.db.markers.order[11]==1)
+          click("Pull") assert(S.activePanel=="Pull" and not layer())
+          click("Roster") assert(S.activePanel=="Roster")
+          local row
+          for _,v in ipairs(all) do if v.slot==1 and v:IsVisible() then row=v end end
+          assert(row) row:emit("OnClick") click(en and "Save" or "Guardar") assert(RASPUIRosterDB.slots[1].name=="Raspu Sitoh")
+          click("Auto Repair") assert(S.activePanel=="Repair")
+          click(S.L("Ver historial")) click(en and "Back" or "Volver")
+          local b=click("Debuffs")
+          local search=fields["381/15"]
+          search:SetText("Spell 13") search:emit("OnEnterPressed")
+          assert(layer().rows[1].item.id==13 and not layer().rows[2].visible)
+          search:SetText("") search:emit("OnEnterPressed")
+          local function listCount() return #R.personalList end
+          click("Personal")
+          C_Spell={GetSpellInfo=function(id) return {name="Test",iconID=121} end}
+          local idbox=fields["407/438"]
+          local function add(id) idbox:SetText(id) idbox:emit("OnEnterPressed") end
+          add("12345") assert(listCount()==17)
+          add("12345") assert(listCount()==17)
+          add("-1") assert(listCount()==17)
+          click("Markers")
+          click("Debuffs")
+           assert(b.width<100)
+          local f=CreateFrame("Text") R.setGlobalFont(f,13,1) assert(f.font==S.font)
+          orig("PASS 6 tabs, compact field, fonts, live drag, cancel, preview cleanup, roster, expenses")
+          dofile("RASPUI_Debuffs/Debuffs/Native.lua")
+          function W:SetDesaturated(v) self.gray=v end
+          function W:GetFrameLevel() return 1 end
+          function W:SetAllPoints(f) self.base=f end
+          local slots={}
+          function W:AddAuraSlot(k,filter,opts)
+           local slot=CreateFrame("Frame",nil,self)
+           slots[filter..k]=slot
+           opts.initializeFrame(slot)
+           return slot
+          end
+          function W:SetAuraSlotEnabled(k,on) self[k]=on end
+          function W:SetEnabled(v) self.enabled=v end
+          function UnitExists() return true end
+          function UnitCanAttack() return true end
+          C_StringUtil={CreateNumericRuleFormatter=function() return {SetBreakpoints=noop} end}
+          Enum={NumericRuleFormatRounding={Up=1,Down=2}}
+          R.layout=noop R.placeBar=noop R.coords=function(i) return i-1,0 end
+          R.decorate=function(b)
+           for _,n in ipairs({"tex","bg","cd","time","stack"}) do b[n]=CreateFrame("Frame",nil,b) end
+          end
+          local anchor=CreateFrame("Frame",nil,UIParent)
+          local list={{id=1,icon=11},{id=2,icon=12}}
+          R.personalApply=function() R.personalNative(anchor,list,R.personalCfg) end
+          R.catalog=list R.ranks={}
+          R.db.warn=0 R.db.gray=true R.db.border=true R.db.selected={[1]=true,[2]=true}
+          R.db.visibility={[1]=true,[2]=false}
+          R.personalCfg.visibility={[1]=false,[2]=true}
+          R.apply()
+          local function check(filter,id,keep)
+           local f=assert(slots[filter.."rrd"..id])
+           assert(f.parent.enabled and f.parent["rrd"..id])
+           assert(f.base.tex.gray and f.base.tex.visible==keep and f.base.bg.visible==keep)
+           f:Show() assert(f.tex.gray==false and f.tex:IsVisible())
+           f:Hide() assert(not f.tex:IsVisible() and f.base.tex:IsVisible()==keep)
+          end
+          check("HARMFUL",1,true) check("HARMFUL",2,false)
+          check("HARMFUL|PLAYER",1,false) check("HARMFUL|PLAYER",2,true)
+          R.db.visibility[2]=true R.apply()
+          check("HARMFUL",2,true) check("HARMFUL|PLAYER",1,false)
+          orig("PASS independent native aura placeholders, filters, color and slot reuse")
+          END_RASPUI_SOURCE
+          cat > expected.json <<'END_RASPUI_SOURCE'
+          {
+            "RASPUI/Logo.tga": "fe50ef40477cf93ca29ff69d900d4b2b138dc407d22c2f999f24024fcc0076b6",
+            "RASPUI/Circle.tga": "e114ad97bee0fbf02c9e896cd1245d6d12d58a1dc4826e565a36d5fa54d81806",
+            "RASPUI/Hub.lua": "d968143aa6612045fc6fd3e4747352003e81a05a428676cea0fd590b4ee6018d",
+            "RASPUI/DesignPreview.lua": "94ddd8840e84c01cf4de55926b2de2b1c63c24dbc675ce0af65d2a6994e8238f",
+            "RASPUI/Languages/zhCN.lua": "825e3abc56712399dfbe7bb5a3ee26e0f89793432b807f4975a256fd8d372653",
+            "RASPUI/Languages/zhTW.lua": "a9622cdb967e66517957b4d583164d729788e1842ded2bc1ae01e2506e2c4988",
+            "RASPUI/Languages/enUS.lua": "397f9da4f3a4f7355014c1eb3a5b8168f2e75bac0f51a8d34a7fd484670453c0",
+            "RASPUI/Languages/ruRU.lua": "d6538819988fd9c06cf8650b7c0f1b5b7752f4427d3a59cd12a54ac8032ca6dc",
+            "RASPUI/Languages/frFR.lua": "ebc28063131ce58b614b52e8c99f271b8626346cdab0158fa97d836a3eaf339e",
+            "RASPUI/Languages/koKR.lua": "9c0dd5c39bc2706cbe27358bfc0ad7bd83409529dcbf1863a5e5f382854a303a",
+            "RASPUI/Languages/itIT.lua": "82cfe8f46777cc59ea1f20f77abf784535faa28f6b514421ec9c8836241806a0",
+            "RASPUI/Languages/deDE.lua": "e615a899e0cca44b86182074287ec56a18a52aa372b6fdae98af98f9f7e4b2ea",
+            "RASPUI/Languages/ptBR.lua": "e84d0d5b06f99a9da8abcb0a439da9f047284368fd207208c9ebdafe28fb664e",
+            "RASPUI/Record.tga": "da3f7e677aac31e72bd1b5c03df687f9843f24b51afd65eefd025dbe35b5ca6c",
+            "RASPUI/DesignAtlas.tga": "00b65912baf6e283e98b937700fab2237a749b7749e47f579a28bc90f89387f1",
+            "RASPUI/Data.lua": "76c53cc81c8048c62e656ae601c4983fcb53f77c9b68d3f7ad6355d6c510b61c",
+            "RASPUI/Edit.lua": "517bbd130ff90d60077ba4823a30219ab8f94425b8c21854ad4b2e367fb62e65",
+            "RASPUI/Init.lua": "c53f4d7cb1414a1fdc8dd8d7a0fa1eec043260bf9a622cb15f83fc3c767d0915",
+            "RASPUI/Audio/Pull1.ogg": "2ca962fc1ab200c607260018969e32f1292775b26292f061a0dc1c1058251fb6",
+            "RASPUI/Audio/Ready.ogg": "0025ef90502df3824b33600acb55922e7e7519c945706814e93c5caea0d0ed75",
+            "RASPUI/Audio/Pull4.ogg": "ab7666368d7933553cef645b2a80e4348a5bd892a2043a4aab3941921195f744",
+            "RASPUI/Audio/Pull2.ogg": "c94a57277df64d7109e197f9cc67ce63fe673f21ccda23ee26dab24b611c22c6",
+            "RASPUI/Audio/Pull3.ogg": "9e987ac7858dcfe7cbd003d80d5536da8d4b36dc16c254bfa2c000da6c919dfb",
+            "RASPUI/Audio/Pull5.ogg": "11c0fbf22f5bad03b3dfa825587f773e6fdb08465486ca76787bd81ffac9e090",
+            "RASPUI/Icon.tga": "7bc58407ea88c5a496b0959abd9d0ac424562743cea13c8afa6465e3d289215b",
+            "RASPUI/Locale.lua": "b50d33ddbe0d9d157e807eed157a0077307b03a93aa731aa46128f1d2f0855bc",
+            "RASPUI/RASPUI.toc": "7f8440c2fc01caab04e774c8451620a939acb2b596601b4986154c17d907386c",
+            "RASPUI/Fonts/Oswald_400Regular.ttf": "147373bfe10a9b1e0eb649bcf6408566d0cb7334271845f24d4c224cca1c4412",
+            "RASPUI/Fonts/Oswald_700Bold.ttf": "21843a0ccca2e97030da1330961646510ed6e9b8bb39620974c1195b9803034a",
+            "RASPUI/Fonts/OFL.txt": "0fd731a904b729a4e02eaf5e8ebd06783edd9abe400e8882760160230675b652",
+            "RASPUI_Debuffs/Debuffs/Native.lua": "3242894669d3573e5d47834dac465ccfa0c36fc5d23669024a38b42d110c5ed2",
+            "RASPUI_Debuffs/Debuffs/Markers.lua": "c12610b4c92fac96afee43b8ab9018285754f0b88a9cca16897b5613667bd6ff",
+            "RASPUI_Debuffs/Debuffs/Core.lua": "06815a98eeacff13455ea60b75a2fdea63997cd925cdfc5da0b9ab03ecefe780",
+            "RASPUI_Debuffs/Debuffs/PersonalCatalog.lua": "3ef56d026da7c5b2fca71ad49ade32529cc16a1ab808b57c3306f8c4093a89f7",
+            "RASPUI_Debuffs/Debuffs/Catalog.lua": "6e4bce04211176f5940a5c67ee07fb701ca8dbcd04ca8ee4692872979b86c765",
+            "RASPUI_Debuffs/Debuffs/Personal.lua": "52639e9b8ca12dd36da1e38e502b5ae907769ad8b8c65d83263f42886fe77798",
+            "RASPUI_Debuffs/Debuffs/Typography.lua": "e25242c142a13ffa3ee4925db0ce150fb7a65e8c4cc7948055371fa77f1694ab",
+            "RASPUI_Debuffs/Debuffs/Options.lua": "7d24bf4a16df8a922d15e3e0ba35b41fc9459a242a4834b7a03b28eb48b9e511",
+            "RASPUI_Debuffs/RASPUI_Debuffs.toc": "1944e2ed1281a1751df591c5b6731a53e40da758fb7c7c8323b5c669798f057d",
+            "RASPUI_Debuffs/Order.lua": "2f090e1708dbd917fa55dd2c52d3d6616591c0682364fc4e8496e2b1572cf690"
+          }
+          END_RASPUI_SOURCE
+          python3 - <<'PYTHON'
+          import json, hashlib, pathlib
+          expected=json.load(open('expected.json'))
+          got={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for name in ('RASPUI','RASPUI_Debuffs') for p in pathlib.Path(name).rglob('*') if p.is_file()}
+          assert got==expected, [p for p in set(got)|set(expected) if got.get(p)!=expected.get(p)]
+          print("PASS",len(got),"files verified")
+          PYTHON
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          find RASPUI RASPUI_Debuffs -name '*.lua' -exec luac5.1 -p {} +
+          lua5.1 test72.lua esES
+          lua5.1 test72.lua enUS
+          for name in RASPUI RASPUI_Debuffs; do
+            grep -F '## Version: 2.0.72' "$name/$name.toc"
+            zip -qr "$name.zip" "$name"
+            unzip -tq "$name.zip"
+          done
+          sha256sum RASPUI.zip RASPUI_Debuffs.zip > checksum
+      - uses: actions/upload-artifact@v4
+        with:
+          name: raid-2072
+          path: |
+            RASPUI.zip
+            RASPUI_Debuffs.zip
+            checksum
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: raid-2072
+      - name: Publish and verify Updater assets
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum -c checksum
+          for name in RASPUI RASPUI_Debuffs; do
+            tag="addon-${name}-v2.0.72"
+            gh release create "$tag" "$name.zip" --target "$GITHUB_SHA" --latest=false --title "$name 2.0.72" --notes "Actualiza el núcleo y Debuffs juntos. Seis pestañas integradas, controles compactos, arrastre con vista previa y visibilidad por hechizo en Debuffs y Personal. Los efectos activos aparecen en color. Pruebas simuladas en español e inglés. Pendiente de validación dentro de WoW Forever."
+            gh release download "$tag" -p "$name.zip" -D verify
+            cmp "$name.zip" "verify/$name.zip"
+            echo "Verified $tag"
+          done
