@@ -1,0 +1,167 @@
+name: RASPUI 2.0.117
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-move-117.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI-v2.0.88 -p RASPUI.zip
+          unzip -q RASPUI.zip
+          rm RASPUI.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          grep -q '^## Version: 2\.0\.88[[:space:]]*$' RASPUI/RASPUI.toc
+          echo 'c00a59ba9b73e3b2b09f117701bb2200f7c0a1ab5c22dd82d9e414d33a49306a  RASPUI/Edit.lua' | sha256sum -c -
+          patch -p0 --fuzz=0 RASPUI/Edit.lua <<'DIFF'
+          --- Edit.lua	2027-01-02 05:32:12.199280960 +0100
+          +++ RASPUI/Edit.lua	2027-01-02 05:32:51.812374765 +0100
+          @@ -112,6 +112,7 @@
+            if right+78<UIParent:GetWidth() then pad:SetPoint("LEFT",h,"RIGHT",0,0) else pad:SetPoint("RIGHT",h,"LEFT",0,0) end
+            pad:Show()
+            coord:SetText(h.label.."   "..round(h.z*100).."%")
+          + bar.pixels:SetText(string.format("X %d   Y %d  px",h.x,h.y))
+           
+           end
+           local function cycleOverlapping(_,delta)
+          @@ -183,6 +184,7 @@
+            bar:SetScale(math.min(1,UIParent:GetWidth()/800)) bar:EnableMouse(true)
+            W.rect(bar,0,0,790,70,.06,.065,.076)
+            coord=W.text(bar,12,8,186,L("Selecciona un elemento"),14,true)
+          + bar.pixels=W.text(bar,12,40,196,"",14,true)
+            bar.spacing=W.button(bar,214,7,72,"",function() step=step>=128 and 8 or step*2 draw() end)
+            bar.snap=W.button(bar,292,7,108,"",function() snap=not snap draw() end)
+            for i,d in ipairs({-.05,.05}) do W.button(bar,342+i*64,7,58,i==1 and "− 5%" or "+ 5%",function()
+          @@ -211,6 +213,7 @@
+            S.discoverMovers=true scan() if not grid then build() end
+            active=true step=S.cfg.step or 32 snap=S.cfg.snap==true grid:Show() bar:Show() pad:Hide() draw()
+            coord:SetText(L("Selecciona un elemento"))
+          + bar.pixels:SetText("")
+            S.cfg.defaults=S.cfg.defaults or {}
+            afterEdit=done
+            refreshHandles()
+          DIFF
+          echo '58dfcb651cfa00965108f5c1657444e7903dc15297c4317c04674f618dd8d745  RASPUI/Edit.lua' | sha256sum -c -
+          sed -i 's/^## Version: 2\.0\.88/## Version: 2.0.117/' RASPUI/RASPUI.toc
+          luac5.1 -p RASPUI/Edit.lua
+          lua5.1 - <<'TEST'
+          unpack=table.unpack or unpack
+          local noop=function() end
+          local all={}
+          local W={}
+          local meta={__index=function(s,k) return W[k] or (k:match("^[A-Z]") and noop or nil) end}
+          function CreateFrame(kind,n,p)
+           local f=setmetatable({kind=kind,parent=p,visible=true,text="",scripts={},width=1920,height=1080},meta)
+           all[#all+1]=f
+           if n then _G[n]=f end
+           return f
+          end
+          function W:SetScript(k,v) self.scripts[k]=v end
+          function W:HookScript(k,v) local old=self.scripts[k] self.scripts[k]=function(...) if old then old(...) end v(...) end end
+          function W:emit(k,...) if self.scripts[k] then self.scripts[k](self,...) end end
+          function W:Hide() if self.visible then self.visible=false self:emit("OnHide") end end
+          function W:Show() if not self.visible then self.visible=true self:emit("OnShow") end end
+          function W:SetShown(v) if v then self:Show() else self:Hide() end end
+          function W:IsShown() return self.visible end
+          function W:IsVisible() return self.visible and (not self.parent or self.parent:IsVisible()) end
+          function W:CreateFontString() return CreateFrame("Text",nil,self) end
+          function W:CreateLine() return CreateFrame("Line",nil,self) end
+          function W:CreateTexture() return CreateFrame("Tex",nil,self) end
+          function W:GetHighlightTexture() return self end
+          function W:GetEffectiveScale() return 1 end
+          function W:GetScale() return 1 end
+          function W:SetSize(x,y) self.width=x self.height=y end
+          function W:SetWidth(v) self.width=v end
+          function W:GetWidth() return self.width end
+          function W:GetHeight() return self.height end
+          function W:GetText() return self.text end
+          function W:SetText(v) self.text=tostring(v or "") self:emit("OnTextChanged") end
+          function W:GetStringWidth() return #self.text*7 end
+          function W:GetFont() return "Oswald",14,"" end
+          function W:SetFont(v) self.font=v end
+          function W:IsMouseOver() return self.hover end
+          function W:HasFocus() return false end
+          function W:SetPoint(_,a,b,c,d) self.x=c or a self.y=d or b end
+          UIParent=CreateFrame("Frame") UISpecialFrames={}
+          UIParent=CreateFrame("Frame")
+          function W:GetCenter() return 960+(self.x or 0),540+(self.y or 0) end
+          function W:GetParent() return self.parent end
+          function W:GetRight() return 980 end
+          function W:IsProtected() return false end
+          function W:IsMovable() return false end
+          local mx,my=100,200
+          GetCursorPosition=function() return mx,my end
+          InCombatLockdown=function() return false end
+          local S={cfg={layout={}},enabled=function() return true end,db={},windows={},tools={call=function(fn,...) if fn then return fn(...) end end,safe=function() return true end,me={}},widgets={rect=noop,text=function(p) return CreateFrame("Text",nil,p) end,button=function(p,x,y,w,text,fn) local b=CreateFrame("Button",nil,p) b.caption=CreateFrame("Text",nil,b) b.fn=fn return b end},Debuffs={},L=function(k)return k end}
+          RASPUIShared=S
+          assert(loadfile("RASPUI/Edit.lua"))("RASPUI",S)
+          local a,b=CreateFrame("Frame",nil,UIParent),CreateFrame("Frame",nil,UIParent)
+          a:Hide() b:Hide()
+          S.registerMover("First",a,"First") S.registerMover("Second",b,"Second")
+          assert(S.edit())
+          local live,bar={}
+          for _,o in ipairs(all) do if o.key then live[o.key]=o end if o.spacing then bar=o end end
+          assert(live.First:IsShown() and live.Second:IsShown() and not a:IsShown())
+          live.First:emit("OnMouseDown","LeftButton")
+          assert(bar.pixels.text=="X 0   Y 0  px")
+          do
+          local late=CreateFrame("Frame",nil,UIParent)
+          late:Hide()
+          S.registerMover("Late",late,"Late")
+          bar:emit("OnUpdate")
+          local function find(id)
+           local result
+           for _,o in ipairs(all) do if o.key==id and o:IsShown() then assert(not result) result=o end end
+           return result
+          end
+          assert(find("Late") and not late:IsShown())
+          local ticker
+          C_Timer={NewTicker=function(_,fn)ticker=fn end,After=noop}
+          for _,o in ipairs(all) do if o.scripts.OnEvent then o:emit("OnEvent","PLAYER_LOGIN") end end
+          local f=CreateFrame("Frame","RASPUIExtra",UIParent)
+          f.IsMovable=function()return true end
+          f.GetName=function()return "RASPUIExtra" end
+          EnumerateFrames=function(prev) if not prev then return f end end
+          ticker() ticker()
+          assert(find("RASPUIExtra") and find("Late"))
+          EnumerateFrames=nil C_Timer=nil
+          print("PASS late registration and automatic discovery during drag, no duplicate")
+          end
+          mx=130 my=240 bar:emit("OnUpdate") live.First:emit("OnMouseUp")
+          assert(S.cfg.layout.First.x==30 and S.cfg.layout.First.y==40 and S.cfg.layout.Second==nil)
+          assert(bar.pixels.text=="X 30   Y 40  px")
+          IsShiftKeyDown=function() return false end
+          bar:emit("OnKeyDown","LEFT")
+          assert(bar.pixels.text=="X 29   Y 40  px")
+          function W:SetFrameLevel(n) self.level=n end
+          live.First.hover=true live.Second.hover=true live.First:emit("OnMouseWheel",-1) assert(live.Second.level==350)
+          print("PASS Move overlap cycle")
+          bar:emit("OnKeyDown","ESCAPE")
+          assert(not live.First:IsShown() and not live.Second:IsShown())
+          print("PASS hidden elements, drag, persistence on release and Escape")
+          
+          assert(S.edit())
+          assert(bar.pixels.text=="")
+          TEST
+          zip -qr RASPUI.zip RASPUI
+          unzip -tq RASPUI.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI-v2.0.117
+          gh release create "$tag" RASPUI.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI 2.0.117' --notes 'Mover · Coordenadas X e Y en píxeles desde el centro de pantalla, actualizadas al seleccionar, arrastrar y ajustar con las flechas.'
+          gh release download "$tag" -p RASPUI.zip -D verify
+          cmp RASPUI.zip verify/RASPUI.zip
