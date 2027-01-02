@@ -1,0 +1,353 @@
+name: RASPUI_Debuffs 2.0.118
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-118.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Debuffs-v2.0.116 -p RASPUI_Debuffs.zip
+          unzip -q RASPUI_Debuffs.zip
+          rm RASPUI_Debuffs.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Debuffs
+          sha256sum -c <<'BASE'
+          54db2a56738a73b47b366d1483aaaeceff6f25b026127ef6a8d4cd0fb5d66209  Debuffs/Core.lua
+          5cef6912e0e386b327e24db6f4ededbd2dec64bebb09c11642f3a63f0bc529ea  Debuffs/Personal.lua
+          80f98663e2332656dbd3afa37f60f4c74fe18e288f06ae9a60571caad7c95a45  Debuffs/Native.lua
+          b625c6a9318354fdbd36ea5cef6e51c6586fbab945d512d76b8f88c868816479  Debuffs/Options.lua
+          afe4b4afa862ac18ee9084aedc6d8d0b8f36a8c12291ffc9a950b1015f9b78bb  RASPUI_Debuffs.toc
+          BASE
+          patch -p1 --fuzz=0 <<'DIFF'
+          diff -ur v116/Debuffs/Core.lua RASPUI_Debuffs/Debuffs/Core.lua
+          --- v116/Debuffs/Core.lua	2027-01-02 05:45:41.319707294 +0100
+          +++ RASPUI_Debuffs/Debuffs/Core.lua	2027-01-02 05:45:41.350653668 +0100
+          @@ -119,7 +119,14 @@
+            local point=R.growthPoint(d)
+            if g==5 or g==6 then
+             local span=math.min(d.wrap,n-math.floor((i-1)/d.wrap)*d.wrap)
+          -  if g==5 then x=x-(span-1)/2 else y=y-(span-1)/2 end
+          +  local rank=(i-1)%d.wrap
+          +  local offset
+          +  if span%2==1 then
+          +   offset=rank%2==0 and -rank/2 or (rank+1)/2
+          +  else
+          +   offset=rank%2==0 and -(rank+1)/2 or rank/2
+          +  end
+          +  if g==5 then x=offset else y=offset end
+            elseif g==2 then x=-x
+            elseif g==3 then y=-y end
+            f:ClearAllPoints()
+          @@ -130,6 +137,13 @@
+            if d.vertical then return b,a end
+            return a,b
+           end
+          +function R.repack(items,n,parent,d)
+          + local visible={}
+          + for i=1,n do
+          +  if items[i]:IsShown() then visible[#visible+1]=items[i] end
+          + end
+          + for i,f in ipairs(visible) do R.placeIcon(f,parent,i,#visible,d) end
+          +end
+           function R.clockText(value)
+            local s=math.ceil(value)
+            if s<=0 then return "" end
+          @@ -142,7 +156,7 @@
+            if s<=0 then
+             f.ends=nil
+             f.time:SetText("") f.stack:SetText("")
+          -  if f.hideMissing then f:Hide() return end
+          +  if f.hideMissing then f:Hide() return true end
+             f.tex:SetDesaturated(true)
+             local v=math.max(.12,db.dim/100) f.tex:SetVertexColor(v,v,v)
+             return
+          @@ -264,7 +278,7 @@
+            for i=1,count do
+             local f=cells[i]
+             if f.ends then
+          -   R.previewTick(f,now)
+          +   if R.previewTick(f,now) and R.isDynamic(db) then R.repack(cells,count,bar,db) end
+             end
+            end
+           end)
+          diff -ur v116/Debuffs/Native.lua RASPUI_Debuffs/Debuffs/Native.lua
+          --- v116/Debuffs/Native.lua	2027-01-02 05:45:41.319612311 +0100
+          +++ RASPUI_Debuffs/Debuffs/Native.lua	2027-01-02 05:46:03.489616182 +0100
+          @@ -132,6 +132,99 @@
+            base.tex:SetVertexColor(dim,dim,dim)
+            R.placeIcon(base,holder,i,total,d)
+           end
+          +-- Keep the native flow as a fallback whenever the client restricts aura data.
+          +local groups={}
+          +local function groupFor(d,parent)
+          + local group=groups[d]
+          + if not group then
+          +  local layer=CreateFrame("Frame",nil,parent)
+          +  layer:SetAllPoints(parent)
+          +  group={layer=layer,parent=parent}
+          +  groups[d]=group
+          + end
+          + return group
+          +end
+          +local function activeOrder(g)
+          + local active,seen={},{}
+          + for i=1,255 do
+          +  local aura=C_UnitAuras.GetAuraDataByIndex("target",i,g.filter)
+          +  if issecretvalue and issecretvalue(aura) then return end
+          +  if not aura then break end
+          +  local id=aura.spellId
+          +  if (issecretvalue and issecretvalue(id)) or not id then return end
+          +  local slot=g.byID[id]
+          +  if slot then
+          +   if seen[slot] then return end
+          +   seen[slot]=true
+          +   active[#active+1]=slot
+          +  end
+          + end
+          + table.sort(active,function(a,b) return a.rank<b.rank end)
+          + return active
+          +end
+          +local function refreshPriority(g)
+          + if not g.on then return end
+          + local active
+          + if not (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then
+          +  local ok,result=pcall(activeOrder,g)
+          +  if ok then active=result end
+          + end
+          + if active and #active>0 then
+          +  for i,s in ipairs(active) do R.placeIcon(s.base,g.parent,i,#active,g.cfg) end
+          +  g.overlay:SetAlpha(1)
+          +  g.layer:SetAlpha(0)
+          + else
+          +  g.overlay:SetAlpha(0)
+          +  g.layer:SetAlpha(1)
+          + end
+          +end
+          +local function configure(d,parent,list,enabled,personal)
+          + local g=groupFor(d,parent)
+          + g.on=false
+          + g.layer:SetAlpha(1)
+          + if g.overlay then g.overlay:SetAlpha(0) g.native:SetEnabled(false) end
+          + if not enabled or R.growth(d)<5 or d.all or d.allOwn then return end
+          + if not g.overlay then
+          +  g.overlay=CreateFrame("Frame",nil,parent)
+          +  g.overlay:SetAllPoints(parent)
+          +  g.native=container(g.overlay)
+          +  g.entries={}
+          + end
+          + g.cfg=d
+          + g.filter=personal and "HARMFUL|PLAYER" or "HARMFUL"
+          + g.byID={}
+          + local selected={}
+          + for _,item in ipairs(list) do
+          +  if personal or d.selected[item.id] then
+          +   local ids=family(item)
+          +   for id in pairs(ids) do if g.byID[id] then return end end
+          +   local s=g.entries[item.id]
+          +   if not s then
+          +    local base=CreateFrame("Frame",nil,g.overlay)
+          +    local key="priority"..item.id
+          +    local slot=g.native:AddAuraSlot(key,g.filter,{initializeFrame=function(b) bind(b,d) end,candidateFilters={includeSpellIDs=ids}})
+          +    slot:SetAllPoints(base)
+          +    s={base=base,key=key}
+          +    g.entries[item.id]=s
+          +   end
+          +   s.base:SetSize(R.barSize(d))
+          +   s.base:ClearAllPoints() s.base:SetPoint("CENTER",parent,"CENTER")
+          +   s.rank=#selected+1
+          +   selected[s.rank]=s
+          +   for id in pairs(ids) do g.byID[id]=s end
+          +  end
+          + end
+          + for _,s in pairs(g.entries) do g.native:SetAuraSlotEnabled(s.key,selected[s.rank]==s) end
+          + g.on=true
+          + g.native:SetEnabled(true)
+          + g.native:UpdateAllAuras()
+          + refreshPriority(g)
+          +end
+          +local watcher=CreateFrame("Frame")
+          +watcher:RegisterUnitEvent("UNIT_AURA","target")
+          +watcher:SetScript("OnEvent",function()
+          + for _,g in pairs(groups) do refreshPriority(g) end
+          +end)
+           local function flow(ids,personal,compact,allOwn)
+            local d=personal and R.personalCfg or R.db
+            local w,h=R.barSize(d)
+          @@ -143,7 +236,7 @@
+            local line=d.vertical and d.gx or d.gy
+            local layout={elementWidth=w,elementHeight=h,elementSpacing=gap,lineSpacing=line}
+            if not compact then
+          -  compact=container(personal)
+          +  compact=container(groupFor(d,personal or holder).layer)
+             compact:AddAuraGroup("active",personal and "HARMFUL|PLAYER" or "HARMFUL",{maxFrameCount=64,initializeFrame=function(b) bind(b,d) end,
+              candidateFilters=filter,layout=layout,sortMethod=AuraContainerSortMethod.Default})
+            else
+          @@ -179,9 +272,14 @@
+            if enabled and not pinned then ownCompact=flow(ids,anchor,ownCompact,cfg.allOwn) end
+            ownFixed:SetEnabled(enabled and pinned)
+            if ownCompact then ownCompact:SetEnabled(enabled and not pinned) end
+          + configure(cfg,anchor,list,enabled and not pinned,true)
+            if enabled then return pinned and ownFixed or ownCompact end
+           end
+           function R.target(changed)
+          + for _,g in pairs(groups) do
+          +  if changed and g.on then g.native:UpdateAllAuras() end
+          +  refreshPriority(g)
+          + end
+            if R.personalTarget then R.personalTarget(changed) end
+            if not holder then return end
+            if current and changed then current:UpdateAllAuras() end
+          @@ -231,6 +329,7 @@
+             if not pinned then compact=flow(ids,nil,compact) end
+             current=pinned and fixed or compact
+            end
+          + configure(d,holder,R.catalog,current and not pinned,false)
+            R.personalApply()
+            for b,cfg in pairs(buttons) do style(b,cfg) end
+            fixed:SetEnabled(current==fixed)
+          diff -ur v116/Debuffs/Options.lua RASPUI_Debuffs/Debuffs/Options.lua
+          --- v116/Debuffs/Options.lua	2027-01-02 05:45:41.320089869 +0100
+          +++ RASPUI_Debuffs/Debuffs/Options.lua	2027-01-02 05:45:41.351070795 +0100
+          @@ -336,7 +336,7 @@
+               if not GameTooltip then return end
+               GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+               GameTooltip:SetText(text)
+          -    GameTooltip:AddLine(tr("Activo · Solo efectos presentes, sin huecos y en el orden del juego.","On · Active effects only, packed in game order."),1,1,1,true)
+          +    GameTooltip:AddLine(tr("Activo · Sin huecos. En los modos centrados se prioriza tu lista. Con todos los efectos o datos protegidos se usa el orden del juego.","On · No gaps. Centered modes prioritize your list. All effects or restricted data use game order."),1,1,1,true)
+               GameTooltip:AddLine(tr("Inactivo · Posiciones fijas con tu orden y los ajustes del ojo.","Off · Fixed slots with your order and eye settings."),1,1,1,true)
+               GameTooltip:Show()
+              end)
+          diff -ur v116/Debuffs/Personal.lua RASPUI_Debuffs/Debuffs/Personal.lua
+          --- v116/Debuffs/Personal.lua	2027-01-02 05:45:41.320048717 +0100
+          +++ RASPUI_Debuffs/Debuffs/Personal.lua	2027-01-02 05:45:41.350790934 +0100
+          @@ -63,7 +63,7 @@
+            preview:SetScript("OnUpdate",function()
+             if not editing then return end
+             local now=GetTime()
+          -  for _,f in ipairs(examples) do if f.ends then R.previewTick(f,now,cfg) end end
+          +  for _,f in ipairs(examples) do if f.ends and R.previewTick(f,now,cfg) and R.isDynamic(cfg) then R.repack(examples,#examples,preview,cfg) end end
+            end)
+           end
+           function R.personalTarget(changed)
+          diff -ur v116/RASPUI_Debuffs.toc RASPUI_Debuffs/RASPUI_Debuffs.toc
+          --- v116/RASPUI_Debuffs.toc	2027-01-02 05:45:41.320538553 +0100
+          +++ RASPUI_Debuffs/RASPUI_Debuffs.toc	2027-01-02 05:45:41.351332158 +0100
+          @@ -10,7 +10,7 @@
+           ## Title-koKR: RASPUI - 약화 효과 및 징표
+           ## Title-zhCN: RASPUI - 减益效果和标记
+           ## Title-zhTW: RASPUI - 減益效果與標記
+          -## Version: 2.0.116
+          +## Version: 2.0.118
+           ## Dependencies: RASPUI
+           Debuffs/Catalog.lua
+           Debuffs/PersonalCatalog.lua
+          DIFF
+          sha256sum -c <<'AFTER'
+          bda74656166e026553a506ae276229c2ae0d02c1fe951decb30d78e914d1f6ab  Debuffs/Core.lua
+          6996a43a64dd3ea14b229356dd724cc8593d2099897149cdb5afa1e5ce44d085  Debuffs/Personal.lua
+          90a207b84623d0ab7309ef7e8130681e929461fe174f355eac2246a999491558  Debuffs/Native.lua
+          cd5e275ecd829e699b4cba51606a7944227b42c4a12d0d7ff81c885f2c096281  Debuffs/Options.lua
+          69dff249f9e72412aa283a0e1f7977b0e25849c0d293d16fd1bf2cb470f6bb00  RASPUI_Debuffs.toc
+          AFTER
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          lua5.1 - <<'TEST'
+          local R={}
+          local function source(path)
+           local f=assert(io.open("RASPUI_Debuffs/Debuffs/"..path..".lua"))
+           local s=f:read("*a") f:close() return s
+          end
+          local loadcode=loadstring or load
+          assert(loadcode("local R=...\n"..source("Core"):match("(function R.growth.-)function R.clockText")))(R)
+          local flow=assert(loadcode("local R,AnchorUtil,holder=...\n"..source("Native"):match("(local function flow.-)\n%-%- Native").."\nreturn flow"))(R,{FlowLayoutAxis={Vertical=1,Horizontal=2},FlowDirection={Right=1,Left=-1,Up=1,Down=-1}},{})
+          R.barSize=function() return 30,22 end
+          local function blank() end
+          local f={GetWidth=function()return 30 end,GetHeight=function()return 22 end,ClearAllPoints=blank,SetPoint=function(t,p,h,q,x,y) t.p=p t.x=x t.y=y assert(q==p and h) end,SetAuraGroupCandidateFilters=blank,SetAuraGroupLayout=blank,SetFlowLayoutAnchorPoint=function(t,p) assert(t.p==p) end,SetFlowLayoutGrowthDirection=function(t,x,y)t.dx=x t.dy=y end,SetFlowLayoutAxis=function(t,a)t.axis=a end,SetFlowLayoutMaximumLineSize=blank}
+          R.db={vertical=false,gx=2,gy=4}
+          R.personalCfg={vertical=true,gx=2,gy=4}
+          assert(R.growth(R.db)==1 and R.growth(R.personalCfg)==4)
+          for _,d in ipairs({R.db,R.personalCfg}) do
+           for g=1,6 do
+            R.setGrowth(d,g)
+            for wrap=1,40 do
+             d.wrap=wrap
+             flow({},d==R.personalCfg and {} or nil,f)
+             assert(f.dx==(g==2 and -1 or 1) and f.dy==(g==3 and 1 or -1))
+             assert(f.axis==((g==3 or g==4 or g==6) and 1 or 2))
+             for n=1,64 do
+              for i=1,n do
+               R.placeIcon(f,{},i,n,d)
+               local pos=(i-1)%wrap
+               local line=math.floor((i-1)/wrap)
+               local last=math.min(wrap,n-line*wrap)-1
+               local center=math.floor((last-pos)/2)-last/2
+               if pos%2==1 then center=-center end
+               assert(f.p==({"TOPLEFT","TOPRIGHT","BOTTOMLEFT","TOPLEFT","TOP","LEFT"})[g])
+               assert(f.x==32*(({pos,-pos,line,line,center,line})[g]))
+               assert(f.y==26*(({ -line,-line,pos,-pos,-line,-center})[g]))
+              end
+             end
+            end
+           end
+           if d==R.db then assert(R.growth(R.personalCfg)==4) end
+          end
+          print("OK")
+          local native=source("Native")
+          local m={__index=function(_,k) return blank end}
+          local function frame()
+           local a={SetAlpha=function(t,v)t.alpha=v end,AddAuraSlot=function()return {SetAllPoints=blank}end}
+           for k,v in pairs(f) do if type(v)=="function" then a[k]=v end end
+           return setmetatable(a,m)
+          end
+          local aura={}
+          local restricted=false
+          local src="local R,CreateFrame,container,family,C_UnitAuras,C_Secrets=...\n"..native:match("(local groups=.-)local function flow").."return configure,groups,refreshPriority"
+          local configure,groups,refresh=assert(loadcode(src))(R,frame,frame,function(a)return {[a.id]=true} end,{GetAuraDataByIndex=function(_,i) if aura[i] then return {spellId=aura[i]} end end},{ShouldAurasBeSecret=function()return restricted end})
+          for _,d in ipairs({R.db,R.personalCfg}) do
+           R.setGrowth(d,5)
+           d.wrap=7
+           d.selected={true,true,true,true}
+           local list={{id=1},{id=2},{id=3},{id=4}}
+           aura={3,1,2}
+           configure(d,{},list,true,d==R.personalCfg)
+           local g=groups[d]
+           local function check(ids,expected)
+            aura=ids
+            refresh(g)
+            assert(g.layer.alpha==0 and g.overlay.alpha==1)
+            for id,x in pairs(expected) do assert(g.entries[id].base.x==x*32) end
+           end
+           check({1},{0})
+           check({2,1},{-.5,.5})
+           check({3,2,1},{0,1,-1})
+           check({4,3,2,1},{-.5,.5,-1.5,1.5})
+           check({4,3,2},{[2]=0,[3]=1,[4]=-1})
+           restricted=true refresh(g) assert(g.layer.alpha==1 and g.overlay.alpha==0)
+           restricted=false check({2,4},{[2]=-.5,[4]=.5})
+          end
+          print("priority OK")
+          TEST
+          zip -qr RASPUI_Debuffs.zip RASPUI_Debuffs
+          unzip -tq RASPUI_Debuffs.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Debuffs-v2.0.118
+          gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.118' --notes 'Raid Tools · Prioridad desde el centro en Debuff y Personal. Los modos dinámicos usan el orden nativo con datos protegidos o todos los efectos.'
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
+
