@@ -1,0 +1,64 @@
+name: TigerGang 2.0.115
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-tigergang-20115.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify route switches and publish TigerGang 2.0.115
+        run: |
+          set -euo pipefail
+          gh release download addon-RASPUI_TigerGang-v2.0.114 -p RASPUI_TigerGang.zip -D base
+          echo 'c8628d7e94676c22adebdc6c84b1b292a9a4348d6f6e233e049cc5cea1553eca  base/RASPUI_TigerGang.zip' | sha256sum -c -
+          unzip -q base/RASPUI_TigerGang.zip
+          base64 -d <<'PATCH' | gzip -dc | patch -p1 --fuzz=0
+          H4sIAAAAAAAAA61YbXPbuBH+XP0KDvOFLCGapF7tG97EcRLbveTs2k7S1vZkIBGiENOkAlJ+uc7lt3exACmSkmynrWYkkcDuYnef
+          3cUCEZ/NjO5S/G7cMcFnj77f3znbPz/9dPz1gsdMHNI03jkVWSxYnrvJkhp3vj94mqTT7XZfKu4vgReMup7f9QLD6+8NBnuDwPXK
+          j+F4vud1HMd5wbINUYM9z9vzB64/GgS7o8F4oEW9fm10g6FPfN9w5P9gaLx+3TGSbEoT+M2KcCboLds7EIwW7H2WFueF4GlspTwh
+          5snnd2cf9v9pEvMQiOTsEY/nCXwL0+4YefGYMEtKIX7P7qC8vXNWXLCH4iBLMmG5vT5xx0P42p2uWnS2TKcFz1KkPi9oscytex4V
+          c7vjKIr8nhfTOcvDf/9ZDlVMIlsW7BwJrBv2SApeJIw8AK8BH0U8WRZFlobaJGmeZb7BMZNIs9BizaFopdLn/A9m7fZJEKxNnWY8
+          LSzz4uT0w7v3F6YSQFbvD8Rr8pyxmOcFE+8zcZDw6U1umR/YrFBKfFqYDXUTOmFJqDn/GxxQlsZCykIw1ALytWaBUlctRfRbz6+0
+          r8glgBa6dtOMghZiivgNQyqQIp7fgCqPTJBsNstZQXJwrqZd0UdNo6XopWBoMTLXGKJybUlgHqfg2xmdsqur/Sg6SfOrK5UpV1cH
+          XEwTZrZZEVypRFuT6BnvaP29GotgoAUYqUZYGjXABJiJkMCE6AXzzf7Bb4dnJ59+f2sSj/h9m6yP+4GcqIvJAfzFdvfUuSv8gaMy
+          tS6xmnnCzNEqBnD9Yr68nWgL9s8uvpyc/WYSkOltBnxBpeR1gCehwqUqYH9fslwmvShyIxOGTPAmC+RtNLmEzL7+Ec5okrM2gSAx
+          mYRu0CNuMCJuz18R8Bmwg+osLak8qD4joByOVzihKEBJeuQzEwV7UPGMLHWYJYjPEVW+xekSIqSqkkN+0J97BwmjYj9JEIjcWpt/
+          JhRTg6aR4fel54IKsMqwWimbglYg5STF6gMFSwNlfSW32TKvJwA4DYfCsFaiTFzpwi2yOE7Ymay5yq+NIVmA7V809is94KGMPF3I
+          L1+VT45/HSJDx0H67VuCFgHqpVmxkuRfoyI1mGobgokvn3mS0JiZpBCWeZpNEhplUDnLYZv07afYDzkFcBT3IY/hheWy8KphG3Jg
+          zfMzAOQrQbsMnhocnkRulTrbRpQZdS8ZNcOO8+P0ENZdwBxIkUMXrnTDB1lxldNxWz3iEQMaXXwqMTi3FlfdauoFu1efdPstli9y
+          P6525c3Czo4PjxrS9EC3h/KcdXnj9vDflnkBTdORZSpeu2ZTuQvVvGHZDYJ5dg+moitkl9PzYD+CDqrXH8p/2eWUHzQkvKXF3L2l
+          D8ougq9TxhNLLBMm9g6Z3nKVsgiHZztDvWbN4zJkp9kyLf4RoihntPJeq6FpDWtZU4mXyrQaWlLsYzhnNGJCjcm4+kZ4VAuqO57z
+          CWzLMqZuqbixeESULo71revbf4W2Y+FY8reLW91OAHUbn9pbVbmWE/RWYfz/WG5QW88oBXMianITaI+k0BVGU5YkVp88EoWOgEyH
+          FFwye0Wi1L6jyVL2huKyf41lyuyaEquIx7ywxGVwbZNtcz2YU8Hij8kIYmXYg78yVFoQL2jKEgyGUJv8SrtDWT2oGRdCBY0cn7ya
+          ZkkunSX/L/l1mbZStIIUu+0qJVZr6GBpzVcxG4wDUiPWXqmoj5jcraxHp9ecaefIoAf9Ldi9OyZBDw1Ho1tlOAe2c9jQLArbGCSh
+          oFrqHKw5FDxqBq3qkcJ6KZO+3/UwhdZyYzzcmhgaYeVljCIyg2aXxHQRQksI5bmkVCX3rhZS2X2KYXq35nMotSVyYeihblpleMMK
+          q7y1XmKdulq1ClJp5gS2M64T3a+Iep4iGTaMk6ETSn7n3gGz6gnZKlNtf0IISIf6u0PSCMRGS6YNUwWo26TbCRpe1nlUYezSSc5g
+          B1vLGzUbw775IsIFEP65Qml7RWln9kOotJd+2QlqBUbBKD9lDXog1rwsOF1d31ZUCybyLKUJbiDfyIODeAGHxKMbSJ4euSfKA5c8
+          uq41BKsVgp6zYRHn6UUU0/Z1qkKzqRo064tyht2i1Jm+pV7cbyolmqWU/qtKgTnUfewkt5eMtboANeFUFiEgiF5ykdIegO5xuuVm
+          YxPpcxcrm3j+xwuWZ0VWFy2D4aA/HI57tYsWvy83FfyVpfXVK+Oc3rHoMxWcguPzUyYO5lTQKRxf94ztRyPSnjsCwHIU+JYtABmW
+          TjnLSxE4cbKQENEECOQEzRfLL1yek3NonUQp8eu76TzrdIEeTjU5MOwZ4B0XvNtx1gdhhzvI0hmP8ZbL+Ag9rHrCsoSPLwqDC6in
+          x+kTt2krgucgX1G2gO6P9oLhTwC9RVDtHm0w9GG/rN+jjTyJr/wrG0yVIDwKP7rQP74BBD/SxftMfEqhHJoLvMbAthb2IB79CP3+
+          IMDsky8QO7j70BRAESEc7H9ptPdlp3k7obC7pgf48CGb3kSw1+EBSTcqgs3yl5y0QQmkdevnpFCds1Gr2qw675ST6lC9rtyqNKh9
+          /DvWHljH+h6Gg8Dz22Kbi2KTjaS74zXShgZ2QwWv7NWUFpBQ/I6FcL79jrVMrs/znE2BHIuvcnl9xFI8ttJAC5AQIKnyub3B7PLc
+          pjg2KIWBsjsgQwiU3XHZXQLXXdl7xGXbIcUJBjVeNTXRxJUVuoCCoZ0kIwJGc/DG/AwXkUPaw9uRBIt+AsjSIgvc198dearZSLLY
+          Pc4h5BYJg5M+TmzyRz0Y7slc5QHkwJdMJBFeRfHIVr1nAGkje8+gT3zVe2pu5Ry/8ol8VxatLbhmetM6qfnjr27fbzBGXLBpYbnD
+          oUfcHmSvqSoj8CSmXXMDIIMt1hoSlWoVVV0+SM9ExCIrmhBzUV041BYh2FDA2YbMbdUuvUQjLb+zOproyzkqYujx0H5rJZmoRJH9
+          goZUEZZB99NOcTYJslCSTJonUcAcKQ7o7cIq1ZMXJ60YepkfNLFSohU1iFeFCAbaGA51kH3jIZxx/FacFS4VAhI3Kq+zcvpomW+h
+          VPI0M2gypekfgJ5rfMqpsVPEPfDckoqICrfUBz1T1b31CzFVZ+HpR9i8j0K/1Mb1jdKGGK9uTyNa0AnNGRZ7fS9a3o+G1f3oxhIx
+          y5Iku+dprN/LQuMYcyYmejBewpFHn3uU3hI3Fc/AWiG5vvlUt3DAk4PXlBUL0DuxYKkiE+xfVRSVwwmj6u5RjUcSCeFO52x6s1+E
+          nroTbO8s2LXyhBePWCY3+caA2Ijx4nMulZMag0/kYfWcx2lud/4D14xCwvYbAAA=
+          PATCH
+          test "$(find RASPUI_TigerGang -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)" = 957e5f977dac3d2668c86939f3376c5758902a0b8c1c6beb616f4b6bdebe7788
+          zip -qr RASPUI_TigerGang.zip RASPUI_TigerGang
+          unzip -tq RASPUI_TigerGang.zip
+          tag=addon-RASPUI_TigerGang-v2.0.115
+          gh release create "$tag" RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_TigerGang 2.0.115' --notes 'Tracker con dos interruptores junto al botín. Elige poblado, gigantes, ambas rutas o ninguna. Las misiones y sus contadores se conservan. Ajuste guardado por personaje. Pruebas simuladas, pendiente validación en juego.'
+          gh release download "$tag" -p RASPUI_TigerGang.zip -D verify
+          cmp RASPUI_TigerGang.zip verify/RASPUI_TigerGang.zip
