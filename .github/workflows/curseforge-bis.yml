@@ -1,0 +1,32 @@
+name: CurseForge BiS
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New BiS release tag (not previously uploaded)'
+        required: true
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      CF_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+    steps:
+      - name: Upload only future BiS releases
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^addon-RASPUI_BiS-v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || exit 0
+          version="${BASH_REMATCH[1]}"
+          if [[ "$(printf '%s\n' 2.0.112 "$version" | sort -V | head -1)" != 2.0.112 || "$version" == 2.0.112 ]]; then exit 0; fi
+          gh release download "$TAG" -p RASPUI_BiS.zip
+          unzip -tq RASPUI_BiS.zip
+          unzip -p RASPUI_BiS.zip RASPUI_BiS/RASPUI_BiS.toc | grep -Fx "## Version: $version"
+          curl --fail-with-body -sS -H "X-Api-Token: $CF_TOKEN" https://wow.curseforge.com/api/game/versions > versions.json
+          python -c 'import json; v=json.load(open("versions.json")); ids=[x["id"] for x in v if x["name"] in ("1.60.1","1.60.2")]; assert len(ids)==2, "Verify Forever game version IDs"; print(json.dumps({"changelog":"RASPUI BiS "+__import__("os").environ["TAG"],"changelogType":"text","displayName":"RASPUI BiS "+__import__("os").environ["TAG"].split("-v")[-1],"gameVersions":ids,"releaseType":"release"}))' > metadata.json
+          curl --fail-with-body -sS -H "X-Api-Token: $CF_TOKEN" -F 'metadata=<metadata.json' -F 'file=@RASPUI_BiS.zip' https://wow.curseforge.com/api/projects/1928886/upload-file
