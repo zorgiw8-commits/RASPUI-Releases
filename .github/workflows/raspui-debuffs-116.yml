@@ -1,0 +1,281 @@
+name: RASPUI_Debuffs 2.0.116
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-debuffs-116.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download addon-RASPUI_Debuffs-v2.0.111 -p RASPUI_Debuffs.zip
+          unzip -q RASPUI_Debuffs.zip
+          rm RASPUI_Debuffs.zip
+      - name: Patch and check
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          cd RASPUI_Debuffs
+          sha256sum -c <<'BASE'
+          3fc264d26eeb8dec9b4f1f6cb75af1de7382e9fdd55b4ef71ca78e9b0f38ecc7  Debuffs/Core.lua
+          df5f23810716bbaeb493544e44da7a240f5aad15f20f837133743de794835752  Debuffs/Personal.lua
+          c3dc6c3a50b2d1ad7bf7e7626818b7a35a782c1461ffb58ec0bf11ae8eb6c8f2  Debuffs/Native.lua
+          e4b3270c9b97a81afe480b41e842b9347f28d1904d30c4e729283421987352ab  Debuffs/Options.lua
+          de3178ddf66ec8f05bedd14b0a2cd9d9c92946df5a28355e787d33f1f2996724  RASPUI_Debuffs.toc
+          BASE
+          patch -p1 --fuzz=0 <<'DIFF'
+          diff -ur base/Debuffs/Core.lua RASPUI_Debuffs/Debuffs/Core.lua
+          --- base/Debuffs/Core.lua	2027-01-02 05:30:15.271506554 +0100
+          +++ RASPUI_Debuffs/Debuffs/Core.lua	2027-01-02 05:30:15.292190159 +0100
+          @@ -22,6 +22,7 @@
+             local z=f:GetEffectiveScale()
+             f:SetPoint("CENTER",UIParent,"CENTER",v.x/z,v.y/z)
+            else
+          +  if d.growth then point=R.growthPoint(d) end
+             f:SetPoint(point,UIParent,"CENTER",d.x,d.y)
+            end
+           end
+          @@ -100,6 +101,30 @@
+            end
+            return f
+           end
+          +-- Older profiles store only the axis, with right/down growth.
+          +function R.growth(d)
+          + return d.growth or (d.vertical and 4 or 1)
+          +end
+          +function R.setGrowth(d,i)
+          + d.growth=i
+          + d.vertical=i==3 or i==4 or i==6
+          +end
+          +local points={"TOPLEFT","TOPRIGHT","BOTTOMLEFT","TOPLEFT","TOP","LEFT"}
+          +function R.growthPoint(d)
+          + return points[R.growth(d)] or "TOPLEFT"
+          +end
+          +function R.placeIcon(f,parent,i,n,d)
+          + local x,y=R.coords(i,d)
+          + local g=R.growth(d)
+          + local point=R.growthPoint(d)
+          + if g==5 or g==6 then
+          +  local span=math.min(d.wrap,n-math.floor((i-1)/d.wrap)*d.wrap)
+          +  if g==5 then x=x-(span-1)/2 else y=y-(span-1)/2 end
+          + elseif g==2 then x=-x
+          + elseif g==3 then y=-y end
+          + f:ClearAllPoints()
+          + f:SetPoint(point,parent,point,x*(f:GetWidth()+d.gx),-y*(f:GetHeight()+d.gy))
+          +end
+           function R.coords(i,d)
+            local a,b=(i-1)%d.wrap,math.floor((i-1)/d.wrap)
+            if d.vertical then return b,a end
+          @@ -129,9 +154,6 @@
+           local function draw(item,preview)
+            count=count+1
+            local f=cell(count)
+          - local x,y=R.coords(count,db)
+          - f:ClearAllPoints()
+          - f:SetPoint("TOPLEFT",bar,"TOPLEFT",x*(f:GetWidth()+db.gx),-y*(f:GetHeight()+db.gy))
+            f:Show()
+            f.ends=nil
+            f.cd:Hide()
+          @@ -186,6 +208,7 @@
+            if db.vertical then cols,rows=rows,cols end
+            bar:SetSize(cols*(cells[1]:GetWidth()+db.gx)-db.gx,rows*(cells[1]:GetHeight()+db.gy)-db.gy)
+            R.position()
+          + for i=1,count do R.placeIcon(cells[i],bar,i,count,db) end
+            bar:Show()
+           end
+           function R.change()
+          diff -ur base/Debuffs/Native.lua RASPUI_Debuffs/Debuffs/Native.lua
+          --- base/Debuffs/Native.lua	2027-01-02 05:30:15.271318730 +0100
+          +++ RASPUI_Debuffs/Debuffs/Native.lua	2027-01-02 05:30:15.292475367 +0100
+          @@ -101,7 +101,7 @@
+             if cfg==R.personalCfg then cfg.allOwn=false else cfg.all=false end
+            end
+           end
+          -local function place(item,i,parent,containerSlots,entries,filter)
+          +local function place(item,i,parent,containerSlots,entries,filter,total)
+            local holder,fixed,slots=parent,containerSlots,entries
+            local d=entries==ownSlots and R.personalCfg or R.db
+            local w,h=R.barSize(d)
+          @@ -130,9 +130,7 @@
+            base.bg:SetShown(keep and d.border or false)
+            local dim=math.max(.12,d.dim/100)
+            base.tex:SetVertexColor(dim,dim,dim)
+          - local x,y=R.coords(i,d)
+          - base:ClearAllPoints()
+          - base:SetPoint("TOPLEFT",holder,"TOPLEFT",x*(w+d.gx),-y*(h+d.gy))
+          + R.placeIcon(base,holder,i,total,d)
+           end
+           local function flow(ids,personal,compact,allOwn)
+            local d=personal and R.personalCfg or R.db
+          @@ -152,8 +150,12 @@
+             compact:SetAuraGroupCandidateFilters("active",filter)
+             compact:SetAuraGroupLayout("active",layout)
+            end
+          - compact:SetFlowLayoutAnchorPoint("TOPLEFT")
+          - compact:SetFlowLayoutGrowthDirection(dir.Right,dir.Down)
+          + local point=R.growthPoint(d)
+          + local growth=R.growth(d)
+          + compact:ClearAllPoints()
+          + compact:SetPoint(point,personal or holder,point)
+          + compact:SetFlowLayoutAnchorPoint(point)
+          + compact:SetFlowLayoutGrowthDirection(growth==2 and dir.Left or dir.Right,growth==3 and dir.Up or dir.Down)
+            compact:SetFlowLayoutAxis(d.vertical and axis.Vertical or axis.Horizontal)
+            compact:SetFlowLayoutMaximumLineSize(d.wrap*((d.vertical and h or w)+gap)-gap+.1)
+            return compact
+          @@ -166,7 +168,7 @@
+            if not ownFixed then ownFixed=container(anchor) end
+            for i,a in ipairs(list) do
+             selected[a.id]=true
+          -  if enabled and pinned then place(a,i,anchor,ownFixed,ownSlots,"HARMFUL|PLAYER") end
+          +  if enabled and pinned then place(a,i,anchor,ownFixed,ownSlots,"HARMFUL|PLAYER",#list) end
+             for id in pairs(family(a)) do ids[id]=true end
+            end
+            for id,entry in pairs(ownSlots) do
+          @@ -201,10 +203,14 @@
+            end
+            local pinned=not R.isDynamic(d)
+            local n,ids=0,{}
+          + local total=0
+          + if pinned then
+          +  for _,a in ipairs(R.catalog) do if d.selected[a.id] then total=total+1 end end
+          + end
+            for _,a in ipairs(R.catalog) do
+             if d.selected[a.id] then
+              n=n+1
+          -   if pinned then place(a,n,holder,fixed,slots,"HARMFUL") else
+          +   if pinned then place(a,n,holder,fixed,slots,"HARMFUL",total) else
+               for id in pairs(family(a)) do ids[id]=true end
+              end
+             end
+          diff -ur base/Debuffs/Options.lua RASPUI_Debuffs/Debuffs/Options.lua
+          --- base/Debuffs/Options.lua	2027-01-02 05:30:15.271853940 +0100
+          +++ RASPUI_Debuffs/Debuffs/Options.lua	2027-01-02 05:30:15.292688571 +0100
+          @@ -364,7 +364,8 @@
+             appearance("stack",268,tr("Cargas","Stacks"))
+            else
+             local shapes={tr("Cuadrado","Square"),tr("Rectangular","Rectangle"),tr("Circular","Circle")}
+          -  local directions={tr("Por filas","Rows"),tr("Por columnas","Columns")}
+          +  local directions={tr("Derecha","Right"),tr("Izquierda","Left"),tr("Arriba","Up"),tr("Abajo","Down"),
+          +   tr("Centrado horizontal","Horizontal center"),tr("Centrado vertical","Vertical center")}
+             local layer=ui.mount("raidLayoutChoices")
+             local menu=layer.menu
+             if not menu then
+          @@ -373,7 +374,7 @@
+              menu:SetFrameStrata("DIALOG")
+              menu:EnableMouse(true)
+              menu.items={}
+          -   for i=1,3 do
+          +   for i=1,#directions do
+               local row=CreateFrame("Button",nil,menu)
+               menu.items[i]=row
+               row:SetPoint("TOPLEFT",0,-(i-1)*26)
+          @@ -410,7 +411,7 @@
+              return x+width+8
+             end
+             local x=dropdown(244,shapes,d.shape or 1,function(i) d.shape=i update() end)
+          -  dropdown(x,directions,d.vertical and 2 or 1,function(i) d.vertical=i==2 update() end)
+          +  dropdown(x,directions,R.growth(d),function(i) R.setGrowth(d,i) update() end)
+             step(178,"size",tr("Tamaño del icono","Icon size"),16,80)
+             step(211,"wrap",d.vertical and tr("Filas por columna","Rows per column") or tr("Columnas por fila","Columns per row"),1,40)
+             step(244,"gx",tr("Espacio horizontal","Horizontal gap"),0,40)
+          diff -ur base/Debuffs/Personal.lua RASPUI_Debuffs/Debuffs/Personal.lua
+          --- base/Debuffs/Personal.lua	2027-01-02 05:30:15.271821028 +0100
+          +++ RASPUI_Debuffs/Debuffs/Personal.lua	2027-01-02 05:30:15.292365544 +0100
+          @@ -100,9 +100,6 @@
+               f.ends=GetTime()+(n==1 and 90 or ((n*7+13)%30)+1)
+               f.stack:SetText(d.stacks and n==1 and "3" or "")
+               R.previewTick(f,GetTime(),cfg)
+          -    local x,y=R.coords(shown,d)
+          -    f:ClearAllPoints()
+          -    f:SetPoint("TOPLEFT",preview,"TOPLEFT",x*(w+d.gx),-y*(h+d.gy))
+               f:Show()
+               if n%3==0 then f.ends=0 R.previewTick(f,GetTime(),cfg) end
+              end
+          @@ -114,6 +111,7 @@
+            anchor:SetSize(cols*(w+d.gx)-d.gx,rows*(h+d.gy)-d.gy)
+            preview:SetSize(anchor:GetWidth(),anchor:GetHeight())
+            position(anchor) position(preview)
+          + for i=1,shown do R.placeIcon(examples[i],preview,i,shown,d) end
+            preview:SetShown(editing and n>0 or false)
+            live=R.personalNative(anchor,selected,cfg)
+            active=live~=nil
+          diff -ur base/RASPUI_Debuffs.toc RASPUI_Debuffs/RASPUI_Debuffs.toc
+          --- base/RASPUI_Debuffs.toc	2027-01-02 05:30:15.271919983 +0100
+          +++ RASPUI_Debuffs/RASPUI_Debuffs.toc	2027-01-02 05:30:15.292761085 +0100
+          @@ -10,7 +10,7 @@
+           ## Title-koKR: RASPUI - 약화 효과 및 징표
+           ## Title-zhCN: RASPUI - 减益效果和标记
+           ## Title-zhTW: RASPUI - 減益效果與標記
+          -## Version: 2.0.111
+          +## Version: 2.0.116
+           ## Dependencies: RASPUI
+           Debuffs/Catalog.lua
+           Debuffs/PersonalCatalog.lua
+          DIFF
+          sha256sum -c <<'AFTER'
+          54db2a56738a73b47b366d1483aaaeceff6f25b026127ef6a8d4cd0fb5d66209  Debuffs/Core.lua
+          5cef6912e0e386b327e24db6f4ededbd2dec64bebb09c11642f3a63f0bc529ea  Debuffs/Personal.lua
+          80f98663e2332656dbd3afa37f60f4c74fe18e288f06ae9a60571caad7c95a45  Debuffs/Native.lua
+          b625c6a9318354fdbd36ea5cef6e51c6586fbab945d512d76b8f88c868816479  Debuffs/Options.lua
+          afe4b4afa862ac18ee9084aedc6d8d0b8f36a8c12291ffc9a950b1015f9b78bb  RASPUI_Debuffs.toc
+          AFTER
+          find . -name '*.lua' -exec luac5.1 -p {} +
+          cd ..
+          lua5.1 - <<'TEST'
+          local R={}
+          local function source(path)
+           local f=assert(io.open("RASPUI_Debuffs/Debuffs/"..path..".lua"))
+           local s=f:read("*a") f:close() return s
+          end
+          local loadcode=loadstring or load
+          assert(loadcode("local R=...\n"..source("Core"):match("(function R.growth.-)function R.clockText")))(R)
+          local flow=assert(loadcode("local R,AnchorUtil,holder=...\n"..source("Native"):match("(local function flow.-)\n%-%- Native").."\nreturn flow"))(R,{FlowLayoutAxis={Vertical=1,Horizontal=2},FlowDirection={Right=1,Left=-1,Up=1,Down=-1}},{})
+          R.barSize=function() return 30,22 end
+          local function blank() end
+          local f={GetWidth=function()return 30 end,GetHeight=function()return 22 end,ClearAllPoints=blank,SetPoint=function(t,p,h,q,x,y) t.p=p t.x=x t.y=y assert(q==p and h) end,SetAuraGroupCandidateFilters=blank,SetAuraGroupLayout=blank,SetFlowLayoutAnchorPoint=function(t,p) assert(t.p==p) end,SetFlowLayoutGrowthDirection=function(t,x,y)t.dx=x t.dy=y end,SetFlowLayoutAxis=function(t,a)t.axis=a end,SetFlowLayoutMaximumLineSize=blank}
+          R.db={vertical=false,gx=2,gy=4}
+          R.personalCfg={vertical=true,gx=2,gy=4}
+          assert(R.growth(R.db)==1 and R.growth(R.personalCfg)==4)
+          for _,d in ipairs({R.db,R.personalCfg}) do
+           for g=1,6 do
+            R.setGrowth(d,g)
+            for wrap=1,40 do
+             d.wrap=wrap
+             flow({},d==R.personalCfg and {} or nil,f)
+             assert(f.dx==(g==2 and -1 or 1) and f.dy==(g==3 and 1 or -1))
+             assert(f.axis==((g==3 or g==4 or g==6) and 1 or 2))
+             for n=1,64 do
+              for i=1,n do
+               R.placeIcon(f,{},i,n,d)
+               local pos=(i-1)%wrap
+               local line=math.floor((i-1)/wrap)
+               local last=math.min(wrap,n-line*wrap)-1
+               assert(f.p==({"TOPLEFT","TOPRIGHT","BOTTOMLEFT","TOPLEFT","TOP","LEFT"})[g])
+               assert(f.x==32*(({pos,-pos,line,line,pos-last/2,line})[g]))
+               assert(f.y==26*(({ -line,-line,pos,-pos,-line,last/2-pos})[g]))
+              end
+             end
+            end
+           end
+           if d==R.db then assert(R.growth(R.personalCfg)==4) end
+          end
+          print("OK")
+          TEST
+          zip -qr RASPUI_Debuffs.zip RASPUI_Debuffs
+          unzip -tq RASPUI_Debuffs.zip
+      - name: Publish and verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=addon-RASPUI_Debuffs-v2.0.116
+          gh release create "$tag" RASPUI_Debuffs.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_Debuffs 2.0.116' --notes 'Raid Tools · Debuff y Personal admiten crecimiento a derecha, izquierda, arriba, abajo y centrado horizontal o vertical. Se conserva la orientación anterior.'
+          gh release download "$tag" -p RASPUI_Debuffs.zip -D verify
+          cmp RASPUI_Debuffs.zip verify/RASPUI_Debuffs.zip
