@@ -1,0 +1,380 @@
+name: RASPUI BiS 2.0.112
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-bis-20112.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Test guild transfer and publish BiS
+        run: |
+          set -euo pipefail
+          gh release download addon-RASPUI_BiS-v2.0.100 -p RASPUI_BiS.zip
+          unzip -q RASPUI_BiS.zip
+          rm RASPUI_BiS.zip
+          grep -Fx '## Version: 2.0.100' RASPUI_BiS/RASPUI_BiS.toc
+          patch -p0 --fuzz=0 <<'PATCH'
+          --- RASPUI_BiS/BiS/Guild.lua
+          +++ RASPUI_BiS/BiS/Guild.lua
+          @@ -30,6 +30,21 @@
+            return index==0 or r=="gm" or r=="raidleader" or r=="oficial" or r=="officer"
+           end
+           local hello=0
+          +local registered,lastAsk=false,0
+          +local probe,reply,confirmed,watch={},{},{},{}
+          +local problem,lastReceipt
+          +local function register()
+          + if registered then return end
+          + local fn=api.RegisterAddonMessagePrefix or _G.RegisterAddonMessagePrefix
+          + if not fn then problem="RegisterAddonMessagePrefix unavailable" return end
+          + local ok,v=pcall(fn,prefix)
+          + registered=ok and v~=false and (type(v)~="number" or v==0 or (Enum and Enum.RegisterAddonMessagePrefixResult and v==Enum.RegisterAddonMessagePrefixResult.Success) or false)
+          + if not registered and api.IsAddonMessagePrefixRegistered then
+          +  local checked,yes=pcall(api.IsAddonMessagePrefixRegistered,prefix)
+          +  registered=checked and yes==true
+          + end
+          + if not registered then problem="Register: "..tostring(v) else problem=nil end
+          +end
+           local session,seedSaved
+           local function scan()
+            local g,role,index=GetGuildInfo("player")
+          @@ -51,6 +66,8 @@
+            if changed then
+             guild,me,db=g,who,nil
+             peers,pending,parts={},{},{}
+          +  probe,reply,confirmed,watch={},{},{},{}
+          +  lastReceipt=nil
+             selected,choice,page=nil,nil,1
+             if g then
+              local a=T.me
+          @@ -92,7 +109,14 @@
+            local ask=C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster
+            if ask then pcall(ask) end
+            scan()
+          - print("Raspu BiS 2.0.100 | "..(me or G.player() or "?").." | "..(guild or "-").." | Rank: "..(G.detected or "?").." | Roster: "..(G.listed and "OK" or "-").." | Guild: "..(leader and "ON" or "OFF"))
+          + print("Raspu BiS 2.0.112 | "..(me or G.player() or "?").." | "..(guild or "-").." | Rank: "..(G.detected or "?").." | Roster: "..(G.listed and "OK" or "-").." | Guild: "..(leader and "ON" or "OFF"))
+          + local count,waiting=0,0
+          + for n,m in pairs(members) do
+          +  if n~=me and m.online and m.officer then count=count+1 end
+          + end
+          + for _,q in pairs(pending) do for _ in pairs(q) do waiting=waiting+1 end end
+          + print("BiS | Prefix: "..tostring(registered).." | Officers online: "..count.." | Pending: "..waiting.." | Last ACK: "..(lastReceipt or "-").." | Error: "..(problem or "-"))
+          + if leader then hello=0 end
+            if leader and S.selectPanel then S.selectPanel("BiS",4) end
+           end
+           local function spec(key)
+          @@ -165,27 +189,53 @@
+           end
+           function G.save(c,i,plan)
+            scan()
+          - if not db then return end
+          + if not db then return nil,"local" end
+          + register()
+            local key=c..":"..i
+            local body=encode(plan,c)
+          - if not body then return false end
+          + if not body or not decode(body) then return false end
+            db.seq=math.max(db.seq+1,GetServerTime and GetServerTime() or time())
+            db.out[key]={seq=db.seq,body=body,plan=decode(body)}
+            if leader then accept(me,key,db.seq,body) end
+          + watch[key]=db.seq
+          + confirmed[key]=nil
+          + lastReceipt=nil
+            for n in pairs(peers) do queue(n,key) end
+          - return true
+          -end
+          -local registered,lastAsk=false,0
+          -local function send(msg,n)
+          + for n,m in pairs(members) do
+          +  if n~=me and m.officer and m.online and not peers[n] then probe[n]=true end
+          + end
+          + if not registered then return true,"error" end
+          + return true,next(peers) and "pending" or "waiting"
+          +end
+          +local function send(msg,n,alternate)
+            if not registered or not db or not members[me] then return end
+            if n and (not members[n] or not members[n].online) then return end
+          - pcall(api.SendAddonMessage,prefix,msg,n and "WHISPER" or "GUILD",n and members[n].target or nil)
+          + local fn=api.SendAddonMessage or _G.SendAddonMessage
+          + local target=n and (alternate and members[n].target or n)
+          + local ok,v
+          + if n then ok,v=pcall(fn,prefix,msg,"WHISPER",target)
+          + else ok,v=pcall(fn,prefix,msg,"GUILD") end
+          + local success=Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.Success or 0
+          + if not ok or v==false or (type(v)=="number" and v~=success) then
+          +  problem=(n and "WHISPER" or "GUILD")..": "..tostring(v)
+          +  return false
+          + end
+          + return true
+           end
+           local function receive(msg,ch,from)
+            local n=name(from)
+          + if n and (not members[n] or not members[n].online) then scan() end
+            if not db or not n or n==me or not members[n] or #msg>240 then return end
+            local token=msg:match("^READY|(%d+%-%d+)$")
+          - if ch=="GUILD" and token and members[n].officer then
+          + if ch=="WHISPER" and msg=="Q" and leader then
+          +  if GetTime()>=(reply[n] or 0) then
+          +   reply[n]=GetTime()+3
+          +   send("READY|"..session,n)
+          +  end
+          +  return
+          + end
+          + if (ch=="GUILD" or ch=="WHISPER") and token and members[n].officer and members[n].online then
+          +  probe[n]=nil
+             if peers[n]~=token then
+              peers[n]=token
+              for key in pairs(db.out) do queue(n,key) end
+          @@ -195,7 +245,14 @@
+            if ch~="WHISPER" then return end
+            local key,seq=msg:match("^A|([%u%d:]+)|(%d+)$")
+            if key then
+          -  if pending[n] and db.out[key] and db.out[key].seq==tonumber(seq) then pending[n][key]=nil end
+          +  if pending[n] and pending[n][key] and db.out[key] and db.out[key].seq==tonumber(seq) then
+          +   pending[n][key]=nil
+          +   lastReceipt=n.." ("..key..")"
+          +   if watch[key]==tonumber(seq) and not confirmed[key] then
+          +    confirmed[key]=true
+          +    print((S.locale=="enUS" and "BiS · Received by " or "BiS · Recibido por ")..lastReceipt)
+          +   end
+          +  end
+             return
+            end
+            if not leader then return end
+          @@ -214,6 +271,7 @@
+           local function tick()
+            local now=GetTime()
+            if not db or not members[me] then return end
+          + if not registered then return end
+            if leader and now>=hello then hello=now+20 send("READY|"..session) end
+            for n,q in pairs(pending) do
+             for k,j in pairs(q) do
+          @@ -222,12 +280,17 @@
+               if not peers[n] or not db or not members[me] then return end
+               local v=db.out[k]
+               local cnt=math.max(1,math.ceil(#v.body/160))
+          -    send("D|"..k.."|"..v.seq.."|"..j.part.."|"..cnt.."|"..v.body:sub((j.part-1)*160+1,j.part*160),n)
+          +    local sent=send("D|"..k.."|"..v.seq.."|"..j.part.."|"..cnt.."|"..v.body:sub((j.part-1)*160+1,j.part*160),n,j.alt)
+          +    if not sent then j.at=now+3 j.alt=not j.alt return end
+               j.part=j.part+1
+          -    if j.part>cnt then j.part=1 j.at=now+15 end
+          +    if j.part>cnt then j.part=1 j.at=now+6 j.alt=not j.alt end
+               return
+              end
+             end
+          + end
+          + for n in pairs(probe) do
+          +  probe[n]=nil
+          +  if members[n] and members[n].officer and not peers[n] then send("Q",n) return end
+            end
+           end
+           local function event(_,ev,p,msg,ch,from)
+          @@ -235,10 +298,7 @@
+             if p==prefix and S.enabled("BiS") and GetGuildInfo("player")==guild then receive(msg,ch,from) end
+             return
+            end
+          - if not registered and api.RegisterAddonMessagePrefix then
+          -  local ok,val=pcall(api.RegisterAddonMessagePrefix,prefix)
+          -  registered=ok and val~=false
+          - end
+          + register()
+            scan()
+            if ev~="GUILD_ROSTER_UPDATE" then
+             hello=0
+          @@ -253,7 +313,7 @@
+            elapsed=elapsed+dt
+            if elapsed<.35 then return end
+            elapsed=0
+          - if GetTime()-lastAsk>15 then lastAsk=GetTime() scan() end
+          + if GetTime()-lastAsk>15 then lastAsk=GetTime() register() scan() end
+            if S.enabled("BiS") and GetGuildInfo("player")==guild then tick() end
+           end)
+           local colors={WARRIOR="c79c6e",PALADIN="f58cba",HUNTER="abd473",ROGUE="fff569",PRIEST="ffffff",SHAMAN="0070de",MAGE="69ccf0",WARLOCK="9482c9",DRUID="ff7d0a"}
+          --- RASPUI_BiS/BiS/Panel.lua
+          +++ RASPUI_BiS/BiS/Panel.lua
+          @@ -798,8 +798,13 @@
+              u.label(811,558,258,26,english and "Auto-share on save / guild join" or "Se comparte al guardar o entrar en guild",12,"54e4d3")
+              u.btn(227,558,186,english and "Save" or "Guardar",function()
+               d.saved[key]=copy(plan) d.plans[key]=nil
+          -    if G and G.save(d.class,d.index,d.saved[key])==false then return repaint(english and "Saved locally · Missing item ID" or "Guardado local · Falta ID") end
+          -    repaint(english and "Set saved" or "Conjunto guardado")
+          +    local ok,state
+          +    if G then ok,state=G.save(d.class,d.index,d.saved[key]) end
+          +    if ok==false then return repaint(english and "Saved locally · Missing item ID" or "Guardado local · Falta ID") end
+          +    if not ok then return repaint(english and "Saved locally · Guild unavailable" or "Guardado local · Guild no disponible") end
+          +    if state=="error" then return repaint(english and "Saved locally · Chat unavailable" or "Guardado local · Chat no disponible") end
+          +    if state=="waiting" then return repaint(english and "Saved · Waiting for officer" or "Guardado · Esperando oficial") end
+          +    repaint(english and "Saved · Awaiting receipt" or "Guardado · Pendiente de confirmación")
+              end)
+              if d.saved[key] then
+               u.btn(423,558,186,english and "Restore" or "Restaurar",function()
+          PATCH
+          sha256sum -c <<'CHECK'
+          0ec14467a0eb77646bc4a22dfa98fc9ed963f8aad3a3b2b5f0e3946f14e98f99  RASPUI_BiS/BiS/Guild.lua
+          800d8c61cfb62b1984203c241ace541059f37ecd64c5760d145ff01c3ff8d49c  RASPUI_BiS/BiS/Panel.lua
+          CHECK
+          sed -i 's/^## Version:.*/## Version: 2.0.112/' RASPUI_BiS/RASPUI_BiS.toc
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1 lua5.3
+          find RASPUI_BiS -name '*.lua' -exec luac5.1 -p {} +
+          cat > change91.lua <<'TEST'
+          local now=1000
+          local roster={{"Raspu Sitoh","Member",4,true},{"Raid Uno","Raid Leader",2,false},{"Raspu Dos","Member",4,true}}
+          local function client(i)
+           local me=roster[i][1]
+           local S={tools={me={},who=me.."-Forever"},enabled=function()return true end,bisLists={ROGUE={{title="Combat"},{title="Sub"}}},bisEnchantInfo=function()return "",0 end}
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local messages={}
+           local env=setmetatable({RASPUIShared=S,GetServerTime=function()return now end,GetTime=function()return now end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return "Guild" end,GetNumGuildMembers=function()return #roster end,GetGuildRosterInfo=function(j)local r=roster[j] return r[1],r[2],r[3],nil,nil,nil,nil,nil,r[4] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)messages[#messages+1]={p,m,c,me,n} end}},{__index=_G})
+           assert(loadfile("RASPUI_BiS/BiS/Guild.lua","t",env))()
+           f:OnEvent("PLAYER_ENTERING_WORLD")
+           return {S=S,env=env,f=f,g=S.bisGuild,db=S.tools.me.bisGuild.Guild,m=messages}
+          end
+          local a=client(1)
+          local plan={}
+          for k=1,20 do plan[k]={id=1234567,enchantID=1234} end
+          assert(a.g.save("ROGUE",1,plan))
+          plan[1].id=7654321
+          assert(a.g.save("ROGUE",1,plan))
+          assert(not a.g.tabs[4] and #a.m==0)
+          roster[2][4]=true
+          a.f:OnEvent("GUILD_ROSTER_UPDATE")
+          local b=client(2)
+          assert(b.g.tabs[4]=="Guild")
+          local function tick(c)now=now+1 c.f:OnUpdate(1)end
+          local function deliver(c,d)
+           local msg=table.remove(c.m,1)
+           if msg[3]=="WHISPER" then assert(msg[5]==(d==a and "Raspu Sitoh" or "Raid Uno")) end
+           d.f:OnEvent("CHAT_MSG_ADDON",table.unpack(msg))
+          end
+          tick(b) deliver(b,a)
+          tick(a) deliver(a,b)
+          assert(not next(b.db.sets))
+          tick(a) deliver(a,b)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:1"].plan[1].id==7654321)
+          deliver(b,a)
+          a.f:OnEvent("CHAT_MSG_ADDON","RUIBIS91","READY|12-34","GUILD","Raspu Dos")
+          tick(a) assert(#a.m==0)
+          assert(a.g.save("ROGUE",2,{}))
+          tick(a) deliver(a,b) deliver(b,a)
+          assert(b.db.sets["Raspu Sitoh"]["ROGUE:2"])
+          roster[2][2]="Member"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("GUILD_ROSTER_UPDATE") end
+          assert(not b.g.tabs[4])
+          a.g.save("ROGUE",1,plan) tick(a) assert(#a.m==0)
+          for _,rank in ipairs({"GM","Oficial","Officer","Raid Leader"}) do
+           roster[2][2]=rank b.f:OnEvent("GUILD_ROSTER_UPDATE") assert(b.g.tabs[4])
+          end
+          print("PASS reconnect, latest save, multiple specs, private whispers, partial frames, full names, rank checks")
+          local me=a.S.tools.me
+          a.S.bisLists.ROGUE[1].slug="combat"
+          a.S.bisLists.ROGUE[2].slug="sub"
+          local key="personal:ROGUE:combat"
+          me.bis={personal={saved={[key]={{id=333}},["personal:ROGUE:sub"]={{id=444}}},plans={[key]={{id=999}}}}}
+          a.db.sets["Old Officer"]={}
+          local guildName
+          for _,c in ipairs({a,b}) do
+           c.env.GetGuildInfo=function()return guildName end
+           c.f:OnEvent("PLAYER_GUILD_UPDATE")
+          end
+          tick(a) assert(#a.m==0)
+          guildName="Nueva"
+          for _,c in ipairs({a,b}) do c.f:OnEvent("PLAYER_GUILD_UPDATE") end
+          assert(not next(me.bisGuild.Nueva.sets))
+          tick(b) deliver(b,a)
+          for j=1,2 do tick(a) deliver(a,b) deliver(b,a) end
+          local sets=b.S.tools.me.bisGuild.Nueva.sets["Raspu Sitoh"]
+          assert(sets["ROGUE:1"].plan[1].id==333 and sets["ROGUE:2"].plan[1].id==444)
+          assert(me.bis.personal.plans[key][1].id==999)
+          a.g.save("ROGUE",1,{{id=777}})
+          guildName="Guild"
+          a.f:OnEvent("PLAYER_GUILD_UPDATE")
+          assert(a.db.out["ROGUE:1"].plan[1].id==333)
+          tick(a) assert(#a.m==0)
+          print("PASS guild leave, new guild, saved specs, drafts excluded, return, pending reset")
+          TEST
+          lua5.3 change91.lua
+          cat > delivery.lua <<'TEST'
+          local now=1000
+          local roster={{"Raspu Sitoh","Member",4,true},{"Raid Uno","Raid Leader",2,false},{"Raspu Dos","Member",4,true}}
+          local function client(i)
+           local me=roster[i][1]
+           local S={tools={me={},who=me.."-Forever"},enabled=function()return true end,bisLists={ROGUE={{title="Combat"},{title="Sub"}}},bisEnchantInfo=function()return "",0 end}
+           local f={RegisterEvent=function()end,SetScript=function(t,k,v)t[k]=v end}
+           local messages={}
+           local env=setmetatable({RASPUIShared=S,GetServerTime=function()return now end,GetTime=function()return now end,GetRealmName=function()return "Forever" end,GetGuildInfo=function()return "Guild" end,GetNumGuildMembers=function()return #roster end,GetGuildRosterInfo=function(j)local r=roster[j] return r[1],r[2],r[3],nil,nil,nil,nil,nil,r[4] end,CreateFrame=function()return f end,C_ChatInfo={RegisterAddonMessagePrefix=function()return true end,SendAddonMessage=function(p,m,c,n)messages[#messages+1]={p,m,c,me,n} end}},{__index=_G})
+           assert(loadfile("RASPUI_BiS/BiS/Guild.lua","t",env))()
+           f:OnEvent("PLAYER_ENTERING_WORLD")
+           return {S=S,env=env,f=f,g=S.bisGuild,db=S.tools.me.bisGuild.Guild,m=messages}
+          end
+          roster[2][4]=true
+          local a,b=client(1),client(2)
+          local function tick(c) now=now+1 c.f:OnUpdate(1) end
+          local function take(c,d,kind,dest)
+           local v=assert(table.remove(c.m,1),"no message "..kind)
+           assert(v[3]=="WHISPER" and v[5]==dest and v[2]:sub(1,#kind)==kind,v[2])
+           d.f:OnEvent("CHAT_MSG_ADDON",table.unpack(v))
+          end
+          local off,member="Raid Uno","Raspu Sitoh"
+          tick(b) table.remove(b.m,1) -- first guild broadcast lost
+          local ok,status=a.g.save("ROGUE",1,{{id=123}})
+          assert(ok)
+          tick(a)
+          take(a,b,"Q",off)
+          take(b,a,"READY|",member)
+          local fn=a.env.C_ChatInfo.SendAddonMessage
+          a.env.C_ChatInfo.SendAddonMessage=function()return false end
+          tick(a) assert(#a.m==0)
+          a.env.C_ChatInfo.SendAddonMessage=fn
+          now=now+3 tick(a)
+          take(a,b,"D|",off)
+          assert(b.db.sets[member]["ROGUE:1"].plan[1].id==123)
+          table.remove(b.m,1) -- first acknowledgement lost
+          local ack=0
+          a.env.print=function(s) if s:find(off,1,true) then ack=ack+1 end end
+          now=now+6 tick(a)
+          take(a,b,"D|",off)
+          take(b,a,"A|",member)
+          assert(ack==1)
+          tick(a) assert(#a.m==0)
+          print("PASS missed READY, direct discovery, failed whisper, dropped ACK, confirmed receipt")
+          TEST
+          lua5.3 delivery.lua
+          cat > test.lua <<'TEST'
+          RAID_CLASS_COLORS={MAGE={r=0.25,g=0.75,b=1}}
+          function GetRealmName() return "Forever" end
+          local rows={{"Raspu Sitoh","Pícaro","ROGUE"},{"Zeta Dos","Maga","MAGE"},{"Ana Uno"},{"Raspu Dos","Mago"}}
+          for _,token in ipairs({"DRUID","SHAMAN","WARRIOR","PRIEST","HUNTER","PALADIN","WARLOCK"}) do
+           rows[#rows+1]={"Test "..token,token,token}
+          end
+          LOCALIZED_CLASS_NAMES_MALE={MAGE="Mago",ROGUE="Pícaro"}
+          RASPUIShared={enabled=function() return true end,tools={me={},who="Raspu Sitoh"}}
+          function CreateFrame() return {SetScript=function()end,RegisterEvent=function()end} end
+          function GetGuildInfo() return "Test","GM",0 end
+          function GetServerTime() return 1 end
+          function GetNumGuildMembers() return #rows end
+          function GetGuildRosterInfo(i) local r=rows[i] return r[1],"Member",2,nil,r[2],nil,nil,nil,false,nil,r[3] end
+          local f=assert(io.open("RASPUI_BiS/BiS/Guild.lua"))
+          local init=assert(load(f:read("*a").."\nscan() return db,G"))
+          local d,g=init()
+          for _,r in ipairs(rows) do d.sets[r[1]]={} end
+          local t={}
+          g.view({line=function()end,btn=function(x,y,w,n) t[#t+1]=n end})
+          print(table.concat(t,","))
+          local plain=table.concat(t,","):gsub("|cff%x%x%x%x%x%x",""):gsub("|r","")
+          assert(plain=="Test WARRIOR,Test PALADIN,Test HUNTER,Raspu Sitoh,Test PRIEST,Test SHAMAN,Raspu Dos,Zeta Dos,Test WARLOCK,Test DRUID,Ana Uno")
+          assert(t[4]=="|cfffff569Raspu Sitoh|r" and t[7]=="|cff40bfffRaspu Dos|r" and t[11]=="|cffffffffAna Uno|r")
+          TEST
+          lua5.3 test.lua
+          zip -qr RASPUI_BiS.zip RASPUI_BiS
+          unzip -tq RASPUI_BiS.zip
+          tag=addon-RASPUI_BiS-v2.0.112
+          gh release create "$tag" RASPUI_BiS.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_BiS 2.0.112' --notes 'Personal → Guild. Consulta directa a oficiales autorizados al guardar, reintentos y confirmación de recepción por personaje completo. Diagnóstico con /rbis guild. Actualizar ambos clientes. Pendiente de prueba en WoW Forever.'
+          gh release download "$tag" -p RASPUI_BiS.zip -D verify
+          cmp RASPUI_BiS.zip verify/RASPUI_BiS.zip
