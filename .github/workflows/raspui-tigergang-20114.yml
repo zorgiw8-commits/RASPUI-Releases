@@ -1,0 +1,85 @@
+name: TigerGang 2.0.114
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/raspui-tigergang-20114.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify the four target icons and publish TigerGang 2.0.114
+        run: |
+          set -euo pipefail
+          gh release download addon-RASPUI_TigerGang-v2.0.113 -p RASPUI_TigerGang.zip -D base
+          echo '94632f19c2490e4f0dad520a0f41bd6169efb74c02a145dd83ce55f07bd8a19b  base/RASPUI_TigerGang.zip' | sha256sum -c -
+          unzip -q base/RASPUI_TigerGang.zip
+          base64 -d <<'ICONS' | tar xzf - RASPUI_TigerGang/Giant.tga RASPUI_TigerGang/Preserver.tga
+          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
+          ya3PoBIZVsufx5lUY5mPIdwjxmW9HlBD55IXeLx3CdtmzJ1lvjFhoQr1jP1TnL/OilcpYRyeE/aTSuOKOH2fSHjJjCF1PA/e/Y7P
+          bfSZ+qYMubO+z1dR+86Lt7QpxAeflBkXf/ea63My4M68EZfdINa3X4yXNXc7lmN5vkdYTPhbzNgl0f6gDOTOtn6v6bM3Z5nz378l
+          zCI8af4eKDO+XJPWDLhvRHgoB+527Mb6BT+DvfVgwvvi+3LzYBvBueBzVcof5xXe23rFeLXiznsn29iZZh7nOdal3Bz4+8er4M02
+          f5WDey11nef+J0ILYX3C/WIOAyp+HtL2r1PR/doX3P4YIYe8ZI6Y+TgzPs70rwvuPnYn+feoUIfTyn0UYZVDRlnxlr6dZX4nYScz
+          /iwV2nif4764vrm/fSuQP/u8+4Tss+Zuywl7WqeYwy/E2Em2Xq7/TwnK4uSr97NqzF3u59hTdzTjIudzm/K3dRf4nueVO++SBOx1
+          L4i+suDukvkaFdgnywZ5rqcE90psTva/REXt2Vf2czOWveTBewhkM06MjbPEW45x044t+c+zePlgXcKzGcre5d8XqUDHeMxDVJCf
+          tf1cpeOx/k9OIX9eo2+r0D6r3e9KVl+oT7TmdKpok9bPucDccebfUvn7Pp7PUhXqYDUyKIl+UL9J+JqK7sUXiTaV+DnXuLyGD6bg
+          zkCu8m2xjpXMxWXriEG3F+uMeO5m812WZwlpP3zmTWP701RUX7PgvoywgZDDZirIRWfNnftgPWJdS7P/8fmiEt13cf+16XcdUysV
+          +tasz1GS+6sq6l99cXeF8nft7T8yfa5n6tGE18T6ZsndHvsalV73YZMvm/sHUo5rjz9P9Il6dxX6lazjSTkP9n37V8D/Cyr6rCIN
+          9wEx9jEW970JH6lQr2rFnWX2ogr8TVrdH51SNq5cbJfpi8efqYIYV7apVa6M535uBbIHJoq+fM6XSdwPFTLPYm+Pmwv3i2fFI1X6
+          fT8Nf5e92zr/vZy42/P4jUq/5zHaPOZaEuAxT7O4c74oL+7cN+xsTBX8d1BhXjWOP2reuy+wuM8xn2cVz/rYIMvhyiq4Azj3yTN/
+          0niLVXR/PzpHuduyR+6oRVVm9xLLBMeSGsqdfd1fVODn+BzTVQfuUhYnq8p8vo0eB3+5x6PGOW5Hcc/sOnNfXqXMJUapqI+TYG7T
+          RPs8/bxLFtD7XVR1ds+wc77yDMBrvVC0n6Xqw13uPd9V2ei97GM/iz/b/NMqPFPVkzvvPWdlyN3WAZkDYn7TVX11XnK/uAbcJf/t
+          VHhWBe6ss9z5vUZcX6qysfdy4H6nCI6IjTm2yTuuk3nRSnJalQJ5KvhXnF3ZHpLeQ62VvuM51pE5cef+z1ehD8iDu+3fpd/d1cwp
+          zTPcanR/sorquM09S/7leOM8s0AFcXleOg/gHR/OUdo5C/lurusd1jR5I4Z8X5Bxq4rGNbXydS69v0xF9V5yd+kAy81+D7tcDNmv
+          wnedZT94/nUjod0xp7ww3eJqx3/YB/dQwX5wugqea9jvxMhavsPtaoNxnlDBM7AWMY+8ZC6xNeEVFe63NvdrHPcgXsAza/hm/L4G
+          7/S/qYbmtwHYM95jecS0PYqws4qeXerBm7FYRW1eXkPOfM4fYeZY7jcs8B84H+LZ9gQD5GWQX96wzBr6/B6m1uDnz7Z94/3S0UI+
+          rvk3K//fLsn29ZK1C/ZvZtiuObeQZu+1f7M2vAHkm4Tr1dB485YYuf+vAe8d8XvNkP9N5jOWZ73nV6BAgQxRlKIUpShFKUpRilKU
+          ohSlKEUpSlGKUpSiFKUoRSlKUYpSlLW5/AdSQH5oAKAAAA==
+          ICONS
+          sed -i 's/2.0.113/2.0.114/' RASPUI_TigerGang/*.toc
+          sed -i '37,43c\local icons={marker("Bolt"),marker("Paw"),marker("Giant"),marker("Preserver")}' RASPUI_TigerGang/Progress.lua
+          sed -i 's/"Winterfall Ursa"}) do/"Winterfall Ursa","Frostmaul Giant","Frostmaul Preserver"}) do/;/if id>2 and r.player.unit=="player" then bind/d' RASPUI_TigerGang/Progress.lua
+          test "$(find RASPUI_TigerGang -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)" = ea0fa3491f408a6fe81ed3e034780b1cab2902805da0b2a00ae41a549269d85e
+          zip -qr RASPUI_TigerGang.zip RASPUI_TigerGang
+          unzip -tq RASPUI_TigerGang.zip
+          tag=addon-RASPUI_TigerGang-v2.0.114
+          gh release create "$tag" RASPUI_TigerGang.zip --target "$GITHUB_SHA" --latest=false --title 'RASPUI_TigerGang 2.0.114' --notes 'Puño turquesa para Frostmaul Giant y hoja dorada para Frostmaul Preserver. Los cuatro iconos seleccionan enemigos. Solo los contadores envían el progreso al grupo. Pendiente de confirmación en WoW Forever.'
+          gh release download "$tag" -p RASPUI_TigerGang.zip -D verify
+          cmp RASPUI_TigerGang.zip verify/RASPUI_TigerGang.zip
